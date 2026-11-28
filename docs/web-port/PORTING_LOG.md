@@ -5076,3 +5076,7 @@ Level within noise. batchScan on is timed once query's pass lands.
   over 100 ms off 15/19, on 17/16. No gain.
 - moduleCost (ranking only, inflated ~2x): PointDefenseLaserUpdate 1.87 -> 1.40, StealthDetectorUpdate 0.84 -> 0.63
   ms/tick; cells per call 16.7 -> 10.2 (laser), 16.9 -> 9.5 (stealth). ~0.35 ms/tick real at best, below the noise.
+- Re-time at low load (query-87, 2026-11-28/29, query-84 build, mt, draw off, tickTiming off; arm starts at load < 6, counts
+  only if load < 8 at its end). Strikes work ms/tick: off 38.7 / 39.4, on 35.4 / 35.9; armies off 32.4 / 28.8, on 28.3 / 28.4;
+  frames > 100 ms (strikes) off 6 / 9, on 3 / 3. But the rejected off arm (end load 10.7) read 34.0 strikes / 28.4 armies,
+  faster than both on arms, and moduleCost caps the real saving at ~0.35 ms/tick. Read as noise: both stay OFF.
