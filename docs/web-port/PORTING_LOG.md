@@ -5084,7 +5084,7 @@ Level within noise. batchScan on is timed once query's pass lands.
   Load during the runs was 15-29, the same for both arms.
 - lazyStates, work ms armies / strikes / aftermath: pair 1 (off A, on B) 30.8/40.3/24.2 -> 30.2/39.3/23.4; pair 2 (on A,
   off B) on 29.1/39.0/24.1 vs off 29.5/38.8/23.8. On was faster in 5 of 6 phase pairs, including pair 1, where on ran in
-  lane B (the slower lane). Frames over 100 ms 13 -> 12 (strikes 7/5 -> 5/5). Heap 4-9 MB lower. ON.
+  lane B (the slower lane). Frames over 100 ms level (25 off, 25 on over both pairs). Heap 4-9 MB lower. ON.
 - lazyCaption: pair 1 (on B) 29.3/42.3/26.5 -> 28.7/42.2/26.7; pair 2 (on A) on 30.3/41.4/24.9 vs off 31.1/41.6/24.9.
   Armies 2-3% lower in both orders, strikes and aftermath level. Within noise: stays OFF.
 - Gate: merge8-ai7.rep (36004 frames, mt) with both on matches the recording (593 s). referee.rep matched earlier with each on.
