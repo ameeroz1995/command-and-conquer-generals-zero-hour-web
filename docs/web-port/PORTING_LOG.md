@@ -5074,3 +5074,9 @@ Level within noise. batchScan on is timed once query's pass lands.
   - xfNoColumns off 28.8 / 33.6 / 20.0 and 30.3 / 36.5 / 19.1; on 27.2 / 32.0 / 22.0 and 30.9 / 36.3 / 22.0:
     aftermath slower in both. OFF.
   - all three off 29.7 / 36.8 / 21.6 and 27.8 / 37.4 / 21.9; on 29.5 / 38.3 / 26.9 and 30.9 / 39.3 / 25.4.
+- triggerMask second set (xfSame on both sides, paths-xf3 mt, tickTiming off, swapped pairs), work ms armies / strikes /
+  aftermath: off 28.6 / 35.4 / 23.5 and 36.5 / 42.8 / 24.6; on 36.6 / 43.7 / 25.7 (load rose to 14.5) and
+  32.3 / 40.1 / 24.1. Over both sets the "on" runs were faster in the calm pairs and slower in the loaded ones: no
+  measured gain. Stays OFF.
+- JetAIUpdate (GXJET, measuring only): its own work is ~0.17 ms/tick with timers on (~0.08 real); 77% of the
+  module's time is the AIUpdateInterface base update (ai's state machines). No jet kernel (main agreed).
