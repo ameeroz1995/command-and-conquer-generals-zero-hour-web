@@ -1251,7 +1251,10 @@ Squad *AIStateMachine::getGoalSquad()
  * Return true if the machine's owner's current weapon's range
  * cannot reach the goalObject.
  */
-Bool outOfWeaponRangeObject( State *thisState, void* userData )
+// attackTests (eighth word bit 20, exact): the attack machines' per-frame transition tests in the
+// old order (kept as the reference) and with the cheap tests first. Every test here only reads, so
+// the order decides how soon the answer is known, never the answer (checked in verify mode).
+static Bool gxOutOfWeaponRangeObjectFull( State *thisState, void* userData )
 {
 	Object *obj = thisState->getMachineOwner();
 	Object *victim = thisState->getMachineGoalObject();
@@ -1310,12 +1313,100 @@ Bool outOfWeaponRangeObject( State *thisState, void* userData )
 	return false;
 }
 
+// attackTests: true when the attacker's ground status lets the line-of-sight test run at all
+static Bool gxAttackOnGround( Object *obj )
+{
+	Bool onGround = true;
+	AIUpdateInterface *ai = obj->getAI();
+	if (ai) {
+		onGround = ai->isDoingGroundMovement();
+	}
+	if( obj->isKindOf(KINDOF_IMMOBILE) || obj->isKindOf(KINDOF_SPAWNS_ARE_THE_WEAPONS) ) {
+		onGround = true;
+	}
+	Object *containedBy = obj->getContainedBy();
+	if( containedBy && (containedBy->isKindOf( KINDOF_STRUCTURE ) || !containedBy->isAirborneTarget()) )
+	{
+		onGround = true;
+	}
+	return onGround;
+}
+
+// attackTests: Pathfinder::isAttackViewBlockedByObstacle answers false first for these two, so the
+// ground-status and terrain tests in front of it only matter when both hold
+static inline Bool gxAttackNeedsSight( const Object *obj )
+{
+	return TheAI->getAiData()->m_attackUsesLineOfSight && obj->isKindOf(KINDOF_ATTACK_NEEDS_LINE_OF_SIGHT);
+}
+
+#ifdef __EMSCRIPTEN__
+extern int GLES3_Page_Switches();
+extern int gx_verify_mismatch, gx_verify_checked;	// GameLogic.cpp
+static void gxAttackTestsVerify( const char *what, Bool fast, Bool full )
+{
+	if (!(GLES3_Page_Switches() & 2097152)) return;
+	static Int s_checked = 0, s_bad = 0;
+	++gx_verify_checked;
+	if (fast != full) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY attackTests %s mismatch: %d vs %d\n", what, (int)fast, (int)full); }
+	if (++s_checked % 20000 == 0) printf("GXVERIFY attackTests checked %d, mismatches %d\n", s_checked, s_bad);
+}
+#define GX_ATTACKTESTS_VERIFY(what, fast, fullCall) do { if (GLES3_Page_Switches() & 2097152) gxAttackTestsVerify(what, fast, fullCall); } while (0)
+#else
+#define GX_ATTACKTESTS_VERIFY(what, fast, fullCall) do { } while (0)
+#endif
+
+Bool outOfWeaponRangeObject( State *thisState, void* userData )
+{
+	if (!(GLES3_Page_Switches8() & (1 << 20)))
+		return gxOutOfWeaponRangeObjectFull(thisState, userData);
+
+	// out of range when not leeching and either out of weapon range or the view is blocked: the
+	// range test (a distance) goes before the line-of-sight walk, which runs only when in range
+	Object *obj = thisState->getMachineOwner();
+	Object *victim = thisState->getMachineGoalObject();
+	Weapon *weapon = obj->getCurrentWeapon();
+	Bool out = false;
+	if (victim && weapon && !weapon->hasLeechRange())
+	{
+		Bool inRange;
+		{ GxNamedScope gxs("~cond.inRange"); inRange = weapon->isWithinAttackRange(obj, victim); }
+		if (!inRange)
+			out = true;
+		else if (gxAttackNeedsSight(obj) && !weapon->isContactWeapon() && !victim->isSignificantlyAboveTerrain() && gxAttackOnGround(obj))
+		{
+			GxNamedScope gxs("~cond.viewBlocked");
+			out = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), victim, *victim->getPosition());
+		}
+	}
+	GX_ATTACKTESTS_VERIFY("objectRange", out, gxOutOfWeaponRangeObjectFull(thisState, userData));
+	return out;
+}
+
 static Bool inWeaponRangeObject(State *thisState, void* userData)
 {
 	return !outOfWeaponRangeObject(thisState, userData);
 }
 
+static Bool gxWantToSquishTargetFull( State *thisState, void* userData );
 Bool wantToSquishTarget( State *thisState, void* userData )
+{
+	if (!(GLES3_Page_Switches8() & (1 << 20)))
+		return gxWantToSquishTargetFull(thisState, userData);
+
+	// attackTests: the rule-wide and player tests (true for few units) before the victim's container,
+	// the turret lookup and the crush test
+	Object *obj = thisState->getMachineOwner();
+	Object *victim = thisState->getMachineGoalObject();
+	Bool want = obj && victim && TheAI->getAiData()->m_aiCrushesInfantry
+		&& obj->getControllingPlayer() && obj->getControllingPlayer()->getPlayerType() == PLAYER_COMPUTER
+		&& !victim->getContainedBy()
+		&& obj->getAI() && obj->getAI()->getWhichTurretForCurWeapon() != TURRET_INVALID
+		&& obj->canCrushOrSquish(victim) && !obj->isKindOf(KINDOF_DONT_AUTO_CRUSH_INFANTRY);
+	GX_ATTACKTESTS_VERIFY("squish", want, gxWantToSquishTargetFull(thisState, userData));
+	return want;
+}
+
+static Bool gxWantToSquishTargetFull( State *thisState, void* userData )
 {
 	Object *obj = thisState->getMachineOwner();
 	Object *victim = thisState->getMachineGoalObject();
@@ -1344,7 +1435,29 @@ Bool wantToSquishTarget( State *thisState, void* userData )
 	return false;
 }
 
+static Bool gxOutOfWeaponRangePositionFull( State *thisState, void* userData );
 Bool outOfWeaponRangePosition( State *thisState, void* userData )
+{
+	if (!(GLES3_Page_Switches8() & (1 << 20)))
+		return gxOutOfWeaponRangePositionFull(thisState, userData);
+
+	// attackTests: out when the view is blocked or out of range; the range test first
+	Object *obj = thisState->getMachineOwner();
+	const Coord3D *pos = thisState->getMachineGoalPosition();
+	Weapon *weapon = obj->getCurrentWeapon();
+	Bool out = false;
+	if (weapon && pos)
+	{
+		if (!weapon->isWithinAttackRange(obj, pos))
+			out = true;
+		else if (gxAttackNeedsSight(obj) && gxAttackOnGround(obj))
+			out = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), nullptr, *pos);
+	}
+	GX_ATTACKTESTS_VERIFY("positionRange", out, gxOutOfWeaponRangePositionFull(thisState, userData));
+	return out;
+}
+
+static Bool gxOutOfWeaponRangePositionFull( State *thisState, void* userData )
 {
 	Object *obj = thisState->getMachineOwner();
 	const Coord3D *pos = thisState->getMachineGoalPosition();

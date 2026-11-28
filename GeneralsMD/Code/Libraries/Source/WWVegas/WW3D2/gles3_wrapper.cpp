@@ -523,6 +523,7 @@ void GLES3_Begin_Scene() {
             return 0   // eighth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, 30-31 main
                  | (o.priorityNoSort === true ? 262144 : 0)   // bit 18 (ai): findClosestEnemy with attack priorities picks in one pass, no near-to-far sort (AI.cpp; exact)
                  | (o.filterOrder === false ? 0 : 524288)   // bit 19 (ai, on): guard searches test weapons last (AIGuard.cpp; exact)
+                 | (o.attackTests === false ? 0 : 1048576)   // bit 20 (ai, on): attack machines' per-frame transition tests run the cheap tests first (range before line of sight; AIStates.cpp; exact)
                  | (o.moduleCost === true ? 16777216 : 0);   // bit 24 (query): with tickTiming, cost per module type and per created object template, printed as GXMOD / GXSPAWN lines (GxTime.h; measuring only)
         });
         g_PageSwitches7 = EM_ASM_INT({

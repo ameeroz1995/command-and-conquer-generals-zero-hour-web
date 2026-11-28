@@ -5030,3 +5030,15 @@ Level within noise. batchScan on is timed once query's pass lands.
   inflated): AIAttackMoveToState self 1.40 ms (507 calls), ~sm.transitions 1.31 (1542), ~sm.tests 0.61 (283),
   ~sm.enter 0.49, canAttack 0.33, viewBlocked 0.14, inRange 0.12, stopMoving 0.13. No single big item: the
   per-frame attack cost is many ~1 us calls.
+
+## 2026-11-29 (ai): phase 13 part B, attackTests ON (eighth word bit 20, exact): attack-state transition tests
+- The attack machines' per-frame transition tests (outOfWeaponRangeObject / Position, wantToSquishTarget; also
+  the turret aim state's range test) run cheap tests first: weapon range before the line-of-sight walk (which
+  only runs when in range, and only for units that need sight), the rule-wide and player crush tests before
+  the container, turret and crush tests. All tests only read, so the answer is the same; the old bodies are
+  kept as the reference and compared in verify mode (GXVERIFY attackTests, no mismatch lines).
+- Gates on ai-p13h (mt): referee matches (verify on); merge8-ai7 6000 frames with verify matches; merge8-ai7
+  36004 frames matches (520 s).
+- Battle, draw off, tickTiming off (off, on, on, off): strikes work 41.1 / 42.6 off vs 39.7 / 39.5 on ms
+  (-6%), armies 32.4 / 36.1 vs 31.3 / 30.4, aftermath 25.7 / 25.3 vs 24.2 / 22.4; load 7.5-10.
+- merge8-ai7 18000 timing: logic 5.978 / 5.233 off vs 5.515 / 5.830 on ms/tick (level, load 8-10).
