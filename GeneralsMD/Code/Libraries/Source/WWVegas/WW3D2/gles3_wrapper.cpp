@@ -540,7 +540,10 @@ void GLES3_Begin_Scene() {
                  | (o.xfSame === true ? 512 : 0)   // bit 9 (paths): a transform change that leaves the matrix, position and angle bit-for-bit the same skips the reactions (Object.cpp; same game)
                  | (o.triggerMask === true ? 1024 : 0)   // bit 10 (paths): a moved unit tests only the trigger areas whose bounds touch its 64-unit cell (PolygonTrigger.cpp, Object.cpp; same game)
                  | (o.xfNoColumns === true ? 2048 : 0)   // bit 11 (paths): with geomColumns, the transform is not copied into the store's plain columns; the direction reads the stored matrix (GxUnitStore.h; same game)
-                 | (o.drawSync === true ? 64 : 0);   // bit 6 (paths): an object's transform change reaches its drawable's draw modules on their next use, the next change or before the client update (Drawable.cpp; same game)
+                 | (o.drawSync === true ? 64 : 0)   // bit 6 (paths): an object's transform change reaches its drawable's draw modules on their next use, the next change or before the client update (Drawable.cpp; same game)
+                 | (o.priorityNoSort === true ? 262144 : 0)   // bit 18 (ai): findClosestEnemy with attack priorities picks in one pass, no near-to-far sort (AI.cpp; exact)
+                 | (o.filterOrder === false ? 0 : 524288)   // bit 19 (ai, on): guard searches test weapons last (AIGuard.cpp; exact)
+                 | (o.attackTests === false ? 0 : 1048576);   // bit 20 (ai, on): attack machines' per-frame transition tests run the cheap tests first (range before line of sight; AIStates.cpp; exact)
         });
         g_PageSwitches7 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

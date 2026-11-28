@@ -5143,3 +5143,28 @@ Level within noise. batchScan on is timed once query's pass lands.
   measured gain. Stays OFF.
 - JetAIUpdate (GXJET, measuring only): its own work is ~0.17 ms/tick with timers on (~0.08 real); 77% of the
   module's time is the AIUpdateInterface base update (ai's state machines). No jet kernel (main agreed).
+## 2026-11-28 (ai): phase 13 part B, filterOrder guard half ON (eighth word bit 19)
+- filterOrder now only reorders the guard search's filters (AIGuard.cpp: weapon test after side, map status,
+  area and flying). The findClosestEnemy half is removed (no gain). Default ON.
+- Gates on ai-p13g (mt): referee matches; merge8-ai7 36004 frames matches (937 s).
+- merge8-ai7 timing, 18000 frames, swapped pairs: logic off 4.958 / 4.797, on 4.711 / 4.680 ms/tick (-3.7%);
+  search 0.642 / 0.626 -> 0.495 / 0.489.
+- Battle, draw off, tickTiming off (off, on, on, off), strikes work 37.9 / 34.4 off vs 34.5 / 40.2 on ms
+  (the second "on" ran at load 12): level, as expected (guard search is ~0.02 ms/tick in the battle).
+- Measuring scopes added (tickTiming only): ~sm.tests / ~sm.enter / ~sm.exit, ~fce, ~cond.viewBlocked /
+  ~cond.inRange / ~cond.canAttack, ~attackMove.stopMoving / ~attackMove.repath. Battle ranking (timers on,
+  inflated): AIAttackMoveToState self 1.40 ms (507 calls), ~sm.transitions 1.31 (1542), ~sm.tests 0.61 (283),
+  ~sm.enter 0.49, canAttack 0.33, viewBlocked 0.14, inRange 0.12, stopMoving 0.13. No single big item: the
+  per-frame attack cost is many ~1 us calls.
+
+## 2026-11-29 (ai): phase 13 part B, attackTests ON (eighth word bit 20, exact): attack-state transition tests
+- The attack machines' per-frame transition tests (outOfWeaponRangeObject / Position, wantToSquishTarget; also
+  the turret aim state's range test) run cheap tests first: weapon range before the line-of-sight walk (which
+  only runs when in range, and only for units that need sight), the rule-wide and player crush tests before
+  the container, turret and crush tests. All tests only read, so the answer is the same; the old bodies are
+  kept as the reference and compared in verify mode (GXVERIFY attackTests, no mismatch lines).
+- Gates on ai-p13h (mt): referee matches (verify on); merge8-ai7 6000 frames with verify matches; merge8-ai7
+  36004 frames matches (520 s).
+- Battle, draw off, tickTiming off (off, on, on, off): strikes work 41.1 / 42.6 off vs 39.7 / 39.5 on ms
+  (-6%), armies 32.4 / 36.1 vs 31.3 / 30.4, aftermath 25.7 / 25.3 vs 24.2 / 22.4; load 7.5-10.
+- merge8-ai7 18000 timing: logic 5.978 / 5.233 off vs 5.515 / 5.830 on ms/tick (level, load 8-10).
