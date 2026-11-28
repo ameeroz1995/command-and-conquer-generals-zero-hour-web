@@ -525,6 +525,7 @@ void GLES3_Begin_Scene() {
             return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
                  | (o.destroyVec === true ? 2 : 0)   // bit 1 (collide): the end-of-frame destroy list is a kept vector walked by index, not a linked list (GameLogic.cpp; same order, same game)
                  | (o.healVec === true ? 4 : 0)   // bit 2 (collide): whole-player auto-heal fills one reused vector; airfield / carrier healing lists are vectors for each new airfield (AutoHealBehavior.cpp, ParkingPlaceBehavior.cpp, FlightDeckBehavior.cpp; same order, same game)
+                 | (o.clientHulks === true ? 8 : 0)   // bit 3 (collide): match rule clientHulks (rule word 2 bit 2): vehicle husks / wrecks are not game objects; the drawing side shows them (ObjectCreationList.cpp; changes the game, the host / replay decide)
                  | (o.rappelVec === true ? 16 : 0)   // bit 4 (collide): a Chinook rope's rappeller list is a vector for each new rope (ChinookAIUpdate.cpp; same order, same game)
                  | (o.preloadAnims === false ? 0 : 1);   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
         });

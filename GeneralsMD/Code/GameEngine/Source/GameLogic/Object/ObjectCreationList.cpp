@@ -37,6 +37,8 @@
 
 #include "Common/GxMatchRules.h"	// web port: clientDebris match rule
 #include "GameClient/GXClientDebris.h"	// web port: clientDebris record for the drawing side
+#include "GameClient/GXClientHulk.h"	// web port: clientHulks
+#include "GameLogic/Module/SlowDeathBehavior.h"	// web port: clientHulks (the husk's sink timing)
 #include "Common/AudioEventRTS.h"
 #include "Common/DrawModule.h"
 #include "Common/GlobalData.h"
@@ -726,6 +728,7 @@ static void parseFrictionPerSec( INI* ini, void * /*instance*/, void *store, con
 //-------------------------------------------------------------------------------------------------
 // web port: defined by the drawing side; weak so this links without it (pieces are then not drawn)
 extern "C++" void gxClientDebris(const GXClientDebris &d) __attribute__((weak));
+extern "C++" void gxClientHulk(const GXClientHulk &h) __attribute__((weak));	// web port: clientHulks, same
 
 class GenericObjectCreationNugget : public ObjectCreationNugget
 {
@@ -1366,6 +1369,14 @@ protected:
 			DEBUG_ASSERTCRASH(tmpl, ("Object %s not found",m_names[pick].str()));
 			if (!tmpl)
 				continue;
+			// web port: match rule clientHulks (rule word 2 bit 2): a husk / wreck (KINDOF_HULK) that would not go into a
+			// container goes to the drawing side as a record (GXClientHulk.h) instead of being a game object
+			if (m_nameAreObjects && container == nullptr && tmpl->isKindOf(KINDOF_HULK) && gxMatchRule2(GXRULE2_CLIENT_HULKS))
+			{
+				if (gxClientHulk)
+					gxSendClientHulk(tmpl, pos, mtx, orientation, sourceObj, lifetimeFrames);
+				continue;
+			}
 
 			Object *debris = TheThingFactory->newObject( tmpl, debrisOwner );
 			if( !debris )
@@ -1487,6 +1498,73 @@ protected:
 		d.lifetimeFrames = lifetimeFrames; d.minFrames = m_minFrames; d.maxFrames = m_maxFrames;
 		d.fadeIn = m_fadeIn; d.fadeOut = m_fadeOut;
 		gxClientDebris(d);
+	}
+
+	// web port: clientHulks: one husk as a plain record for the drawing side (GXClientHulk.h): what doStuffToObj
+	// and the husk's own modules would do to the object
+	void gxSendClientHulk(const ThingTemplate *tmpl, const Coord3D *pos, const Matrix3D *mtx, Real orientation,
+		const Object *sourceObj, UnsignedInt lifetimeFrames) const
+	{
+		GXClientHulk h;
+		GXClientDebris &d = h.place;
+		d.model = nullptr;
+		d.tmpl = tmpl;
+		d.color = sourceObj ? sourceObj->getIndicatorColor() : 0;
+		d.shadowType = m_shadowType;
+		d.anims = nullptr; d.animCount = 0;
+		d.fxFinal = m_fxFinal; d.bounceSound = &m_bounceSound;
+		Coord3D offset = m_offset;
+		if (mtx)
+			adjustVector(&offset, mtx);
+		d.pos.x = pos->x + offset.x; d.pos.y = pos->y + offset.y; d.pos.z = pos->z + offset.z;
+		d.mtx = mtx;
+		d.orientation = orientation;
+		d.srcVelocity.zero();
+		if (sourceObj && sourceObj->getPhysics())
+			d.srcVelocity = *sourceObj->getPhysics()->getVelocity();
+		d.disposition = m_disposition; d.dispositionIntensity = m_dispositionIntensity;
+		d.mass = m_mass; d.extraBounciness = m_extraBounciness;
+		d.minMag = m_minMag; d.maxMag = m_maxMag; d.minPitch = m_minPitch; d.maxPitch = m_maxPitch;
+		d.spinRate = m_spinRate; d.yawRate = m_yawRate; d.rollRate = m_rollRate; d.pitchRate = m_pitchRate;
+		d.orientInForceDirection = m_orientInForceDirection;
+		d.lifetimeFrames = lifetimeFrames; d.minFrames = m_minFrames; d.maxFrames = m_maxFrames;
+		d.fadeIn = m_fadeIn; d.fadeOut = m_fadeOut;
+		h.particleSystem = m_particleSysName.isEmpty() ? nullptr : m_particleSysName.str();
+		h.lifeMinFrames = h.lifeMaxFrames = 0; h.hasLifetime = false;
+		h.hulkLifetimeCapFrames = TheGameLogic->getHulkMaxLifetimeOverride();
+		h.mass = 0; h.allowBouncing = h.killWhenRestingOnGround = h.hasPhysics = false;
+		h.hasSlowDeath = false; h.sinkDelayFrames = h.sinkDelayVarianceFrames = 0; h.sinkRate = 0;
+		h.destructionDelayFrames = h.destructionDelayVarianceFrames = 0; h.destructionAltitude = 0;
+		h.aboveTerrainSource = sourceObj && sourceObj->isAboveTerrain();
+		const ModuleInfo &mi = tmpl->getBehaviorModuleInfo();
+		for (Int i = 0; i < mi.getCount(); ++i)
+		{
+			const AsciiString &n = mi.getNthName(i);
+			const ModuleData *md = mi.getNthData(i);
+			if (!md)
+				continue;
+			if (!h.hasLifetime && n.compare("LifetimeUpdate") == 0)
+			{
+				const LifetimeUpdateModuleData *l = (const LifetimeUpdateModuleData *)md;
+				h.hasLifetime = true; h.lifeMinFrames = l->m_minFrames; h.lifeMaxFrames = l->m_maxFrames;
+			}
+			else if (!h.hasPhysics && n.compare("PhysicsBehavior") == 0)
+			{
+				const PhysicsBehaviorModuleData *ph = (const PhysicsBehaviorModuleData *)md;
+				h.hasPhysics = true; h.mass = ph->m_mass; h.allowBouncing = ph->m_allowBouncing;
+				h.killWhenRestingOnGround = ph->m_killWhenRestingOnGround;
+			}
+			else if (!h.hasSlowDeath && n.compare("SlowDeathBehavior") == 0)
+			{
+				const SlowDeathBehaviorModuleData *sd = (const SlowDeathBehaviorModuleData *)md;
+				h.hasSlowDeath = true;
+				h.sinkDelayFrames = sd->m_sinkDelay; h.sinkDelayVarianceFrames = sd->m_sinkDelayVariance;
+				h.sinkRate = sd->m_sinkRate;
+				h.destructionDelayFrames = sd->m_destructionDelay; h.destructionDelayVarianceFrames = sd->m_destructionDelayVariance;
+				h.destructionAltitude = sd->m_destructionAltitude;
+			}
+		}
+		gxClientHulk(h);
 	}
 
 	static void parseDebrisObjectNames( INI* ini, void *instance, void *store, const void* /*userData*/ )
