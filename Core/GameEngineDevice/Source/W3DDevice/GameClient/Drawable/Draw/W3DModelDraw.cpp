@@ -1758,6 +1758,30 @@ static void gxRobjPoolClear()
 }
 extern void (*g_gxRobjPoolClear)();	// GameClient.cpp: called from GameClient::reset
 
+/// web port (combat, missileRows): the model a template's W3DModelDraw shows in its default state, for
+/// things drawn as rows (GxMissileRows.cpp -> gxRowSpawn); null if it has none. Cached per template.
+const char *gxDefaultModelName(const ThingTemplate *tmpl)
+{
+	static std::unordered_map<const ThingTemplate *, AsciiString> s_names;
+	auto it = s_names.find(tmpl);
+	if (it == s_names.end())
+	{
+		AsciiString name;
+		const ModuleInfo &mi = tmpl->getDrawModuleInfo();
+		for (Int i = 0; i < mi.getCount() && name.isEmpty(); ++i)
+		{
+			if (mi.getNthName(i) != "W3DModelDraw")
+				continue;
+			const W3DModelDrawModuleData *d = (const W3DModelDrawModuleData *)mi.getNthData(i);
+			const ModelConditionInfo *info = d ? d->findBestInfo(ModelConditionFlags()) : nullptr;
+			if (info)
+				name = info->m_modelName;
+		}
+		it = s_names.emplace(tmpl, name).first;
+	}
+	return it->second.isEmpty() ? nullptr : it->second.str();
+}
+
 /// A render object for (model, scale, house color): a pooled one reset to fresh-clone state, else a new clone.
 RenderObjClass *gxRobjTake(const char *model, Real scale, Int hexColor)
 {

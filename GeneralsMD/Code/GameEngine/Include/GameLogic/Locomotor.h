@@ -283,6 +283,13 @@ public:
 
 	AsciiString getTemplateName() const { return m_template->m_name;}
 	Real getMinSpeed() const { return m_template->m_minSpeed;}
+	// web port (combat, missileRows): the template's undamaged values, for missile rows flying without a locomotor
+	Real gxTmplMaxSpeed() const { return m_template->m_maxSpeed; }
+	Real gxTmplAcceleration() const { return m_template->m_acceleration; }
+	Real gxTmplTurnRate() const { return m_template->m_maxTurnRate; }
+	Real gxTmplMaxThrustAngle() const { return m_template->m_maxThrustAngle; }
+	Real gxTmplPreferredHeight() const { return m_template->m_preferredHeight; }
+	Real gxTmplPreferredHeightDamping() const { return m_template->m_preferredHeightDamping; }
 	Real getAccelPitchLimit() const { return m_template->m_accelPitchLimit;}	///< Maximum amount we will pitch up or down under acceleration (including recoil.)
 	Real getDecelPitchLimit() const { return m_template->m_decelPitchLimit;}	///< Maximum amount we will pitch down under deceleration (including recoil.)
 	Real getBounceKick() const { return m_template->m_bounceKick;}						///< How much simulating rough terrain "bounces" a wheel up.

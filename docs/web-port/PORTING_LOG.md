@@ -5058,3 +5058,38 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Instead:
   - a per-model render-object recycle pool (ninth word bit 12, exact), which helps every spawn;
   - missile rows as a match rule (rule word 2 bit 9), with homing, fuel and PDL / countermeasure / flare search over rows. Drawing goes through the rendering chat's shared row-draw path.
+
+## Phase 13 C (combat): missileRows, match rule (ninth word bit 13 -> rule word 2 bit 9), OFF until the drawing side (2026-11-29)
+- Plain missiles fly as rows, not objects (GxMissileRows.cpp): templates whose behaviour modules are only
+  MissileAIUpdate, PhysicsBehavior, ActiveBody, InstantDeathBehavior, WeaponBonusUpgrade (no DetonateCallsKill, no
+  garrison clearing; weapons without ProjectileStreamName; callers that want no projectile ID). In the battle: Stinger,
+  TankHunter, TunnelDefender, MissileDefender, ComancheAntiTank, Patriot, RaptorJet. RocketBuggyMissile (death weapon),
+  neutron / special-power missiles stay objects.
+- One pass a tick after the update queue (after gxWeaponStatusPass): missile states, Locomotor's THRUST steering math,
+  gravity, fuel, lock / dive, decoys, ground and object collision (bounding-sphere search + geomCollidesWithGeom +
+  shouldProjectileCollideWith), detonation.
+- A hidden stand-in object per (template, player) (masked, unselectable, no collisions, indestructible, its
+  MissileAIUpdate never updates) is moved to the row and is the source for handleProjectileDetonation, the death
+  effects (InstantDeathBehavior::gxRowDeath: onDie's FX / OCL / weapon without destroying), flares
+  (calculateCountermeasureToDivertTo, reportMissileForCountermeasures forwarded to the row). So damage rules are the
+  original ones.
+- Point-defense lasers scan rows by the same tests and shoot them (beam at the row, damage to the row); splash damage
+  reaches rows with dealDamageInternal's filters; DAMAGE_SUBDUAL_MISSILE jams them. Only PDLs have AntiSmallMissile
+  weapons (Weapon.ini), so nothing else needs to target rows.
+- Drawing: GXRowDraw.h copied verbatim from perf/webgpu; gxRowSpawn / Move / Flags / End and gxDefaultModelName
+  (W3DModelDraw.cpp) are weak: on this branch alone rows are not drawn, so the switch stays OFF until merged with
+  rowDraw.
+- Not saved in save games.
+- Battle with the rule (p13s, temporary counters, 1800 ticks): 1966 launched; 1335 reached the target, 89 hit
+  another object, 113 hit the ground, 180 shot down by lasers, 42 jammed, ~227 ended when their target went.
+  moduleCost (rank only): MissileAIUpdate calls 65 -> 31 a tick, WeaponProjectileNew 0.37 -> 0.18 ms/tick
+  (WeaponProjectileRow 0.03).
+- Gates: rule off, p13r: merge8-ai7.rep 36004 frames mt and referee.rep match. Rule on: combat-mr1.rep (new,
+  recorded on p13s with the rule, Twilight Flame 7 AIs, 12003 frames; in AI_SCRIPT_REPLAYS) matches on p13t mt.
+  bench_record's default map fails on lane 7 ("battle map not found"; the file it leaves is a stale replay);
+  recordMap works.
+- Timing, battle draw:false tickTiming off, mt, p13t, order off/on/on/off/on/off (load 4.7-6.3), work ms
+  armies / strikes / aftermath: off 25.8/33.8/20.2, 32.6/38.8/21.6, 28.4/36.5/20.9; on 22.4/34.0/22.5,
+  25.4/37.5/25.1, 23.8/36.1/24.5. Sum off 86.2 vs on 83.8 (-2.8%). The rule plays a different game, so the per-phase
+  swings (armies -17%, aftermath +15%) are mostly a different battle, not cost. Frames over 100 ms 10/10/10 off vs
+  8/11/9 on.

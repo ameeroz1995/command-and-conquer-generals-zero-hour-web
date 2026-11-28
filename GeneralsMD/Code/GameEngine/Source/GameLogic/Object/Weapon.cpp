@@ -34,6 +34,7 @@
 #include "PreRTS.h" // This must go first in EVERY cpp file in the GameEngine
 #include "Common/GxMatchRules.h"
 #include "Common/GxTime.h"
+#include "GameLogic/GxMissileRows.h"	// web port: match rule missileRows
 #include <unordered_map>
 #ifdef __EMSCRIPTEN__
 extern int GLES3_Page_Switches();
@@ -1224,6 +1225,17 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
         sourceObj->getControllingPlayer(); // Need to know so missiles don't
                                            // collide with firer
     Object *projectile;
+    // web port (combat, match rule missileRows): plain missiles fly as rows, no object (GxMissileRows.cpp)
+    if (projectileID == nullptr && gxMissileRowsOn() && getProjectileStreamName().isEmpty()) {
+      GX_WCOST("WeaponProjectileRow");	// moduleCost
+      const Object *rowVictim = scatterRadius > 0.0f ? nullptr : victimObj;
+      if (gxMissileRowLaunch(this, getProjectileTemplate(), sourceObj, rowVictim, &projectileDestination,
+                             wslot, specificBarrelToUse, m_projectileExhausts[sourceObj->getVeterancyLevel()])) {
+        if (SpecialPowerCompletionDie *die = sourceObj->findSpecialPowerCompletionDie())
+          die->notifyScriptEngine();
+        return 0;
+      }
+    }
     {
       GxAllocScope gxSp(GXC_ALLOC_SPAWN); // tickTiming
       GX_WCOST("WeaponProjectileNew");	// moduleCost
@@ -1774,6 +1786,10 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID,
       //	damageInfo.in.m_amount, damageInfo.out.m_actualDamageDealt,
       //damageInfo.out.m_actualDamageClipped));
     }
+    // web port (combat, match rule missileRows): splash reaches missile rows too, with the same filters
+    if (radius > 0.0f && gxMissileRowsOn())
+      gxMissileRowsSplash(this, source, pos, radius, primaryRadiusSqr, primaryDamage, secondaryDamage,
+                          affects, damageType, deathType, sourceID);
   } else {
     DEBUG_CRASH(
         ("projectile weapons should never get dealDamage called directly"));
