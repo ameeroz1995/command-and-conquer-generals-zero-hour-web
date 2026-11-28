@@ -5119,3 +5119,19 @@ Level within noise. batchScan on is timed once query's pass lands.
   Frame 5 unchanged (360 ms, 17 files). Swapped A/B (soa-36 mt, lanes 4+8, load 4-7): armies +11% then -20%,
   aftermath -12% then +9%: noise. Gates matched (referee, merge8-ai7 36004). Dropped; patch kept at
   ~/generals-bench/collide-spawnWarm-dropped.patch.
+
+## 2026-11-29 (collide): phase 13 part D, preloadAnims (eighth word bit 5, ON)
+- With preloadAssets, ModelConditionInfo::preloadAssets also loads each state's animations (getAnimHandle, then
+  released: the asset manager keeps them), and W3DModelDrawModuleData::preloadAssets also walks the transition states
+  (models + animations). Drawing only. Fixes the real-game case found above: a buildable unit's first walk / death /
+  attack animation was a ~20 ms synchronous read mid-game.
+- soa-37 mt, battle draw:false tickTiming:false, swapped bench_ab on lanes 4+8 (load 14-18, same for both arms):
+  pair 1 (on B) work ms 30.7/42.2/26.0 -> 29.7/41.2/25.3; pair 2 (on A) on 30.3/41.9/25.3 vs off 30.4/42.0/25.4.
+  Frames over 100 ms 12 vs 13 (pair 1), 10 vs 11 (pair 2).
+- Single runs, concurrently on lanes 4 and 8: frame 5 (first wave) 513 ms with 18 file reads off -> 306 ms with 2 on;
+  read-ahead list 425 -> 383 files still to read. Heap: map loaded 644 -> 671 MB, battle end 917 -> 934 MB (file cache
+  210 -> 223 MB). Load: no change at the job log's 10 s resolution (not timed finer).
+- merge8-ai7.rep mt timing, off/on/on/off (load 16 -> 9): logic 11.25 / 11.57 / 11.97 / 12.18 ms/tick (drifts with the
+  load, no switch effect), p99 74.3 / 77.4 / 78.3 / 80.4 ms, over 100 ms 119 / 144 / 122 / 148: level.
+- Gates: merge8-ai7 (36004 frames, mt) matches in all four timing runs, referee matches, with it on.
+- ON: the first-wave spike drops 40% for +17-27 MB. Off on its own gives the old behaviour.
