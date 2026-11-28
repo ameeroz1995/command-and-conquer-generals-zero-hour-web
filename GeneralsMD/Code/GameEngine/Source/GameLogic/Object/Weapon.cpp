@@ -34,6 +34,7 @@
 #include "PreRTS.h" // This must go first in EVERY cpp file in the GameEngine
 #include "Common/GxMatchRules.h"
 #include "Common/GxTime.h"
+#include "GameLogic/GxMissileRows.h"	// web port: match rule missileRows
 #include <unordered_map>
 #ifdef __EMSCRIPTEN__
 extern int GLES3_Page_Switches();
@@ -93,6 +94,13 @@ static int GLES3_Page_Switches5() { return 0; }
 #include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Module/ProjectileStreamUpdate.h"
 #include "GameLogic/TerrainLogic.h"
+#include "Common/GxTime.h"
+
+// phase 13 part A (combat): weapon work inside unit updates, timed by name in the moduleCost table
+// (inclusive: choose holds the estimates it asks for, fire holds the projectile and damage it makes)
+#define GX_WCOST(name) static int gxWk_ = -1; \
+	GxCostScope gxWCost_(&GxTimeState::mod, gxCostOn() ? (gxWk_ < 0 ? (gxWk_ = (int)NAMEKEY(name)) : gxWk_) : -1)
+
 
 #define RATIONALIZE_ATTACK_RANGE
 #define ATTACK_RANGE_IS_2D
@@ -1052,6 +1060,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
       handled =
           TRUE; // then let's just pretend like we did the fx by returning true
     } else {
+      GX_WCOST("WeaponDrawFX");	// moduleCost
       handled = sourceObj->getDrawable()->handleWeaponFireFX(
           wslot, specificBarrelToUse, fx, getWeaponSpeed(), reAngle, reDir,
           &targetPos, getPrimaryDamageRadius(bonus));
@@ -1064,6 +1073,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
                                  ? &targetPos
                                  : sourceObj->getDrawable()->getPosition();
       GxAllocScope gxFx(GXC_ALLOC_FX); // tickTiming: allocations in the fire FX (client side)
+      GX_WCOST("WeaponFireFX");	// moduleCost
       FXList::doFXPos(fx, where, sourceObj->getDrawable()->getTransformMatrix(),
                       getWeaponSpeed(), &targetPos,
                       getPrimaryDamageRadius(bonus));
@@ -1077,6 +1087,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
         isProjectileDetonation ? getProjectileDetonationOCL(v) : getFireOCL(v);
     if (oclToUse) {
       GxAllocScope gxSp(GXC_ALLOC_SPAWN); // tickTiming: allocations creating objects
+      GX_WCOST("WeaponFireOCL");	// moduleCost
       ObjectCreationList::create(oclToUse, sourceObj, nullptr);
     }
   }
@@ -1153,11 +1164,13 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
         if (victimObj) {
           projectileDestination.set(victimObj->getPosition());
         }
+        GX_WCOST("WeaponLaser");	// moduleCost
         firingWeapon->createLaser(sourceObj, victimObj, &projectileDestination);
       } else {
         // We are missing our intended target, so now we want to aim at the
         // ground at the projectile offset.
         damageID = INVALID_ID;
+        GX_WCOST("WeaponLaser");	// moduleCost
         firingWeapon->createLaser(sourceObj, nullptr, &projectileDestination);
       }
       if (inflictDamage) {
@@ -1212,8 +1225,20 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
         sourceObj->getControllingPlayer(); // Need to know so missiles don't
                                            // collide with firer
     Object *projectile;
+    // web port (combat, match rule missileRows): plain missiles fly as rows, no object (GxMissileRows.cpp)
+    if (projectileID == nullptr && gxMissileRowsOn() && getProjectileStreamName().isEmpty()) {
+      GX_WCOST("WeaponProjectileRow");	// moduleCost
+      const Object *rowVictim = scatterRadius > 0.0f ? nullptr : victimObj;
+      if (gxMissileRowLaunch(this, getProjectileTemplate(), sourceObj, rowVictim, &projectileDestination,
+                             wslot, specificBarrelToUse, m_projectileExhausts[sourceObj->getVeterancyLevel()])) {
+        if (SpecialPowerCompletionDie *die = sourceObj->findSpecialPowerCompletionDie())
+          die->notifyScriptEngine();
+        return 0;
+      }
+    }
     {
       GxAllocScope gxSp(GXC_ALLOC_SPAWN); // tickTiming
+      GX_WCOST("WeaponProjectileNew");	// moduleCost
       projectile = TheThingFactory->newObject(
           getProjectileTemplate(), owningPlayer->getDefaultTeam());
     }
@@ -1256,6 +1281,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
         break;
     }
     if (pui) {
+      GX_WCOST("WeaponLaunch");	// moduleCost
       VeterancyLevel v = sourceObj->getVeterancyLevel();
       if (scatterRadius > 0.0f) {
         // With a scatter radius, don't follow the victim (overriding the
@@ -1493,6 +1519,7 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID,
                                         const WeaponBonus &bonus,
                                         Bool isProjectileDetonation) const {
   GxAllocScope gxA(GXC_ALLOC_DAMAGE); // tickTiming
+	GX_WCOST("WeaponDamage");	// moduleCost
   if (sourceID == 0) // must have a source
     return;
 
@@ -1759,6 +1786,10 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID,
       //	damageInfo.in.m_amount, damageInfo.out.m_actualDamageDealt,
       //damageInfo.out.m_actualDamageClipped));
     }
+    // web port (combat, match rule missileRows): splash reaches missile rows too, with the same filters
+    if (radius > 0.0f && gxMissileRowsOn())
+      gxMissileRowsSplash(this, source, pos, radius, primaryRadiusSqr, primaryDamage, secondaryDamage,
+                          affects, damageType, deathType, sourceID);
   } else {
     DEBUG_CRASH(
         ("projectile weapons should never get dealDamage called directly"));
@@ -2170,6 +2201,26 @@ void Weapon::computeBonus(const Object *source,
   // a table keyed by both; target evaluation (estimateWeaponDamage per weapon per candidate) then
   // reads the table instead of walking the bonus sets again.
   const WeaponTemplate *tmpl = TheGxWeapons.tmpl[m_row];
+  // Phase 13 B (eighth word bit 12, bonusRows; same game): the last answer per weapon row, kept in
+  // row-indexed columns with the frame and the condition flags it was made for. The bonus chain reads
+  // only the template (fixed per row), the flags and the global bonus set, so a row whose frame and
+  // flags match gets the same bonus without walking the sets. Worker-ready: reads its row, writes
+  // only its own row's slot.
+  if (GLES3_Page_Switches8() & 4096) {
+    static std::vector<UnsignedInt> bFrame, bFlags;
+    static std::vector<WeaponBonus> bVal;
+    static std::vector<const WeaponTemplate *> bTmpl;	// rows are reused: the template is part of the key
+    const size_t r = (size_t)m_row;
+    if (r >= bFrame.size()) { bFrame.resize(r + 64, ~0u); bFlags.resize(r + 64, 0); bVal.resize(r + 64); bTmpl.resize(r + 64, nullptr); }
+    const UnsignedInt now = TheGameLogic->getFrame();
+    if (bFrame[r] == now && bFlags[r] == (UnsignedInt)flags && bTmpl[r] == tmpl) { bonus = bVal[r]; return; }
+    if (TheGlobalData->m_weaponBonusSet)
+      TheGlobalData->m_weaponBonusSet->appendBonuses(flags, bonus);
+    if (tmpl->getExtraBonus())
+      tmpl->getExtraBonus()->appendBonuses(flags, bonus);
+    bFrame[r] = now; bFlags[r] = (UnsignedInt)flags; bVal[r] = bonus; bTmpl[r] = tmpl;
+    return;
+  }
   const Bool table = (GLES3_Page_Switches4() & 67108864) != 0;
   unsigned long long key = 0;
   if (table) {
@@ -2211,6 +2262,7 @@ void Weapon::loadAmmoNow(const Object *sourceObj) {
 
 //-------------------------------------------------------------------------------------------------
 void Weapon::reloadAmmo(const Object *sourceObj) {
+	GX_WCOST("WeaponReload");	// moduleCost
 
   WeaponBonus bonus;
   computeBonus(sourceObj, 0, bonus);
@@ -2352,6 +2404,7 @@ void Weapon::onWeaponBonusChange(const Object *source) {
 Bool Weapon::computeApproachTarget(const Object *source, const Object *target,
                                    const Coord3D *pos, Real angleOffset,
                                    Coord3D &approachTargetPos) const {
+	GX_WCOST("WeaponApproach");	// moduleCost
   // compute unit direction vector from us to our victim
   const Coord3D *targetPos;
   Coord3D dir;
@@ -2508,6 +2561,7 @@ Bool Weapon::isSourceObjectWithGoalPositionWithinAttackRange(
 //-------------------------------------------------------------------------------------------------
 Bool Weapon::isWithinAttackRange(const Object *source,
                                  const Coord3D *pos) const {
+	GX_WCOST("WeaponRangeCheck");	// moduleCost
   Real distSqr = ThePartitionManager->getDistanceSquared(
       source, pos, ATTACK_RANGE_CALC_TYPE);
   Real attackRangeSqr = sqr(getAttackRange(source));
@@ -2526,6 +2580,7 @@ Bool Weapon::isWithinAttackRange(const Object *source,
 //-------------------------------------------------------------------------------------------------
 Bool Weapon::isWithinAttackRange(const Object *source,
                                  const Object *target) const {
+	GX_WCOST("WeaponRangeCheck");	// moduleCost
   Real distSqr;
   Real attackRangeSqr = sqr(getAttackRange(source));
 
@@ -2581,6 +2636,7 @@ Bool Weapon::isWithinAttackRange(const Object *source,
 
 //-------------------------------------------------------------------------------------------------
 Bool Weapon::isTooClose(const Object *source, const Object *target) const {
+	GX_WCOST("WeaponTooClose");	// moduleCost
   Real minAttackRange = TheGxWeapons.tmpl[m_row]->getMinimumAttackRange();
   if (minAttackRange == 0.0f)
     return false;
@@ -2595,6 +2651,7 @@ Bool Weapon::isTooClose(const Object *source, const Object *target) const {
 
 //-------------------------------------------------------------------------------------------------
 Bool Weapon::isTooClose(const Object *source, const Coord3D *pos) const {
+	GX_WCOST("WeaponTooClose");	// moduleCost
   Real minAttackRange = TheGxWeapons.tmpl[m_row]->getMinimumAttackRange();
   if (minAttackRange == 0.0f)
     return false;
@@ -2612,6 +2669,7 @@ Bool Weapon::isGoalPosWithinAttackRange(const Object *source,
                                         const Coord3D *goalPos,
                                         const Object *target,
                                         const Coord3D *targetPos) const {
+	GX_WCOST("WeaponRangeCheck");	// moduleCost
   Real distSqr;
   // Note - undersize by 1/4 of a pathfind cell, so that the goal is not
   // teetering on the edge of firing range.  jba. Note 2 - even with
@@ -2735,6 +2793,7 @@ Real Weapon::getAttackDistance(const Object *source, const Object *victimObj,
 Real Weapon::estimateWeaponDamage(const Object *sourceObj,
                                   const Object *victimObj,
                                   const Coord3D *victimPos) {
+	GX_WCOST("WeaponEstimate");	// moduleCost
   GxAllocScope gxA(GXC_ALLOC_ESTIMATE); // tickTiming
   if (!TheGxWeapons.tmpl[m_row])
     return 0.0f;
@@ -2839,6 +2898,7 @@ Bool Weapon::privateFireWeapon(const Object *sourceObj, Object *victimObj,
                                Bool isProjectileDetonation, Bool ignoreRanges,
                                WeaponBonusConditionFlags extraBonusFlags,
                                ObjectID *projectileID, Bool inflictDamage) {
+	GX_WCOST("WeaponFire");	// moduleCost
   // CRCDEBUG_LOG(("Weapon::privateFireWeapon() for %s",
   // DescribeObject(sourceObj).str())); USE_PERF_TIMER(fireWeapon)
   if (projectileID)
@@ -2849,8 +2909,10 @@ Bool Weapon::privateFireWeapon(const Object *sourceObj, Object *victimObj,
 
   // If we are a networked weapon, tell everyone nearby they might want to get
   // in on this shot
-  if (TheGxWeapons.tmpl[m_row]->getRequestAssistRange() && victimObj)
+  if (TheGxWeapons.tmpl[m_row]->getRequestAssistRange() && victimObj) {
+    GX_WCOST("WeaponAssist");	// moduleCost
     processRequestAssistance(sourceObj, victimObj);
+  }
 
   // For weapon templates that have the leech range weapon flag set, it
   // essentially grants the weapon unlimited range for the remainder of the
@@ -2994,6 +3056,7 @@ Bool Weapon::privateFireWeapon(const Object *sourceObj, Object *victimObj,
                                      ignoreRanges, this, projectileID,
                                      inflictDamage);
     } else {
+      GX_WCOST("WeaponTemplateFire");	// moduleCost
       TheGxWeapons.tmpl[m_row]->fireWeaponTemplate(sourceObj, TheGxWeapons.wslot[m_row], TheGxWeapons.curBarrel[m_row], victimObj,
                                      victimPos, bonus, isProjectileDetonation,
                                      ignoreRanges, this, projectileID,
@@ -3122,6 +3185,7 @@ Object *Weapon::forceFireWeapon(const Object *source, const Coord3D *pos) {
 
 //-------------------------------------------------------------------------------------------------
 WeaponStatus Weapon::getStatus() const {
+	GX_WCOST("WeaponStatus");	// moduleCost
   UnsignedInt now = TheGameLogic->getFrame();
   if (now < TheGxWeapons.preAttack[m_row]) {
     return PRE_ATTACK;
@@ -3140,6 +3204,7 @@ WeaponStatus Weapon::getStatus() const {
 //-------------------------------------------------------------------------------------------------
 Bool Weapon::isWithinTargetPitch(const Object *source,
                                  const Object *victim) const {
+	GX_WCOST("WeaponPitchCheck");	// moduleCost
   if (isContactWeapon() || !isPitchLimited())
     return true;
 

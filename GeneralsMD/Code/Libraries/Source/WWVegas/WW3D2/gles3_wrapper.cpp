@@ -64,8 +64,8 @@ int GLES3_Page_Switches3() { return g_PageSwitches3; }
 // paths 18-23, combat 24-29. Default: the bits whose switches default on.
 static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches8 = 512;	// eighth word (phase 13; default-on: paths xfSame 512): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, 30-31 main
-int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
+static int g_PageSwitches8 = 512;	// eighth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, 30-31 main
+int GLES3_Page_Switches8() { return g_PageSwitches8; }
 static int g_PageSwitches9 = 0;	// ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
@@ -522,7 +522,9 @@ void GLES3_Begin_Scene() {
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
-            return 0;   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+            return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+                 | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
+                 | (o.robjPool === false ? 0 : 4096);   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
         });
         g_PageSwitches8 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
@@ -543,7 +545,13 @@ void GLES3_Begin_Scene() {
                  | (o.drawSync === true ? 64 : 0)   // bit 6 (paths): an object's transform change reaches its drawable's draw modules on their next use, the next change or before the client update (Drawable.cpp; same game)
                  | (o.priorityNoSort === true ? 262144 : 0)   // bit 18 (ai): findClosestEnemy with attack priorities picks in one pass, no near-to-far sort (AI.cpp; exact)
                  | (o.filterOrder === false ? 0 : 524288)   // bit 19 (ai, on): guard searches test weapons last (AIGuard.cpp; exact)
-                 | (o.attackTests === false ? 0 : 1048576);   // bit 20 (ai, on): attack machines' per-frame transition tests run the cheap tests first (range before line of sight; AIStates.cpp; exact)
+                 | (o.attackTests === false ? 0 : 1048576)   // bit 20 (ai, on): attack machines' per-frame transition tests run the cheap tests first (range before line of sight; AIStates.cpp; exact)
+                 | (o.preloadAssets === false ? 0 : 1)   // bit 0 (collide, on): models / textures of the map's objects, the factions' buildable things (KINDOF_PRELOAD), debris and particles load at game start, not at first creation (GameLogic.cpp, GameClient.cpp; drawing only, same game)
+                 | (o.clientDebris === true ? 4 : 0)   // bit 2 (collide): match rule clientDebris (rule word 2 bit 1): generic debris not created as game objects (ObjectCreationList.cpp; changes the game, the host / replay decide)
+                 | (o.bonusRows === false ? 0 : 4096)   // bit 12 (combat): weapon bonus answer kept per weapon row for the frame (Weapon.cpp computeBonus; same game)
+                 | (o.chooseRows === false ? 0 : 8192)   // bit 13 (combat): weapon choice reads victim anti mask / AI once, no range walk for PREFER_MOST_DAMAGE (WeaponSet.cpp; same game)
+                 | (o.fireBoneCache === true ? 16384 : 0)   // bit 14 (combat): fire-bone transform kept per frame per render object and bone (W3DModelDraw.cpp; client only)
+                 | (o.fireFXQueue === false ? 0 : 32768);   // bit 15 (combat): weapon fire FX queued in the logic tick, played at the start of GameClient::update (W3DModelDraw.cpp; client random only, same game)
         });
         g_PageSwitches7 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

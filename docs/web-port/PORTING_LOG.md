@@ -5168,3 +5168,79 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Battle, draw off, tickTiming off (off, on, on, off): strikes work 41.1 / 42.6 off vs 39.7 / 39.5 on ms
   (-6%), armies 32.4 / 36.1 vs 31.3 / 30.4, aftermath 25.7 / 25.3 vs 24.2 / 22.4; load 7.5-10.
 - merge8-ai7 18000 timing: logic 5.978 / 5.233 off vs 5.515 / 5.830 on ms/tick (level, load 8-10).
+## 2026-11-28 (collide): phase 13 part D, creation spikes: preloadAssets (eighth word bit 0, ON)
+- Part A numbers (soa-26, moduleCost): creation 1.83 ms/tick in the battle, units 40-110 ms each with 290-755
+  allocations; in merge8-ai7.rep buildings are the spikes (GLAScudStorm 186 ms / 35583 allocations, AmericaWarFactory
+  175, ChinaInternetCenter 170). The max per template is far above its average: the first one of a kind pays.
+- Cause: the first drawable of each template loads its models and textures (W3D asset manager). The game already has
+  a fix, GameClient::preloadAssets (map drawables, every KINDOF_PRELOAD template, particles, control bar), run at
+  game start only with the -preload command line (m_preloadAssets). The switch runs it too (GameLogic.cpp).
+  Drawing side only: merge8-ai7.rep (36004 frames) and referee.rep match with it on.
+- soa-27, moduleCost on: battle creation 1.83 -> 0.77 ms/tick, no unit row over 25 ms left (the slowest are
+  missiles); merge8-ai7.rep creation 0.185 -> 0.073 ms/tick, no building spike left.
+- Timing, battle draw:false, tickTiming off, order off/on/on/off, work ms (armies / strikes / aftermath):
+  off 28.0 / 37.5 / 21.3 and 31.2 / 39.0 / 23.6; on 24.9 / 35.2 / 23.9 and 24.0 / 33.2 / 20.0. Frames over 100 ms
+  11 and 12 off, 8 and 9 on. merge8-ai7.rep timing (unpinned): logic 35.80 -> 35.05 ms/tick, over 100 ms
+  4853 -> 4826. ON.
+- Cost: memory. Heap at battle end 658 -> 910 MB (map loaded 279 -> 629 MB): every faction's buildable things are
+  loaded for every game. Flagged to main for the low-end target.
+- Also tried "preloadAll" (every template): slower (logic 45.7 ms/tick with moduleCost), 1366 MB, and referee.rep
+  did not load with it. Removed.
+- Part B (containers): the containers already step in a kernel (containKernels); their steady cost is 1-2 us a call
+  (0.34 ms/tick together in the battle). TransportContain's 70.8 ms max is createPayload, i.e. creation: covered by
+  preloadAssets. TransportAIUpdate has no update of its own (it is AIUpdateInterface on transports: ai's family).
+- soa-28 (preloadAssets on by default): referee.rep and merge8-ai7.rep (36004 frames) match.
+
+## 2026-11-28 (collide): phase 13 part C, clientDebris (eighth word bit 2 -> match rule word 2 bit 1, OFF for now)
+- Generic debris (OCL CreateDebris with model names, template GenericDebris) are full game objects: object ID,
+  physics, lifetime, slow death. In the battle they are half the physics units (physUnits 1770 -> 900 a tick).
+- Rule clientDebris: the OCL no longer creates them (ObjectCreationList.cpp, next to the game's own LOD debris skip).
+  Changes the game (IDs, random numbers), so it is a match rule (GX2 bit 1, value 2); old recordings play without it.
+- soa-28, battle draw:false with tickTiming, order off/on/on/off: logic 42.68 / 40.59 off vs 37.67 / 35.35 on;
+  physics 4.82 / 4.46 vs 2.89 / 2.73; work ms strikes 57.0 / 55.7 vs 46.5 / 44.4, armies 36.0 / 30.2 vs 34.1 / 30.2;
+  frames over 100 ms 41 / 21 off vs 16 / 9 on.
+- OFF until the drawing side lands: with it on the pieces are not drawn at all. The drawing side (rendering chat)
+  gets the pieces as client-only effects.
+
+## Phase 13 C (combat): dumb projectile rows skipped (2026-11-28)
+- In the battle the only dumb projectiles are Toxin truck streams (0.64/tick) and Dragon tank flame (0.13/tick).
+- Their weapons use ProjectileStreamName. The stream is drawn through the live projectile objects' ids (Weapon::newProjectileFired -> ProjectileStreamUpdate), so they must stay objects.
+- What could become rows is about 0.01 projectiles/tick (mob rocks), so dumb rows are skipped (main's call).
+- Instead:
+  - a per-model render-object recycle pool (ninth word bit 12, exact), which helps every spawn;
+  - missile rows as a match rule (rule word 2 bit 9), with homing, fuel and PDL / countermeasure / flare search over rows. Drawing goes through the rendering chat's shared row-draw path.
+
+## Phase 13 C (combat): missileRows, match rule (ninth word bit 13 -> rule word 2 bit 9), OFF until the drawing side (2026-11-29)
+- Plain missiles fly as rows, not objects (GxMissileRows.cpp): templates whose behaviour modules are only
+  MissileAIUpdate, PhysicsBehavior, ActiveBody, InstantDeathBehavior, WeaponBonusUpgrade (no DetonateCallsKill, no
+  garrison clearing; weapons without ProjectileStreamName; callers that want no projectile ID). In the battle: Stinger,
+  TankHunter, TunnelDefender, MissileDefender, ComancheAntiTank, Patriot, RaptorJet. RocketBuggyMissile (death weapon),
+  neutron / special-power missiles stay objects.
+- One pass a tick after the update queue (after gxWeaponStatusPass): missile states, Locomotor's THRUST steering math,
+  gravity, fuel, lock / dive, decoys, ground and object collision (bounding-sphere search + geomCollidesWithGeom +
+  shouldProjectileCollideWith), detonation.
+- A hidden stand-in object per (template, player) (masked, unselectable, no collisions, indestructible, its
+  MissileAIUpdate never updates) is moved to the row and is the source for handleProjectileDetonation, the death
+  effects (InstantDeathBehavior::gxRowDeath: onDie's FX / OCL / weapon without destroying), flares
+  (calculateCountermeasureToDivertTo, reportMissileForCountermeasures forwarded to the row). So damage rules are the
+  original ones.
+- Point-defense lasers scan rows by the same tests and shoot them (beam at the row, damage to the row); splash damage
+  reaches rows with dealDamageInternal's filters; DAMAGE_SUBDUAL_MISSILE jams them. Only PDLs have AntiSmallMissile
+  weapons (Weapon.ini), so nothing else needs to target rows.
+- Drawing: GXRowDraw.h copied verbatim from perf/webgpu; gxRowSpawn / Move / Flags / End and gxDefaultModelName
+  (W3DModelDraw.cpp) are weak: on this branch alone rows are not drawn, so the switch stays OFF until merged with
+  rowDraw.
+- Not saved in save games.
+- Battle with the rule (p13s, temporary counters, 1800 ticks): 1966 launched; 1335 reached the target, 89 hit
+  another object, 113 hit the ground, 180 shot down by lasers, 42 jammed, ~227 ended when their target went.
+  moduleCost (rank only): MissileAIUpdate calls 65 -> 31 a tick, WeaponProjectileNew 0.37 -> 0.18 ms/tick
+  (WeaponProjectileRow 0.03).
+- Gates: rule off, p13r: merge8-ai7.rep 36004 frames mt and referee.rep match. Rule on: combat-mr1.rep (new,
+  recorded on p13s with the rule, Twilight Flame 7 AIs, 12003 frames; in AI_SCRIPT_REPLAYS) matches on p13t mt.
+  bench_record's default map fails on lane 7 ("battle map not found"; the file it leaves is a stale replay);
+  recordMap works.
+- Timing, battle draw:false tickTiming off, mt, p13t, order off/on/on/off/on/off (load 4.7-6.3), work ms
+  armies / strikes / aftermath: off 25.8/33.8/20.2, 32.6/38.8/21.6, 28.4/36.5/20.9; on 22.4/34.0/22.5,
+  25.4/37.5/25.1, 23.8/36.1/24.5. Sum off 86.2 vs on 83.8 (-2.8%). The rule plays a different game, so the per-phase
+  swings (armies -17%, aftermath +15%) are mostly a different battle, not cost. Frames over 100 ms 10/10/10 off vs
+  8/11/9 on.
