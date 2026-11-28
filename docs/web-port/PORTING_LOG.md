@@ -5127,7 +5127,7 @@ Level within noise. batchScan on is timed once query's pass lands.
   attack animation was a ~20 ms synchronous read mid-game.
 - soa-37 mt, battle draw:false tickTiming:false, swapped bench_ab on lanes 4+8 (load 14-18, same for both arms):
   pair 1 (on B) work ms 30.7/42.2/26.0 -> 29.7/41.2/25.3; pair 2 (on A) on 30.3/41.9/25.3 vs off 30.4/42.0/25.4.
-  Frames over 100 ms 12 vs 13 (pair 1), 10 vs 11 (pair 2).
+  Frames over 100 ms off 12 and 11, on 13 and 10.
 - Single runs, concurrently on lanes 4 and 8: frame 5 (first wave) 513 ms with 18 file reads off -> 306 ms with 2 on;
   read-ahead list 425 -> 383 files still to read. Heap: map loaded 644 -> 671 MB, battle end 917 -> 934 MB (file cache
   210 -> 223 MB). Load: no change at the job log's 10 s resolution (not timed finer).
