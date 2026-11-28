@@ -41,6 +41,10 @@
 // Drawing (rendering chat, GXRowDraw.cpp) and the default model name (W3DModelDraw.cpp); weak, so logic-only
 // builds link without them (rows are then not drawn).
 void gxRowSpawn(const GXRowSpawn &s) __attribute__((weak));
+// perf/webgpu (rendering): spawn from the template's W3DModelDraw (default model, its particle bones, the JAMMED
+// state's bone FX); FALSE if the template has no model draw. Declared here, not in GXRowDraw.h, so that header
+// stays identical to perf/webgpu's.
+Bool gxRowSpawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, const Matrix3D &xf, const char *exhaust) __attribute__((weak));
 void gxRowMove(UnsignedInt key, const Matrix3D &xf) __attribute__((weak));
 void gxRowFlags(UnsignedInt key, UnsignedInt flags) __attribute__((weak));
 void gxRowEnd(UnsignedInt key) __attribute__((weak));
@@ -676,18 +680,24 @@ Bool gxMissileRowLaunch(const WeaponTemplate *detWeap, const ThingTemplate *t, c
 	r.prevPos = r.pos;
 	s_rows.push_back(r);
 
-	if (gxRowSpawn && ti.model)
 	{
-		GXRowSpawn s = {};
-		s.key = GXROW_LANE_PROJECTILE | r.key;
-		s.model = ti.model;
-		s.tmpl = t;
-		s.color = (UnsignedInt)p->getPlayerColor();
+		// drawing only: the template spawn when rendering has it, else the plain model spawn
 		const AsciiString trail = exhaust ? exhaust->getName() : AsciiString::TheEmptyString;
-		s.trail = trail.isEmpty() ? nullptr : trail.str();
-		Matrix3D sx = rowXf(r);
-		s.xf = &sx;
-		gxRowSpawn(s);
+		const char *trailName = trail.isEmpty() ? nullptr : trail.str();
+		const UnsignedInt color = (UnsignedInt)p->getPlayerColor();
+		const Matrix3D sx = rowXf(r);
+		if (!(gxRowSpawnTemplate && gxRowSpawnTemplate(GXROW_LANE_PROJECTILE | r.key, t, color, sx, trailName))
+			&& gxRowSpawn && ti.model)
+		{
+			GXRowSpawn s = {};
+			s.key = GXROW_LANE_PROJECTILE | r.key;
+			s.model = ti.model;
+			s.tmpl = t;
+			s.color = color;
+			s.trail = trailName;
+			s.xf = &sx;
+			gxRowSpawn(s);
+		}
 	}
 
 	// Weapon.cpp: a missile at a unit with countermeasures may be diverted (the proxy stands in; its
