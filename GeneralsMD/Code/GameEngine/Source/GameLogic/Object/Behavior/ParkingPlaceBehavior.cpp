@@ -29,6 +29,7 @@
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/GxUnitStore.h"	// web port: switch words (healVec)
 #include "Common/CRCDebug.h"
 #include "Common/Xfer.h"
 #include "Common/ThingTemplate.h"
@@ -57,6 +58,7 @@ ParkingPlaceBehavior::ParkingPlaceBehavior( Thing *thing, const ModuleData* modu
 {
 
 	GXROW_PARKINGPLACEBEHAVIOR.gotInfo = false;
+	GXROW_PARKINGPLACEBEHAVIOR.gxHealVec = (GLES3_Page_Switches9() & 4) != 0;	// web port: healVec (ninth word bit 2), for this row's life
 	GXROW_PARKINGPLACEBEHAVIOR.heliRallyPoint.zero();
 	GXROW_PARKINGPLACEBEHAVIOR.heliRallyPointExists = FALSE;
 	GXROW_PARKINGPLACEBEHAVIOR.nextHealFrame = FOREVER;
@@ -191,14 +193,15 @@ void ParkingPlaceBehavior::purgeDead()
 
 	{
 		Bool anythingPurged = false;
-		for (std::list<HealingInfo>::iterator it = GXROW_PARKINGPLACEBEHAVIOR.healing.begin(); it != GXROW_PARKINGPLACEBEHAVIOR.healing.end(); /*++it*/)
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for (auto it = gxH.begin(); it != gxH.end(); /*++it*/)
 		{
 			if (it->m_gettingHealedID != INVALID_ID)
 			{
 				Object* objToHeal = TheGameLogic->findObjectByID(it->m_gettingHealedID);
 				if (objToHeal == nullptr || objToHeal->isEffectivelyDead())
 				{
-					it = GXROW_PARKINGPLACEBEHAVIOR.healing.erase(it);
+					it = gxH.erase(it);
 					anythingPurged = true;
 				}
 				else
@@ -207,6 +210,7 @@ void ParkingPlaceBehavior::purgeDead()
 				}
 			}
 		}
+		});
 		if (anythingPurged)
 			resetWakeFrame();
 	}
@@ -600,7 +604,7 @@ const Int HEAL_RATE_FRAMES = LOGICFRAMES_PER_SECOND / 5;
 //-------------------------------------------------------------------------------------------------
 void ParkingPlaceBehavior::resetWakeFrame()
 {
-	if (GXROW_PARKINGPLACEBEHAVIOR.healing.empty())
+	if ((GXROW_PARKINGPLACEBEHAVIOR.gxHealVec ? GXROW_PARKINGPLACEBEHAVIOR.healingVec.empty() : GXROW_PARKINGPLACEBEHAVIOR.healing.empty()))
 	{
 		GXROW_PARKINGPLACEBEHAVIOR.nextHealFrame = FOREVER;
 	}
@@ -615,24 +619,35 @@ void ParkingPlaceBehavior::setHealee(Object* healee, Bool add)
 {
 	if (add)
 	{
-		for (std::list<HealingInfo>::const_iterator it = GXROW_PARKINGPLACEBEHAVIOR.healing.begin(); it != GXROW_PARKINGPLACEBEHAVIOR.healing.end(); ++it)
+		Bool gxFound = false;
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for (auto it = gxH.begin(); it != gxH.end(); ++it)
 		{
 			if (it->m_gettingHealedID == healee->getID())
+			{
+				gxFound = true;
 				return;
+			}
 		}
+		});
+		if (gxFound)
+			return;
 		HealingInfo info;
 		info.m_gettingHealedID = healee->getID();
 		info.m_healStartFrame = TheGameLogic->getFrame();
-		GXROW_PARKINGPLACEBEHAVIOR.healing.push_back(info);
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		gxH.push_back(info);
+		});
 		resetWakeFrame();
 	}
 	else
 	{
-		for (std::list<HealingInfo>::iterator it = GXROW_PARKINGPLACEBEHAVIOR.healing.begin(); it != GXROW_PARKINGPLACEBEHAVIOR.healing.end(); /*++it*/)
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for (auto it = gxH.begin(); it != gxH.end(); /*++it*/)
 		{
 			if (it->m_gettingHealedID == healee->getID())
 			{
-				it = GXROW_PARKINGPLACEBEHAVIOR.healing.erase(it);
+				it = gxH.erase(it);
 				resetWakeFrame();
 			}
 			else
@@ -640,6 +655,7 @@ void ParkingPlaceBehavior::setHealee(Object* healee, Bool add)
 				++it;
 			}
 		}
+		});
 	}
 }
 
@@ -732,14 +748,15 @@ UpdateSleepTime ParkingPlaceBehavior::update()
 	{
 		GXROW_PARKINGPLACEBEHAVIOR.nextHealFrame = now + HEAL_RATE_FRAMES;
 		const ParkingPlaceBehaviorModuleData* d = getParkingPlaceBehaviorModuleData();
-		for (std::list<HealingInfo>::iterator it = GXROW_PARKINGPLACEBEHAVIOR.healing.begin(); it != GXROW_PARKINGPLACEBEHAVIOR.healing.end(); /*++it*/)
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for (auto it = gxH.begin(); it != gxH.end(); /*++it*/)
 		{
 			if (it->m_gettingHealedID != INVALID_ID)
 			{
 				Object* objToHeal = TheGameLogic->findObjectByID(it->m_gettingHealedID);
 				if (objToHeal == nullptr || objToHeal->isEffectivelyDead())
 				{
-					it = GXROW_PARKINGPLACEBEHAVIOR.healing.erase(it);
+					it = gxH.erase(it);
 				}
 				else
 				{
@@ -758,6 +775,7 @@ UpdateSleepTime ParkingPlaceBehavior::update()
 				}
 			}
 		}
+		});
 	}
 
 	return UPDATE_SLEEP_NONE;
@@ -1078,14 +1096,15 @@ void ParkingPlaceBehavior::xfer( Xfer *xfer )
 	}
 
 	// healees
-	UnsignedByte healCount = GXROW_PARKINGPLACEBEHAVIOR.healing.size();
+	UnsignedByte healCount = 0;
+	gxHealing([&](auto &gxH) { healCount = (UnsignedByte)gxH.size(); });	// web port: healVec
 	xfer->xferUnsignedByte( &healCount );
 	if( xfer->getXferMode() == XFER_SAVE )
 	{
 
 		// save all elements
-		std::list< HealingInfo >::iterator it;
-		for( it = GXROW_PARKINGPLACEBEHAVIOR.healing.begin(); it != GXROW_PARKINGPLACEBEHAVIOR.healing.end(); ++it )
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for( auto it = gxH.begin(); it != gxH.end(); ++it )
 		{
 
 			// save object ID
@@ -1093,12 +1112,15 @@ void ParkingPlaceBehavior::xfer( Xfer *xfer )
 			xfer->xferUnsignedInt( &((*it).m_healStartFrame) );
 
 		}
+		});
 
 	}
 	else if( xfer->getXferMode() == XFER_LOAD )
 	{
 		// read all elements
-		GXROW_PARKINGPLACEBEHAVIOR.healing.clear();
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		gxH.clear();
+		});
 		for( i = 0; i < healCount; ++i )
 		{
 			HealingInfo info;
@@ -1106,7 +1128,9 @@ void ParkingPlaceBehavior::xfer( Xfer *xfer )
 			// read object ID
 			xfer->xferObjectID( &info.m_gettingHealedID );
 			xfer->xferUnsignedInt( &info.m_healStartFrame );
-			GXROW_PARKINGPLACEBEHAVIOR.healing.push_back(info);
+			gxHealing([&](auto &gxH) {	// web port: healVec
+			gxH.push_back(info);
+			});
 
 		}
 

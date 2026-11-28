@@ -29,6 +29,7 @@
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/GxUnitStore.h"	// web port: switch words (healVec)
 
 #include "Common/CRCDebug.h"
 #include "Common/Player.h"
@@ -136,6 +137,7 @@ FlightDeckBehavior::FlightDeckBehavior( Thing *thing, const ModuleData* moduleDa
 {
 
 	GXROW_FLIGHTDECKBEHAVIOR.gotInfo = false;
+	GXROW_FLIGHTDECKBEHAVIOR.gxHealVec = (GLES3_Page_Switches9() & 4) != 0;	// web port: healVec (ninth word bit 2), for this row's life
 
 	GXROW_FLIGHTDECKBEHAVIOR.nextHealFrame = FOREVER;
 	setWakeFrame(getObject(), UPDATE_SLEEP_NONE);
@@ -337,14 +339,15 @@ void FlightDeckBehavior::purgeDead()
 
 	{
 		Bool anythingPurged = false;
-		for (std::list<HealingInfo>::iterator it = GXROW_FLIGHTDECKBEHAVIOR.healing.begin(); it != GXROW_FLIGHTDECKBEHAVIOR.healing.end(); /*++it*/)
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for (auto it = gxH.begin(); it != gxH.end(); /*++it*/)
 		{
 			if (it->m_gettingHealedID != INVALID_ID)
 			{
 				Object* objToHeal = TheGameLogic->findObjectByID(it->m_gettingHealedID);
 				if (objToHeal == nullptr || objToHeal->isEffectivelyDead())
 				{
-					it = GXROW_FLIGHTDECKBEHAVIOR.healing.erase(it);
+					it = gxH.erase(it);
 					anythingPurged = true;
 				}
 				else
@@ -353,6 +356,7 @@ void FlightDeckBehavior::purgeDead()
 				}
 			}
 		}
+		});
 		if (anythingPurged)
 			resetWakeFrame();
 	}
@@ -976,7 +980,7 @@ const Int HEAL_RATE_FRAMES = LOGICFRAMES_PER_SECOND / 5;
 //-------------------------------------------------------------------------------------------------
 void FlightDeckBehavior::resetWakeFrame()
 {
-	if (GXROW_FLIGHTDECKBEHAVIOR.healing.empty())
+	if ((GXROW_FLIGHTDECKBEHAVIOR.gxHealVec ? GXROW_FLIGHTDECKBEHAVIOR.healingVec.empty() : GXROW_FLIGHTDECKBEHAVIOR.healing.empty()))
 	{
 		GXROW_FLIGHTDECKBEHAVIOR.nextHealFrame = FOREVER;
 	}
@@ -991,24 +995,35 @@ void FlightDeckBehavior::setHealee(Object* healee, Bool add)
 {
 	if (add)
 	{
-		for (std::list<HealingInfo>::const_iterator it = GXROW_FLIGHTDECKBEHAVIOR.healing.begin(); it != GXROW_FLIGHTDECKBEHAVIOR.healing.end(); ++it)
+		Bool gxFound = false;
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for (auto it = gxH.begin(); it != gxH.end(); ++it)
 		{
 			if (it->m_gettingHealedID == healee->getID())
+			{
+				gxFound = true;
 				return;
+			}
 		}
+		});
+		if (gxFound)
+			return;
 		HealingInfo info;
 		info.m_gettingHealedID = healee->getID();
 		info.m_healStartFrame = TheGameLogic->getFrame();
-		GXROW_FLIGHTDECKBEHAVIOR.healing.push_back(info);
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		gxH.push_back(info);
+		});
 		resetWakeFrame();
 	}
 	else
 	{
-		for (std::list<HealingInfo>::iterator it = GXROW_FLIGHTDECKBEHAVIOR.healing.begin(); it != GXROW_FLIGHTDECKBEHAVIOR.healing.end(); /*++it*/)
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for (auto it = gxH.begin(); it != gxH.end(); /*++it*/)
 		{
 			if (it->m_gettingHealedID == healee->getID())
 			{
-				it = GXROW_FLIGHTDECKBEHAVIOR.healing.erase(it);
+				it = gxH.erase(it);
 				resetWakeFrame();
 			}
 			else
@@ -1016,6 +1031,7 @@ void FlightDeckBehavior::setHealee(Object* healee, Bool add)
 				++it;
 			}
 		}
+		});
 	}
 }
 
@@ -1110,14 +1126,15 @@ UpdateSleepTime FlightDeckBehavior::update()
 	if( now >= GXROW_FLIGHTDECKBEHAVIOR.nextHealFrame )
 	{
 		GXROW_FLIGHTDECKBEHAVIOR.nextHealFrame = now + HEAL_RATE_FRAMES;
-		for (std::list<HealingInfo>::iterator it = GXROW_FLIGHTDECKBEHAVIOR.healing.begin(); it != GXROW_FLIGHTDECKBEHAVIOR.healing.end(); /*++it*/)
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for (auto it = gxH.begin(); it != gxH.end(); /*++it*/)
 		{
 			if (it->m_gettingHealedID != INVALID_ID)
 			{
 				Object* objToHeal = TheGameLogic->findObjectByID(it->m_gettingHealedID);
 				if (objToHeal == nullptr || objToHeal->isEffectivelyDead())
 				{
-					it = GXROW_FLIGHTDECKBEHAVIOR.healing.erase(it);
+					it = gxH.erase(it);
 				}
 				else
 				{
@@ -1132,6 +1149,7 @@ UpdateSleepTime FlightDeckBehavior::update()
 				}
 			}
 		}
+		});
 	}
 
 	//Periodically, we want to look at all the aircraft assignments and keep them near the front
@@ -1651,14 +1669,15 @@ void FlightDeckBehavior::xfer( Xfer *xfer )
 	}
 
 	// healees
-	UnsignedByte healCount = GXROW_FLIGHTDECKBEHAVIOR.healing.size();
+	UnsignedByte healCount = 0;
+	gxHealing([&](auto &gxH) { healCount = (UnsignedByte)gxH.size(); });	// web port: healVec
 	xfer->xferUnsignedByte( &healCount );
 	if( xfer->getXferMode() == XFER_SAVE )
 	{
 
 		// save all elements
-		std::list< HealingInfo >::iterator it;
-		for( it = GXROW_FLIGHTDECKBEHAVIOR.healing.begin(); it != GXROW_FLIGHTDECKBEHAVIOR.healing.end(); ++it )
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		for( auto it = gxH.begin(); it != gxH.end(); ++it )
 		{
 
 			// save object ID
@@ -1666,12 +1685,15 @@ void FlightDeckBehavior::xfer( Xfer *xfer )
 			xfer->xferUnsignedInt( &((*it).m_healStartFrame) );
 
 		}
+		});
 
 	}
 	else if( xfer->getXferMode() == XFER_LOAD )
 	{
 		// read all elements
-		GXROW_FLIGHTDECKBEHAVIOR.healing.clear();
+		gxHealing([&](auto &gxH) {	// web port: healVec
+		gxH.clear();
+		});
 		for( i = 0; i < healCount; ++i )
 		{
 			HealingInfo info;
@@ -1679,7 +1701,9 @@ void FlightDeckBehavior::xfer( Xfer *xfer )
 			// read object ID
 			xfer->xferObjectID( &info.m_gettingHealedID );
 			xfer->xferUnsignedInt( &info.m_healStartFrame );
-			GXROW_FLIGHTDECKBEHAVIOR.healing.push_back(info);
+			gxHealing([&](auto &gxH) {	// web port: healVec
+			gxH.push_back(info);
+			});
 
 		}
 

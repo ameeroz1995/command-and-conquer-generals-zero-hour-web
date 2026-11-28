@@ -202,6 +202,7 @@ private:
 	GxRow<struct GxParkingPlaceBehaviorRow> m_gxParkingPlaceBehaviorRow;	///< web port (round 5): this unit's row in TheGxParkingPlaceBehaviors
 	friend struct GxParkingPlaceBehaviorRow;
 	inline struct GxParkingPlaceBehaviorRow &gxRow() const;
+	template <class F> void gxHealing(F f) const;	///< web port (healVec): f(the healing list or vector, whichever this row uses)
 
 	Bool postponeRunwayReservation(UnsignedInt spaceIndex, Bool forLanding);
 	void buildInfo();
@@ -220,6 +221,8 @@ struct GxParkingPlaceBehaviorRow
 	std::vector<ParkingPlaceBehavior::ParkingPlaceInfo> spaces;
 	std::vector<ParkingPlaceBehavior::RunwayInfo> runways;
 	std::list<ParkingPlaceBehavior::HealingInfo> healing;
+	std::vector<ParkingPlaceBehavior::HealingInfo> healingVec;	///< web port (healVec, ninth word bit 2): the same list as a vector, used when gxHealVec
+	Bool gxHealVec = false;	///< healVec: picked when the row is made, kept for its life (so toggling stays exact)
 	UnsignedInt nextHealFrame;
 	Bool gotInfo;
 	Coord3D heliRallyPoint;
@@ -228,5 +231,6 @@ struct GxParkingPlaceBehaviorRow
 
 
 inline GxParkingPlaceBehaviorRow &ParkingPlaceBehavior::gxRow() const { return const_cast<GxParkingPlaceBehaviorRow &>(*m_gxParkingPlaceBehaviorRow); }
+template <class F> inline void ParkingPlaceBehavior::gxHealing(F f) const { GxParkingPlaceBehaviorRow &r = gxRow(); if (r.gxHealVec) f(r.healingVec); else f(r.healing); }
 inline Int ParkingPlaceBehavior::getRunwayCount() const { return gxRow().runways.size(); }
 

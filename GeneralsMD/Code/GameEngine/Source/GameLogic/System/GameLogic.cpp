@@ -2547,9 +2547,13 @@ void GameLogic::processDestroyList()
 {
 	//USE_PERF_TIMER(processDestroyList)
 
-	for( ObjectPointerListIterator iterator = m_objectsToDestroy.begin(); iterator != m_objectsToDestroy.end(); iterator++ )
+	// web port (destroyVec, ninth word bit 1): this frame's destroys are in m_gxDestroyVec, walked by index
+	// (an entry added while walking is reached, as with the list); the list is then empty.
+	const Bool gxVec = m_gxDestroyVecOn;
+	ObjectPointerListIterator iterator = m_objectsToDestroy.begin();
+	for( size_t gxI = 0; gxVec ? gxI < m_gxDestroyVec.size() : iterator != m_objectsToDestroy.end(); gxVec ? (void)++gxI : (void)iterator++ )
 	{
-		Object* currentObject = (*iterator);
+		Object* currentObject = gxVec ? m_gxDestroyVec[gxI] : (*iterator);
 
 #ifdef ALLOW_NONSLEEPY_UPDATES
 		for (std::list<UpdateModulePtr>::iterator it = m_normalUpdates.begin(); it != m_normalUpdates.end(); /* nothing */)
@@ -2674,6 +2678,8 @@ void GameLogic::processDestroyList()
 
 	m_objectsToDestroy.clear();//list full of bad pointers now, clear it.  If anyone's deletion resulted
 	//in the request for a new deletion (sub-object), the new object was added to the end of this list.
+	m_gxDestroyVec.clear();
+	m_gxDestroyVecOn = (GLES3_Page_Switches9() & 2) != 0;	// destroyVec: picked while both are empty, so toggling stays exact
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -4997,7 +5003,10 @@ void GameLogic::destroyObject( Object *obj )
 	}
 
 	// add to end of destruction list, in case something is being destroyed and trying to destroy subobjects
-	m_objectsToDestroy.push_back(obj);
+	if (m_gxDestroyVecOn)	// web port: destroyVec (ninth word bit 1)
+		m_gxDestroyVec.push_back(obj);
+	else
+		m_objectsToDestroy.push_back(obj);
 
 	// run any on destroy logic internal to the object
 	obj->onDestroy();

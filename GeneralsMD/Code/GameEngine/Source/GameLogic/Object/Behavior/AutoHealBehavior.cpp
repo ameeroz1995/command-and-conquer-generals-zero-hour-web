@@ -85,6 +85,7 @@ struct AutoHealPlayerScanHelper
 	KindOfMaskType m_forbiddenKindOf;
 	Object *m_theHealer;
 	ObjectPointerList *m_objectList;
+	std::vector<Object*> *m_gxObjectVec;	///< web port (healVec, ninth word bit 2): filled instead of m_objectList when set
 	Bool m_skipSelfForHealing;
 };
 
@@ -114,7 +115,10 @@ static void checkForAutoHeal( Object *testObj, void *userData )
 	if( !gxBelowMaxHealth(testObj) )
 		return;
 
-	listToAddTo->push_back(testObj);
+	if (helper->m_gxObjectVec)
+		helper->m_gxObjectVec->push_back(testObj);
+	else
+		listToAddTo->push_back(testObj);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -242,10 +246,23 @@ UpdateSleepTime AutoHealBehavior::update()
 			helper.m_objectList = &objectsToHeal;
 			helper.m_theHealer = getObject();
 			helper.m_skipSelfForHealing = d->m_skipSelfForHealing;
+			// web port (healVec, ninth word bit 2): one reused vector, same order (a nested pulse falls back to a list)
+			static std::vector<Object*> s_gxHealVec;
+			static Bool s_gxHealVecBusy = false;
+			const Bool gxVec = (GLES3_Page_Switches9() & 4) != 0 && !s_gxHealVecBusy;
+			helper.m_gxObjectVec = gxVec ? &s_gxHealVec : nullptr;
+			if (gxVec) { s_gxHealVecBusy = true; s_gxHealVec.clear(); }
 
 			// Smack all objects with this function, and we will end up with a list of Objects deserving of pulseHealObject
 			owningPlayer->iterateObjects( checkForAutoHeal, &helper );
 
+			if (gxVec)
+			{
+				for (size_t i = 0; i < s_gxHealVec.size(); ++i)
+					pulseHealObject(s_gxHealVec[i]);
+				s_gxHealVec.clear();
+				s_gxHealVecBusy = false;
+			}
 			for( ObjectPointerListIterator iter = objectsToHeal.begin(); iter != objectsToHeal.end(); ++iter )
 			{
 				pulseHealObject(*iter);

@@ -210,6 +210,7 @@ private:
 	GxRow<struct GxFlightDeckBehaviorRow> m_gxFlightDeckBehaviorRow;	///< web port (round 5): this unit's row in TheGxFlightDeckBehaviors
 	friend struct GxFlightDeckBehaviorRow;
 	inline struct GxFlightDeckBehaviorRow &gxRow() const;
+	template <class F> void gxHealing(F f) const;	///< web port (healVec): f(the healing list or vector, whichever this row uses)
 
 
 
@@ -223,6 +224,8 @@ struct GxFlightDeckBehaviorRow
 	std::vector<FlightDeckBehavior::FlightDeckInfo> spaces;
 	std::vector<FlightDeckBehavior::RunwayInfo> runways;
 	std::list<FlightDeckBehavior::HealingInfo> healing;
+	std::vector<FlightDeckBehavior::HealingInfo> healingVec;	///< web port (healVec, ninth word bit 2): the same list as a vector, used when gxHealVec
+	Bool gxHealVec = false;	///< healVec: picked when the row is made, kept for its life (so toggling stays exact)
 	UnsignedInt nextHealFrame;
 	UnsignedInt nextCleanupFrame;
 	UnsignedInt startedProductionFrame;
@@ -240,5 +243,6 @@ struct GxFlightDeckBehaviorRow
 
 
 inline GxFlightDeckBehaviorRow &FlightDeckBehavior::gxRow() const { return const_cast<GxFlightDeckBehaviorRow &>(*m_gxFlightDeckBehaviorRow); }
+template <class F> inline void FlightDeckBehavior::gxHealing(F f) const { GxFlightDeckBehaviorRow &r = gxRow(); if (r.gxHealVec) f(r.healingVec); else f(r.healing); }
 inline Int FlightDeckBehavior::getRunwayCount() const { return gxRow().runways.size(); }
 
