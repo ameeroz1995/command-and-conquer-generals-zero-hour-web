@@ -54,6 +54,7 @@
 #include "GameClient/DisplayStringManager.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GXClientDebris.h"
+#include "GameClient/GXRowDraw.h"
 #include "GameClient/ClientRandomValue.h"
 #include "Common/DrawModule.h"
 #include "Common/GameAudio.h"
@@ -1654,7 +1655,9 @@ void GameClient::crc( Xfer *xfer )
 namespace {
 struct GXDebrisPiece
 {
-	DrawableID id;
+	DrawableID id;          // drawable path (rowDraw off)
+	UnsignedInt rowKey;     // row path (rowDraw on), 0 = drawable
+	Matrix3D xf;            // row path: current transform
 	Coord3D vel;
 	Real yaw, pitch, roll;
 	UnsignedInt age, life, fadeFrames;
@@ -1665,6 +1668,7 @@ struct GXDebrisPiece
 };
 std::vector<GXDebrisPiece> s_gxDebris;
 UnsignedInt s_gxDebrisFrame = 0;
+UnsignedInt s_gxDebrisNextKey = 0;
 
 enum { GXD_LIKE_EXISTING = 0x1, GXD_ON_GROUND = 0x2, GXD_FLYING = 0x4, GXD_UP = 0x8, GXD_OUT = 0x10,
 	GXD_RANDOM_FORCE = 0x20, GXD_INHERIT_VELOCITY = 0x80 };
@@ -1679,24 +1683,28 @@ void gxClientDebris(const GXClientDebris &d)
 	if (local && ThePartitionManager->getShroudStatusForPlayer(local->getPlayerIndex(), &d.pos) != CELLSHROUD_CLEAR)
 		return;
 
-	Drawable *draw = TheThingFactory->newDrawable(d.tmpl);
-	if (!draw)
-		return;
-	for (DrawModule **dm = draw->getDrawModules(); *dm; ++dm)
+	const GXDebrisAnim *anim = d.anims && d.animCount > 0 ? &d.anims[GameClientRandomValue(0, d.animCount - 1)] : nullptr;
+	const Bool row = gxRowDrawOn();
+	Drawable *draw = nullptr;
+	if (!row)
 	{
-		DebrisDrawInterface *di = (*dm)->getDebrisDrawInterface();
-		if (!di)
-			continue;
-		di->setModelName(d.model, d.color, (ShadowType)d.shadowType);
-		if (d.anims && d.animCount > 0)
+		draw = TheThingFactory->newDrawable(d.tmpl);
+		if (!draw)
+			return;
+		for (DrawModule **dm = draw->getDrawModules(); *dm; ++dm)
 		{
-			const GXDebrisAnim &a = d.anims[GameClientRandomValue(0, d.animCount - 1)];
-			di->setAnimNames(a.initial, a.flying, a.final, d.fxFinal);
+			DebrisDrawInterface *di = (*dm)->getDebrisDrawInterface();
+			if (!di)
+				continue;
+			di->setModelName(d.model, d.color, (ShadowType)d.shadowType);
+			if (anim)
+				di->setAnimNames(anim->initial, anim->flying, anim->final, d.fxFinal);
 		}
 	}
 
 	GXDebrisPiece p;
-	p.id = draw->getID();
+	p.id = draw ? draw->getID() : INVALID_DRAWABLE_ID;
+	p.rowKey = row ? (GXROW_LANE_DEBRIS | (++s_gxDebrisNextKey & 0x0fffffffu)) : 0;
 	p.vel.zero();
 	p.yaw = p.pitch = p.roll = 0.0f;
 	p.age = 0; p.bounces = 0; p.resting = FALSE; p.faded = FALSE;
@@ -1772,16 +1780,28 @@ void gxClientDebris(const GXClientDebris &d)
 	p.vel.x += force.x / mass; p.vel.y += force.y / mass; p.vel.z += force.z / mass;
 
 	if (useMtx)
-		draw->setTransformMatrix(d.mtx);
+		p.xf = *d.mtx;
 	else
-		draw->setOrientation(orientation);
-	draw->setPosition(&pos);
+	{ p.xf.Make_Identity(); p.xf.Rotate_Z(orientation); }
+	p.xf.Set_Translation(Vector3(pos.x, pos.y, pos.z));
+	if (draw)
+		draw->setTransformMatrix(&p.xf);
+	else
+	{
+		GXRowSpawn rs;
+		rs.key = p.rowKey; rs.model = d.model; rs.tmpl = d.tmpl; rs.color = d.color; rs.shadowType = d.shadowType;
+		rs.animInitial = anim ? anim->initial : nullptr; rs.animFlying = anim ? anim->flying : nullptr;
+		rs.animFinal = anim ? anim->final : nullptr; rs.fxFinal = d.fxFinal; rs.trail = nullptr; rs.jammedFx = nullptr; rs.xf = &p.xf;
+		gxRowSpawn(rs);
+		if (p.resting)
+			gxRowLanded(p.rowKey);
+	}
 
 	p.life = d.lifetimeFrames ? d.lifetimeFrames
 		: d.maxFrames ? (UnsignedInt)GameClientRandomValue(d.minFrames, d.maxFrames)
 		: (UnsignedInt)GameClientRandomValue(LOGICFRAMES_PER_SECOND * 3, LOGICFRAMES_PER_SECOND * 5);
 	p.fadeFrames = d.fadeOut ? (p.life / 2 < (UnsignedInt)LOGICFRAMES_PER_SECOND ? p.life / 2 : (UnsignedInt)LOGICFRAMES_PER_SECOND) : 0;
-	if (d.fadeIn)
+	if (d.fadeIn && draw)
 		draw->fadeIn(LOGICFRAMES_PER_SECOND / 3);
 	s_gxDebris.push_back(p);
 }
@@ -1799,22 +1819,34 @@ void gxClientDebrisUpdate()
 	for (size_t i = 0; i < s_gxDebris.size(); ++i)
 	{
 		GXDebrisPiece &p = s_gxDebris[i];
-		Drawable *draw = TheGameClient->findDrawableByID(p.id);
-		if (!draw)
+		Drawable *draw = p.rowKey ? nullptr : TheGameClient->findDrawableByID(p.id);
+		if (!p.rowKey && !draw)
 			continue;
 		if (++p.age >= p.life)
 		{
-			TheGameClient->destroyDrawable(draw);
+			if (draw)
+				TheGameClient->destroyDrawable(draw);
+			else
+				gxRowEnd(p.rowKey);
 			continue;
 		}
 		if (p.fadeFrames && !p.faded && p.age + p.fadeFrames >= p.life)
 		{
-			draw->fadeOut(p.fadeFrames);
+			if (draw)
+				draw->fadeOut(p.fadeFrames);
 			p.faded = TRUE;
+		}
+		if (p.rowKey && p.faded && p.resting)
+		{	// rows have no opacity: a resting piece sinks into the ground instead of fading
+			Vector3 t = p.xf.Get_Translation();
+			t.Z -= 0.3f;
+			p.xf.Set_Translation(t);
+			gxRowMove(p.rowKey, p.xf);
 		}
 		if (!p.resting)
 		{
-			Coord3D pos = *draw->getPosition();
+			Coord3D pos;
+			{ const Vector3 t = p.xf.Get_Translation(); pos.x = t.X; pos.y = t.Y; pos.z = t.Z; }
 			p.vel.z += g;
 			pos.x += p.vel.x; pos.y += p.vel.y; pos.z += p.vel.z;
 			const Real ground = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
@@ -1837,15 +1869,19 @@ void gxClientDebrisUpdate()
 				{
 					p.vel.zero();
 					p.resting = TRUE;
+					if (p.rowKey)
+						gxRowLanded(p.rowKey);
 				}
 			}
-			Matrix3D m = *draw->getTransformMatrix();
 			if (!p.resting)
 			{
-				m.Rotate_Z(p.yaw); m.Rotate_Y(p.pitch); m.Rotate_X(p.roll);
+				p.xf.Rotate_Z(p.yaw); p.xf.Rotate_Y(p.pitch); p.xf.Rotate_X(p.roll);
 			}
-			m.Set_Translation(Vector3(pos.x, pos.y, pos.z));
-			draw->setTransformMatrix(&m);
+			p.xf.Set_Translation(Vector3(pos.x, pos.y, pos.z));
+			if (draw)
+				draw->setTransformMatrix(&p.xf);
+			else
+				gxRowMove(p.rowKey, p.xf);
 		}
 		s_gxDebris[out++] = p;
 	}
@@ -1855,5 +1891,6 @@ void gxClientDebrisUpdate()
 void gxClientDebrisReset()
 {
 	s_gxDebris.clear();
+	gxRowReset();
 	s_gxDebrisFrame = 0;
 }
