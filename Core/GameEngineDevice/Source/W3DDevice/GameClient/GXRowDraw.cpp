@@ -161,7 +161,10 @@ Bool gxRowDrawOn()
 
 Bool gxRowFadeOn()
 {
-	return (GLES3_Page_Switches3() & 16384) != 0;
+	extern bool GXW_On();
+	// rowFade (see-through pass, any renderer) or rowAlpha (batched, WebGPU only: on WebGL it would
+	// fall back to the slow single-mesh fade)
+	return (GLES3_Page_Switches3() & 16384) != 0 || ((GLES3_Page_Switches3() & 32768) != 0 && GXW_On());
 }
 
 void gxRowAlpha(UnsignedInt key, Real alpha)
