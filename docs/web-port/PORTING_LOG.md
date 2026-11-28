@@ -5102,3 +5102,20 @@ Level within noise. batchScan on is timed once query's pass lands.
   pool or lazy logic modules can't remove this. The next cut is inside the drawable's creation (draw modules /
   render-object instancing on first use), which is drawing-side code.
 - The slowest battle frame (531 ms at f123) has no slow creation in it: something else.
+
+## 2026-11-29 (collide): phase 13 part D, the first-drawable cost: synchronous file reads; spawnWarm built and dropped
+- Diag builds soa-34d / soa-35d (not committed), battle, opt, draw:false, preloadAssets on. Every slow creation's
+  time is in the W3D draw module: an on-demand .w3d load (Load_3D_Assets), and in it the file Open, a synchronous
+  range request of ~18-27 ms whatever the size (586 bytes to 290 KB); parsing is < 1 ms. 375 such opens in one battle.
+- At game start (map objects, loading screen) these are models and their textures. In the battle, frames 3-9 load
+  ~20 files (~450 ms, the 360-411 ms frame 5 with "files 17-19"): mostly idle / walk / death animations
+  (uimob*_da2, uitunf_wkc, uihjck_ida ...) of units the benchmark spawns from every general (Slth_, Tank_, CINE_,
+  WebBenchmark.cpp picks every side's infantry / vehicles / aircraft). Those templates are not KINDOF_PRELOAD, so
+  preloadAssets skips them, and preloadAssets loads only models, never animations.
+- The shipped battle read-ahead list (gx_battle_files.inc, warmBattleFiles) lacks 9 of the 12 files checked.
+- spawnWarm (eighth word bit 1, tried): at game start, background exact-range reads (Warm_Queue_JS) of every
+  model / animation file named by the draw modules of every template of the players' sides. Battle: 1494 templates,
+  5350 files, 4433 queued = 156 MB, more than the 128 MB read-ahead cap, and it queued ahead of the battle list.
+  Frame 5 unchanged (360 ms, 17 files). Swapped A/B (soa-36 mt, lanes 4+8, load 4-7): armies +11% then -20%,
+  aftermath -12% then +9%: noise. Gates matched (referee, merge8-ai7 36004). Dropped; patch kept at
+  ~/generals-bench/collide-spawnWarm-dropped.patch.
