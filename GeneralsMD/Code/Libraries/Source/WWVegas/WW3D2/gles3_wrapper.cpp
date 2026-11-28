@@ -68,6 +68,8 @@ static int g_PageSwitches8 = (int)0x2618B20Du;	// merge9: default-on bits of eve
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches9 = (int)0x00003001u;	// merge9: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
+static int g_PageSwitches10 = 0;	// tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+int GLES3_Page_Switches10() { return g_PageSwitches10; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
 static int g_PageSwitches5 = (int)0x30FFFFF3u;	// merge8: default-on bits of every lane, computed from the Settings defaults
@@ -520,6 +522,10 @@ void GLES3_Begin_Scene() {
                  | (o.simdPairs === false ? 0 : 131072)   // bit 17: with pairOffer, the clearly-apart neighbour test 4 at a time with wasm SIMD (PartitionManager.cpp; same game)
                  | (o.simdBody === false ? 0 : 1073741824)   // bit 30 (query): with simdSearch, the search body's enemy test and 2D distance 8 at a time with wasm SIMD (same game)
                  | (o.snapPatch === false ? 0 : -2147483648);   // bit 31 (query): scanManager's per-cell lists patched where units crossed a cell edge, not rebuilt, later in a tick (same game)
+        });
+        g_PageSwitches10 = EM_ASM_INT({
+            var o = (window.GeneralsX && window.GeneralsX.opt) || {};
+            return 0;   // tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
