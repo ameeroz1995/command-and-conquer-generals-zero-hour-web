@@ -58,7 +58,7 @@ static int g_PageSwitches2 = 15 | 16777216 | 32 | 64 | 1048576 | 2097152 | 41943
 int GLES3_Page_Switches2() { return g_PageSwitches2; }
 // Third switch word (round 3 of the logic agents). Bits by owner: paths 0-3, collide 4-7, ai 8-11,
 // query 12-15, combat 16-19; 20-30 free. Default: the bits whose switches default on.
-static int g_PageSwitches3 = 0 | 1 | 16 | 32 | 256 | 16777216 | 128 | 524288 | 134217728 | 33554432 | 1024 | 2048;	// cpopSegments 0, collide 4-5, ai 8, lightDrawableUpdate 10, lightSounds 11, particleWorker 24, lightOffscreen 25 on (recomputed below from the JS defaults)
+static int g_PageSwitches3 = 0 | 1 | 16 | 32 | 256 | 16777216 | 128 | 524288 | 134217728 | 33554432 | 1024 | 2048 | 8192 | 32768;	// collide 4-5, ai 8, particleWorker 24 on
 int GLES3_Page_Switches3() { return g_PageSwitches3; }
 // Fourth switch word (round 5: units as pure data). Bits by owner: collide 0-5, ai 6-11, query 12-17,
 // paths 18-23, combat 24-29. Default: the bits whose switches default on.
@@ -66,6 +66,8 @@ static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of eve
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches8 = 512;	// eighth word (phase 13): collide 0-4, query 5 and 24-29, paths 6-11, combat 12-17, ai 18-23, 30-31 main
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
+static int g_PageSwitches9 = 0;	// ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
 static int g_PageSwitches5 = (int)0x30FFFFF3u;	// merge8: default-on bits of every lane, computed from the Settings defaults
@@ -84,6 +86,7 @@ static std::vector<unsigned int> g_TexSerial; // by GL texture id
 int gx_gc_hits = 0, gx_gc_captures = 0, gx_gc_plain = 0, gx_gc_slides = 0;
 const float* gx_skin_palette = nullptr; unsigned int gx_skin_bones = 0; GLuint gx_skin_bone_buffer = 0; // a skinned instanced draw in progress (with gx_instance_count)
 const float* gx_instance_uv = nullptr; // with them: one stage 0 texture offset (2 floats) per instance, or null
+const float* gx_instance_alpha = nullptr; // rowAlpha (WebGPU only): with them, one opacity per instance multiplied into its material alpha, or null
 const float* gx_instance_matrices = nullptr; unsigned int gx_instance_count = 0; // set around an instanced DrawIndexedPrimitive (DX8Wrapper::Draw_Triangles_Instanced)
 int gx_gc_why = 0; // which check stopped the last slide (Module.gxGCWhy): 1 turned, 2 rolled, 3 height changed, 4 projection, 5 viewport, 20-25 cache state // Module.gxGCHits / gxGCCaptures / gxGCPlain
 static std::unordered_map<GLuint, bool> g_TextureHasMipmaps;
@@ -623,6 +626,9 @@ void GLES3_Begin_Scene() {
                  | (o.uiMerge === false ? 0 : 268435456)       // bit 28: consecutive interface pictures with one texture drawn together (render2d.cpp)
                  | (o.lightDrawableUpdate === false ? 0 : 1024)   // bit 10: off-screen units skip their per-frame visual update on 3 frames of 4 when nothing with a visible end is under way (GameClient.cpp, Drawable.cpp; drawing only)
                  | (o.lightSounds === false ? 0 : 2048)   // bit 11: sounds of off-screen units follow them every 6th call; deaths still stop them at once (MilesAudioManager.cpp; sound only)
+                 | (o.rowDraw === false ? 0 : 8192)   // bit 13: debris and projectile rows drawn from pooled models, no per-piece Drawable (GXRowDraw.cpp; drawing only)
+                 | (o.rowFade === true ? 16384 : 0)   // bit 14 (off: see-through pieces are drawn one by one, +2.5 ms in strikes): rows (debris, projectiles) fade out through the see-through pass instead of sinking (GXRowDraw.cpp, W3DScene.cpp; drawing only)
+                 | (o.rowAlpha === false ? 0 : 32768)   // bit 15: fading rows stay in the batched unit draw, each with its own opacity (WebGPU only; dx8renderer.cpp, gles3_webgpu.cpp, W3DScene.cpp; drawing only)
                  | (o.lightOffscreen === false ? 0 : 33554432)   // bit 25: units and particle systems off screen do less per-frame visual work (W3DView.cpp, ParticleSys.cpp; drawing only)
                  | (o.sortMaterials === false ? 0 : 67108864)   // bit 26: see-through draws with equal materials merge (sortingrenderer.cpp)
                  | (o.cpopSegments === false ? 0 : 1)   // bit 0: route-following reads each route's segments from one flat array (AIPathfind.cpp; same game)

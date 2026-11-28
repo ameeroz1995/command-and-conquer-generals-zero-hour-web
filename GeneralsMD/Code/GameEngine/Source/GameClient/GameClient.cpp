@@ -53,6 +53,13 @@
 #include "GameClient/Display.h"
 #include "GameClient/DisplayStringManager.h"
 #include "GameClient/Drawable.h"
+#include "GameClient/GXClientDebris.h"
+#include "GameClient/GXRowDraw.h"
+#include "GameClient/ClientRandomValue.h"
+#include "Common/DrawModule.h"
+#include "Common/GameAudio.h"
+#include "GameLogic/PartitionManager.h"
+#include "GameLogic/TerrainLogic.h"
 #include "GameClient/DrawGroupInfo.h"
 #include "GameClient/Eva.h"
 #include "GameClient/GameWindowManager.h"
@@ -460,6 +467,7 @@ void GameClient::reset()
 	// need to reset the in game UI to clear drawables before they are destroyed
 	TheInGameUI->reset();
 
+	gxClientDebrisReset();
 	// destroy all Drawables
 	for( draw = m_drawableList; draw; draw = nextDraw )
 	{
@@ -679,6 +687,7 @@ void GameClient::update()
 
 
 		Drawable::gxFlushAllTransforms();	// web port (drawSync): every drawable's draw modules up to date first
+		gxClientDebrisUpdate();
 		// call the update for all client drawables
 		extern int GLES3_Page_Switches3();
 		extern bool gxOffscreen(const Coord3D *pos, float radius);
@@ -1646,4 +1655,254 @@ void GameClient::loadPostProcess()
 void GameClient::crc( Xfer *xfer )
 {
 
+}
+
+//-------------------------------------------------------------------------------------------------
+// clientDebris (drawing side): generic debris that the logic no longer creates as objects fly here as
+// client-only drawables. Client random only; steps once per logic frame like the real debris physics.
+// ponytail: simple ballistics with one bounce, no collisions with units; real debris rarely touch any.
+//-------------------------------------------------------------------------------------------------
+namespace {
+struct GXDebrisPiece
+{
+	DrawableID id;          // drawable path (rowDraw off)
+	UnsignedInt rowKey;     // row path (rowDraw on), 0 = drawable
+	Matrix3D xf;            // row path: current transform
+	Coord3D vel;
+	Real yaw, pitch, roll;
+	UnsignedInt age, life, fadeFrames;
+	Int bounces;
+	Bool resting, faded;
+	AudioEventRTS bounce;
+	Bool hasBounce;
+};
+std::vector<GXDebrisPiece> s_gxDebris;
+UnsignedInt s_gxDebrisFrame = 0;
+UnsignedInt s_gxDebrisNextKey = 0;
+
+enum { GXD_LIKE_EXISTING = 0x1, GXD_ON_GROUND = 0x2, GXD_FLYING = 0x4, GXD_UP = 0x8, GXD_OUT = 0x10,
+	GXD_RANDOM_FORCE = 0x20, GXD_INHERIT_VELOCITY = 0x80 };
+}
+
+void gxClientDebris(const GXClientDebris &d)
+{
+	if (!d.tmpl || !d.model || !TheThingFactory || !ThePartitionManager || !ThePlayerList)
+		return;
+	// nothing to see under shroud or fog: the real piece would be hidden too
+	Player *local = rts::getObservedOrLocalPlayer();
+	if (local && ThePartitionManager->getShroudStatusForPlayer(local->getPlayerIndex(), &d.pos) != CELLSHROUD_CLEAR)
+		return;
+
+	const GXDebrisAnim *anim = d.anims && d.animCount > 0 ? &d.anims[GameClientRandomValue(0, d.animCount - 1)] : nullptr;
+	const Bool row = gxRowDrawOn();
+	Drawable *draw = nullptr;
+	if (!row)
+	{
+		draw = TheThingFactory->newDrawable(d.tmpl);
+		if (!draw)
+			return;
+		for (DrawModule **dm = draw->getDrawModules(); *dm; ++dm)
+		{
+			DebrisDrawInterface *di = (*dm)->getDebrisDrawInterface();
+			if (!di)
+				continue;
+			di->setModelName(d.model, d.color, (ShadowType)d.shadowType);
+			if (anim)
+				di->setAnimNames(anim->initial, anim->flying, anim->final, d.fxFinal);
+		}
+	}
+
+	GXDebrisPiece p;
+	p.id = draw ? draw->getID() : INVALID_DRAWABLE_ID;
+	p.rowKey = row ? (GXROW_LANE_DEBRIS | (++s_gxDebrisNextKey & 0x0fffffffu)) : 0;
+	p.vel.zero();
+	p.yaw = p.pitch = p.roll = 0.0f;
+	p.age = 0; p.bounces = 0; p.resting = FALSE; p.faded = FALSE;
+	p.hasBounce = d.bounceSound != nullptr;
+	if (p.hasBounce)
+		p.bounce = *d.bounceSound;
+
+	const Real mass = d.mass > 0.0f ? d.mass : 1.0f;
+	Coord3D pos = d.pos;
+	Real orientation = d.orientation;
+	Coord3D force; force.zero();
+	Bool useMtx = FALSE;
+
+	if ((d.disposition & GXD_INHERIT_VELOCITY))
+	{
+		p.vel.x += d.srcVelocity.x / mass; p.vel.y += d.srcVelocity.y / mass; p.vel.z += d.srcVelocity.z / mass;
+	}
+	if (d.disposition & GXD_LIKE_EXISTING)
+		useMtx = d.mtx != nullptr;
+	if (d.disposition & GXD_ON_GROUND)
+	{
+		pos.z = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
+		orientation = GameClientRandomValueReal(0.0f, 2 * PI);
+		p.resting = TRUE;
+	}
+	if (d.disposition & GXD_OUT)
+	{
+		orientation = GameClientRandomValueReal(0.0f, 2 * PI);
+		pos.z = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
+		const Real h = 4.0f * d.dispositionIntensity;
+		force.x = GameClientRandomValueReal(-h, h);
+		force.y = GameClientRandomValueReal(-h, h);
+		if (d.orientInForceDirection)
+			orientation = atan2(force.y, force.x);
+	}
+	if (d.disposition & (GXD_FLYING | GXD_UP | GXD_RANDOM_FORCE))
+	{
+		useMtx = FALSE;
+		const Real spin = d.spinRate >= 0.0f ? d.spinRate : (PI / 32.0f) * d.dispositionIntensity;
+		const Real yr = d.yawRate >= 0.0f ? d.yawRate : spin;
+		const Real rr = d.rollRate >= 0.0f ? d.rollRate : spin;
+		const Real pr = d.pitchRate >= 0.0f ? d.pitchRate : spin;
+		p.yaw = GameClientRandomValueReal(-yr, yr);
+		p.roll = GameClientRandomValueReal(-rr, rr);
+		p.pitch = GameClientRandomValueReal(-pr, pr);
+		if (d.disposition & GXD_FLYING)
+		{
+			const Real h = 4.0f * d.dispositionIntensity, v = 3.0f * d.dispositionIntensity;
+			force.x = GameClientRandomValueReal(-h, h);
+			force.y = GameClientRandomValueReal(-h, h);
+			force.z = GameClientRandomValueReal(v * 0.33f, v);
+		}
+		else if (d.disposition & GXD_UP)
+		{
+			const Real h = 2.0f * d.dispositionIntensity, v = 4.0f * d.dispositionIntensity;
+			force.x = GameClientRandomValueReal(-h, h);
+			force.y = GameClientRandomValueReal(-h, h);
+			force.z = GameClientRandomValueReal(v * 0.75f, v);
+		}
+		else
+		{
+			const Real angle = GameClientRandomValueReal(0, 2 * PI);
+			const Real pitch = GameClientRandomValueReal(d.minPitch, d.maxPitch);
+			const Real mag = GameClientRandomValueReal(d.minMag, d.maxMag);
+			Matrix3D m(1);
+			m.Scale(mag); m.Rotate_Z(angle); m.Rotate_Y(-pitch);
+			const Vector3 v = m.Get_X_Vector();
+			force.x = v.X; force.y = v.Y; force.z = v.Z;
+		}
+		if (d.orientInForceDirection)
+			orientation = atan2(force.y, force.x);
+	}
+	p.vel.x += force.x / mass; p.vel.y += force.y / mass; p.vel.z += force.z / mass;
+
+	if (useMtx)
+		p.xf = *d.mtx;
+	else
+	{ p.xf.Make_Identity(); p.xf.Rotate_Z(orientation); }
+	p.xf.Set_Translation(Vector3(pos.x, pos.y, pos.z));
+	if (draw)
+		draw->setTransformMatrix(&p.xf);
+	else
+	{
+		GXRowSpawn rs;
+		rs.key = p.rowKey; rs.model = d.model; rs.tmpl = d.tmpl; rs.color = d.color; rs.shadowType = d.shadowType;
+		rs.animInitial = anim ? anim->initial : nullptr; rs.animFlying = anim ? anim->flying : nullptr;
+		rs.animFinal = anim ? anim->final : nullptr; rs.fxFinal = d.fxFinal; rs.trail = nullptr; rs.jammedFx = nullptr; rs.xf = &p.xf;
+		gxRowSpawn(rs);
+		if (p.resting)
+			gxRowLanded(p.rowKey);
+	}
+
+	p.life = d.lifetimeFrames ? d.lifetimeFrames
+		: d.maxFrames ? (UnsignedInt)GameClientRandomValue(d.minFrames, d.maxFrames)
+		: (UnsignedInt)GameClientRandomValue(LOGICFRAMES_PER_SECOND * 3, LOGICFRAMES_PER_SECOND * 5);
+	p.fadeFrames = d.fadeOut ? (p.life / 2 < (UnsignedInt)LOGICFRAMES_PER_SECOND ? p.life / 2 : (UnsignedInt)LOGICFRAMES_PER_SECOND) : 0;
+	if (d.fadeIn && draw)
+		draw->fadeIn(LOGICFRAMES_PER_SECOND / 3);
+	s_gxDebris.push_back(p);
+}
+
+void gxClientDebrisUpdate()
+{
+	if (s_gxDebris.empty() || !TheGameLogic)
+		return;
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (frame == s_gxDebrisFrame)
+		return;		// steps follow logic frames, like the real physics
+	s_gxDebrisFrame = frame;
+	const Real g = TheGlobalData->m_gravity;
+	size_t out = 0;
+	for (size_t i = 0; i < s_gxDebris.size(); ++i)
+	{
+		GXDebrisPiece &p = s_gxDebris[i];
+		Drawable *draw = p.rowKey ? nullptr : TheGameClient->findDrawableByID(p.id);
+		if (!p.rowKey && !draw)
+			continue;
+		if (++p.age >= p.life)
+		{
+			if (draw)
+				TheGameClient->destroyDrawable(draw);
+			else
+				gxRowEnd(p.rowKey);
+			continue;
+		}
+		if (p.fadeFrames && !p.faded && p.age + p.fadeFrames >= p.life)
+		{
+			if (draw)
+				draw->fadeOut(p.fadeFrames);
+			p.faded = TRUE;
+		}
+		if (p.rowKey && p.faded && gxRowFadeOn())
+			gxRowAlpha(p.rowKey, (Real)(p.life - p.age) / (Real)p.fadeFrames);
+		else if (p.rowKey && p.faded && p.resting)
+		{	// rowFade off: a resting piece sinks into the ground instead of fading
+			Vector3 t = p.xf.Get_Translation();
+			t.Z -= 0.3f;
+			p.xf.Set_Translation(t);
+			gxRowMove(p.rowKey, p.xf);
+		}
+		if (!p.resting)
+		{
+			Coord3D pos;
+			{ const Vector3 t = p.xf.Get_Translation(); pos.x = t.X; pos.y = t.Y; pos.z = t.Z; }
+			p.vel.z += g;
+			pos.x += p.vel.x; pos.y += p.vel.y; pos.z += p.vel.z;
+			const Real ground = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
+			if (pos.z <= ground)
+			{
+				pos.z = ground;
+				if (p.bounces == 0 && p.vel.z < -1.0f)
+				{
+					p.vel.z = -p.vel.z * 0.3f;
+					p.vel.x *= 0.5f; p.vel.y *= 0.5f;
+					p.yaw *= 0.5f; p.pitch *= 0.5f; p.roll *= 0.5f;
+					++p.bounces;
+					if (p.hasBounce && TheAudio)
+					{
+						p.bounce.setPosition(&pos);
+						TheAudio->addAudioEvent(&p.bounce);
+					}
+				}
+				else
+				{
+					p.vel.zero();
+					p.resting = TRUE;
+					if (p.rowKey)
+						gxRowLanded(p.rowKey);
+				}
+			}
+			if (!p.resting)
+			{
+				p.xf.Rotate_Z(p.yaw); p.xf.Rotate_Y(p.pitch); p.xf.Rotate_X(p.roll);
+			}
+			p.xf.Set_Translation(Vector3(pos.x, pos.y, pos.z));
+			if (draw)
+				draw->setTransformMatrix(&p.xf);
+			else
+				gxRowMove(p.rowKey, p.xf);
+		}
+		s_gxDebris[out++] = p;
+	}
+	s_gxDebris.resize(out);
+}
+
+void gxClientDebrisReset()
+{
+	s_gxDebris.clear();
+	gxRowReset();
+	s_gxDebrisFrame = 0;
 }

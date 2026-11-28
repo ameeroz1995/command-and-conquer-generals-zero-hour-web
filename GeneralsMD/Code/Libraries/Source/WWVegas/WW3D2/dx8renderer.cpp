@@ -2109,7 +2109,11 @@ void DX8TextureCategoryClass::Render()
 			TextureMapperClass * mp = vmaterial ? vmaterial->Peek_Mapper() : nullptr;
 			if (mp && mp->Mapper_ID() == TextureMapperClass::MAPPER_ID_LINEAR_OFFSET) tread_mapper = (LinearOffsetTextureMapperClass *)mp;
 		}
-		bool can_instance = batch_units && !mesh->Peek_Model()->Get_Flag(MeshModelClass::SKIN) && !is_sorting && !renderer->Is_Strip() && (mesh->Get_Alpha_Override() == 1.0f) && !mesh->Is_Additive() && (!mesh->Get_User_Data() || tread_mapper) && (!DX8RendererDebugger::Is_Enabled() || !mesh->Is_Disabled_By_Debugger());
+		// rowAlpha (third switch word bit 15, WebGPU): see-through meshes (fading debris rows) batch too,
+		// each with its own opacity in its draw block; a batch is all solid or all see-through.
+		const bool fade_ok = (GLES3_Page_Switches3() & 32768) && GXW_On();
+		const bool fading = mesh->Get_Alpha_Override() != 1.0f;
+		bool can_instance = batch_units && !mesh->Peek_Model()->Get_Flag(MeshModelClass::SKIN) && !is_sorting && !renderer->Is_Strip() && (!fading || (fade_ok && !tread_mapper)) && !mesh->Is_Additive() && (!mesh->Get_User_Data() || tread_mapper) && (!DX8RendererDebugger::Is_Enabled() || !mesh->Is_Disabled_By_Debugger());
 
 		if (batch_units && !can_instance) {
 			const int why = mesh->Peek_Model()->Get_Flag(MeshModelClass::SKIN) ? 0 : is_sorting ? 1 : renderer->Is_Strip() ? 2 :
@@ -2227,7 +2231,7 @@ void DX8TextureCategoryClass::Render()
 				if (next_mesh->Get_Base_Vertex_Offset() != VERTEX_BUFFER_OVERFLOW &&
 					next_renderer == renderer &&
 					next_mesh->Get_Base_Vertex_Offset() == mesh->Get_Base_Vertex_Offset() && // the same vertices
-					next_mesh->Get_Alpha_Override() == 1.0f &&
+					((next_mesh->Get_Alpha_Override() != 1.0f) == fading) &&
 					!next_mesh->Is_Additive() &&
 					(tread_mapper ? (next_mesh->Get_User_Data() && *(int *)next_mesh->Get_User_Data() == RenderObjClass::USER_DATA_MATERIAL_OVERRIDE)
 					              : !next_mesh->Get_User_Data()) &&
@@ -2313,6 +2317,22 @@ void DX8TextureCategoryClass::Render()
 					tread_mapper->Set_Current_UV_Offset(old_offset);
 					DX8Wrapper::Set_Material(nullptr);
 					DX8Wrapper::Set_Material(vmaterial);
+				} else if (fading) {
+					// as the single see-through mesh below: alpha blending, alpha test scaled by the
+					// most opaque piece; each piece's opacity goes in its own draw block
+					float alphas[128], most = 0.0f;
+					for (int b = 0; b < batch_count; ++b) {
+						alphas[b] = batch_tasks[b]->Peek_Mesh()->Get_Alpha_Override();
+						if (alphas[b] > most) most = alphas[b];
+					}
+					DX8Wrapper::Set_Shader(theAlphaShader);
+					DX8Wrapper::Apply_Render_State_Changes();
+					DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAREF, (int)((float)0x60 * most));
+					gx_instance_alpha = alphas;
+					renderer->Render_Instanced(mesh->Get_Base_Vertex_Offset(), world_matrices, batch_count);
+					gx_instance_alpha = nullptr;
+					DX8Wrapper::Set_DX8_Render_State(D3DRS_ALPHAREF, 0x60);
+					DX8Wrapper::Set_Shader(theShader);
 				} else {
 					renderer->Render_Instanced(mesh->Get_Base_Vertex_Offset(), world_matrices, batch_count);
 				}
