@@ -11,7 +11,7 @@ class ThingTemplate;
 class FXList;
 class Matrix3D;
 
-enum { GXROW_LANE_DEBRIS = 0x10000000u, GXROW_LANE_PROJECTILE = 0x20000000u };
+enum { GXROW_LANE_DEBRIS = 0x10000000u, GXROW_LANE_PROJECTILE = 0x20000000u, GXROW_LANE_HULK = 0x30000000u };
 
 struct GXRowSpawn
 {
@@ -45,3 +45,10 @@ void gxRowReset();                                   // end of a game
 // system follows the row's full transform (orientation and between-tick spread), like an attached one.
 // FALSE when the template has no model draw (nothing spawned). Move / flags / end as for any row.
 Bool gxRowSpawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, const Matrix3D &xf, const char *exhaust);
+
+// Hulk rows (clientHulks, GXClientHulk.h): as gxRowSpawnTemplate (default-state model, its particle-system
+// bones, house color only when the draw allows it), plus the husk's damaged/rubble look: the RUBBLE state's
+// particle-system bones and the worst body state's TransitionDamageFX particle systems (at their bone, or at
+// one of the prefixed bones picked with client random). shadowType: SHADOW_NONE = the template's own.
+// psys: the nugget's ParticleSystem following the row, or null.
+Bool gxRowSpawnHulk(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, Int shadowType, const Matrix3D &xf, const char *psys);

@@ -8,12 +8,14 @@
 #include "Common/GameUtility.h"
 #include "Common/Player.h"
 #include "Common/ThingTemplate.h"
+#include "GameClient/ClientRandomValue.h"
 #include "GameClient/DrawableInfo.h"
 #include "GameClient/FXList.h"
 #include "GameClient/GXRowDraw.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/Shadow.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/Module/TransitionDamageFX.h"
 
 #include "WW3D2/hanim.h"
 #include "WW3D2/hlod.h"
@@ -55,8 +57,9 @@ struct Row
 	ParticleSystemID jam;
 	std::string jammedFx;
 	Int jamBone;            // bone index of jammedFx in the model, 0 = root
-	enum { MAX_BONE_SYS = 4 };
+	enum { MAX_BONE_SYS = 8 };
 	ParticleSystemID boneSys[MAX_BONE_SYS];	// gxRowSpawnTemplate: the default state's particle-system bones
+	                                        // (gxRowSpawnHulk: and the damaged/rubble state's)
 	Int boneIdx[MAX_BONE_SYS];
 	Int boneCount;
 };
@@ -329,7 +332,93 @@ Int boneIndex(RenderObjClass *robj, const AsciiString &bone)
 }
 } // namespace
 
+namespace {
+void addBoneSystem(Row &r, const ParticleSystemTemplate *t, Int bone, const Matrix3D &xf, Bool hidden)
+{
+	if (!t || r.boneCount >= Row::MAX_BONE_SYS)
+		return;
+	r.boneIdx[r.boneCount] = bone;
+	r.boneSys[r.boneCount] = startSystem(t, boneXf(r, bone, xf), hidden);
+	++r.boneCount;
+}
+
+Bool spawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, Int shadowType, const Matrix3D &xf,
+	const char *exhaust, const W3DModelDrawModuleData **mdOut, const ModelConditionInfo **defOut);
+} // namespace
+
 Bool gxRowSpawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, const Matrix3D &xf, const char *exhaust)
+{
+	return spawnTemplate(key, tmpl, color, -1, xf, exhaust, nullptr, nullptr);
+}
+
+Bool gxRowSpawnHulk(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, Int shadowType, const Matrix3D &xf, const char *psys)
+{
+	const W3DModelDrawModuleData *md = nullptr;
+	const ModelConditionInfo *def = nullptr;
+	if (!spawnTemplate(key, tmpl, color, shadowType != SHADOW_NONE ? shadowType : -1, xf, psys, &md, &def))
+		return FALSE;
+	Row &r = s_rows.find(key)->second;
+	const Bool hidden = r.robj->Is_Hidden() != 0;
+
+	// the model draw's rubble-state particle-system bones (the default model stays: only its systems)
+	ModelConditionFlags rubbleFlags;
+	rubbleFlags.set(MODELCONDITION_RUBBLE);
+	const ModelConditionInfo *rubble = md->findBestInfo(rubbleFlags);
+	if (rubble && rubble != def)
+		for (const ParticleSysBoneInfo &b : rubble->m_particleSysBones)
+			addBoneSystem(r, b.particleSystemTemplate, boneIndex(r.robj, b.boneName), xf, hidden);
+
+	// TransitionDamageFX: only one state's systems live at a time; a 1 HP husk shows its worst state's
+	const ModuleInfo &bi = tmpl->getBehaviorModuleInfo();
+	for (Int m = 0; m < (Int)bi.getCount(); ++m)
+	{
+		if (bi.getNthName(m).compare("TransitionDamageFX") != 0 || !bi.getNthData(m))
+			continue;
+		const TransitionDamageFXModuleData *td = (const TransitionDamageFXModuleData *)bi.getNthData(m);
+		static const BodyDamageType order[3] = { BODY_RUBBLE, BODY_REALLYDAMAGED, BODY_DAMAGED };
+		for (Int o = 0; o < 3; ++o)
+		{
+			Bool any = FALSE;
+			for (Int i = 0; i < DAMAGE_MODULE_MAX_FX; ++i)
+			{
+				const FXDamageParticleSystemInfo &ps = td->m_particleSystem[order[o]][i];
+				if (!ps.particleSysTemplate)
+					continue;
+				any = TRUE;
+				Int bone = 0;
+				if (ps.locInfo.locType == FX_DAMAGE_LOC_TYPE_BONE)
+				{
+					if (!ps.locInfo.randomBone)
+						bone = boneIndex(r.robj, ps.locInfo.boneName);
+					else
+					{	// prefix01, prefix02 ... as getPristineBonePositions; one picked with client random
+						Int found[32], n = 0;
+						for (Int k = 1; k <= 32 && n < 32; ++k)
+						{
+							AsciiString name;
+							name.format("%s%02d", ps.locInfo.boneName.str(), k);
+							const Int idx = r.robj->Get_Bone_Index(name.str());
+							if (idx > 0)
+								found[n++] = idx;
+							else if (n > 0)
+								break;
+						}
+						bone = n > 0 ? found[GameClientRandomValue(0, n - 1)] : 0;
+					}
+				}
+				// ponytail: a Loc: offset (no bone) starts at the row's root
+				addBoneSystem(r, ps.particleSysTemplate, bone, xf, hidden);
+			}
+			if (any)
+				break;
+		}
+	}
+	return TRUE;
+}
+
+namespace {
+Bool spawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, Int shadowType, const Matrix3D &xf,
+	const char *exhaust, const W3DModelDrawModuleData **mdOut, const ModelConditionInfo **defOut)
 {
 	const W3DModelDrawModuleData *md = tmpl ? firstModelDraw(tmpl) : nullptr;
 	if (!md)
@@ -355,7 +444,7 @@ Bool gxRowSpawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt 
 	s.model = def->m_modelName.str();
 	s.tmpl = tmpl;
 	s.color = md->m_okToChangeModelColor ? color : 0;
-	s.shadowType = tmpl->getShadowType();
+	s.shadowType = shadowType >= 0 ? shadowType : tmpl->getShadowType();
 	s.trail = exhaust;
 	s.jammedFx = jamBone ? jamBone->particleSystemTemplate->getName().str() : nullptr;
 	s.xf = &xf;
@@ -369,13 +458,11 @@ Bool gxRowSpawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt 
 		r.jamBone = boneIndex(r.robj, jamBone->boneName);
 	const Bool hidden = r.robj->Is_Hidden() != 0;
 	for (const ParticleSysBoneInfo &b : def->m_particleSysBones)
-	{
-		if (!b.particleSystemTemplate || r.boneCount >= Row::MAX_BONE_SYS)
-			continue;
-		const Int bi = boneIndex(r.robj, b.boneName);
-		r.boneIdx[r.boneCount] = bi;
-		r.boneSys[r.boneCount] = startSystem(b.particleSystemTemplate, boneXf(r, bi, xf), hidden);
-		++r.boneCount;
-	}
+		addBoneSystem(r, b.particleSystemTemplate, boneIndex(r.robj, b.boneName), xf, hidden);
+	if (mdOut)
+		*mdOut = md;
+	if (defOut)
+		*defOut = def;
 	return TRUE;
 }
+} // namespace

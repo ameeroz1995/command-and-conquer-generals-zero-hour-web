@@ -3842,3 +3842,18 @@ Stays default off.
   - moveAfterTick off vs on (paths-28): 14.9 → 14.5 / 7.0 → 6.5 / 34 → 35 and 14.7 → 12.3 /
     6.0 → 5.9 / 21 → 115 (that half ran at load 8.6–9.8). Not faster: kept behind its rule,
     default off, as the round-4 bar asks.
+## 2026-11-29 — clientHulks, drawing side (perf/webgpu)
+- The logic side (perf/logic-collide, rule word 2 bit 2) no longer creates KINDOF_HULK objects from an object
+  creation list and calls `gxClientHulk(const GXClientHulk &)` instead. perf/webgpu now defines it
+  (GameClient.cpp); `GXClientHulk.h` is a byte copy of collide's, `GXClientDebris.h` unchanged.
+- Each husk is a row (`gxRowSpawnHulk`, lane GXROW_LANE_HULK) or, with rowDraw off, a client drawable of the
+  template: default-state model, house colour only with OkToChangeModelColor, shadow = the nugget's or the
+  template's, default-state particle bones, RUBBLE-state particle bones, the worst body state's
+  TransitionDamageFX systems (random bone picked with client random) and the nugget's ParticleSystem.
+- Placement and forces share `gxDebrisPlace` with clientDebris (factored out, same behaviour); a husk moves
+  only with a PhysicsBehavior (its own mass), bounces once, dies at its lifetime (caller / nugget / module,
+  script hulk cap wins) or on landing with KillWhenRestingOnGround, then SlowDeath sink (SinkDelay + variance,
+  SinkRate) and removal at DestructionDelay (+ variance); cap on = sink at once, gone in a second, as
+  SlowDeathBehavior does. FadeIn / FadeOut as debris rows. Ended in gxClientDebrisReset with the rows.
+- Not done: DestructionAltitude (the logic never reads it), SlowDeath midpoint / final FX and OCLs, Loc:
+  offsets of TransitionDamageFX (start at the root). Client random only; nothing reads or changes game state.

@@ -54,12 +54,14 @@
 #include "GameClient/DisplayStringManager.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/GXClientDebris.h"
+#include "GameClient/GXClientHulk.h"
 #include "GameClient/GXRowDraw.h"
 #include "GameClient/ClientRandomValue.h"
 #include "Common/DrawModule.h"
 #include "Common/GameAudio.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/TerrainLogic.h"
+#include "GameLogic/Module/TransitionDamageFX.h"	// clientHulks: a husk's damage-state particle systems
 #include "GameClient/DrawGroupInfo.h"
 #include "GameClient/Eva.h"
 #include "GameClient/GameWindowManager.h"
@@ -1672,6 +1674,87 @@ UnsignedInt s_gxDebrisNextKey = 0;
 
 enum { GXD_LIKE_EXISTING = 0x1, GXD_ON_GROUND = 0x2, GXD_FLYING = 0x4, GXD_UP = 0x8, GXD_OUT = 0x10,
 	GXD_RANDOM_FORCE = 0x20, GXD_INHERIT_VELOCITY = 0x80 };
+
+// where a debris piece (or husk) starts and how it moves: doStuffToObj's placement and forces, client random.
+// TRUE when the disposition puts it on the ground (resting).
+Bool gxDebrisPlace(const GXClientDebris &d, Real mass, Matrix3D &xf, Coord3D &vel, Real &yaw, Real &pitch, Real &roll)
+{
+	Bool onGround = FALSE;
+	vel.zero();
+	yaw = pitch = roll = 0.0f;
+	Coord3D pos = d.pos;
+	Real orientation = d.orientation;
+	Coord3D force; force.zero();
+	Bool useMtx = FALSE;
+
+	if ((d.disposition & GXD_INHERIT_VELOCITY))
+	{
+		vel.x += d.srcVelocity.x / mass; vel.y += d.srcVelocity.y / mass; vel.z += d.srcVelocity.z / mass;
+	}
+	if (d.disposition & GXD_LIKE_EXISTING)
+		useMtx = d.mtx != nullptr;
+	if (d.disposition & GXD_ON_GROUND)
+	{
+		pos.z = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
+		orientation = GameClientRandomValueReal(0.0f, 2 * PI);
+		onGround = TRUE;
+	}
+	if (d.disposition & GXD_OUT)
+	{
+		orientation = GameClientRandomValueReal(0.0f, 2 * PI);
+		pos.z = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
+		const Real h = 4.0f * d.dispositionIntensity;
+		force.x = GameClientRandomValueReal(-h, h);
+		force.y = GameClientRandomValueReal(-h, h);
+		if (d.orientInForceDirection)
+			orientation = atan2(force.y, force.x);
+	}
+	if (d.disposition & (GXD_FLYING | GXD_UP | GXD_RANDOM_FORCE))
+	{
+		useMtx = FALSE;
+		const Real spin = d.spinRate >= 0.0f ? d.spinRate : (PI / 32.0f) * d.dispositionIntensity;
+		const Real yr = d.yawRate >= 0.0f ? d.yawRate : spin;
+		const Real rr = d.rollRate >= 0.0f ? d.rollRate : spin;
+		const Real pr = d.pitchRate >= 0.0f ? d.pitchRate : spin;
+		yaw = GameClientRandomValueReal(-yr, yr);
+		roll = GameClientRandomValueReal(-rr, rr);
+		pitch = GameClientRandomValueReal(-pr, pr);
+		if (d.disposition & GXD_FLYING)
+		{
+			const Real h = 4.0f * d.dispositionIntensity, v = 3.0f * d.dispositionIntensity;
+			force.x = GameClientRandomValueReal(-h, h);
+			force.y = GameClientRandomValueReal(-h, h);
+			force.z = GameClientRandomValueReal(v * 0.33f, v);
+		}
+		else if (d.disposition & GXD_UP)
+		{
+			const Real h = 2.0f * d.dispositionIntensity, v = 4.0f * d.dispositionIntensity;
+			force.x = GameClientRandomValueReal(-h, h);
+			force.y = GameClientRandomValueReal(-h, h);
+			force.z = GameClientRandomValueReal(v * 0.75f, v);
+		}
+		else
+		{
+			const Real angle = GameClientRandomValueReal(0, 2 * PI);
+			const Real fp = GameClientRandomValueReal(d.minPitch, d.maxPitch);
+			const Real mag = GameClientRandomValueReal(d.minMag, d.maxMag);
+			Matrix3D m(1);
+			m.Scale(mag); m.Rotate_Z(angle); m.Rotate_Y(-fp);
+			const Vector3 v = m.Get_X_Vector();
+			force.x = v.X; force.y = v.Y; force.z = v.Z;
+		}
+		if (d.orientInForceDirection)
+			orientation = atan2(force.y, force.x);
+	}
+	vel.x += force.x / mass; vel.y += force.y / mass; vel.z += force.z / mass;
+
+	if (useMtx)
+		xf = *d.mtx;
+	else
+	{ xf.Make_Identity(); xf.Rotate_Z(orientation); }
+	xf.Set_Translation(Vector3(pos.x, pos.y, pos.z));
+	return onGround;
+}
 }
 
 void gxClientDebris(const GXClientDebris &d)
@@ -1712,78 +1795,7 @@ void gxClientDebris(const GXClientDebris &d)
 	if (p.hasBounce)
 		p.bounce = *d.bounceSound;
 
-	const Real mass = d.mass > 0.0f ? d.mass : 1.0f;
-	Coord3D pos = d.pos;
-	Real orientation = d.orientation;
-	Coord3D force; force.zero();
-	Bool useMtx = FALSE;
-
-	if ((d.disposition & GXD_INHERIT_VELOCITY))
-	{
-		p.vel.x += d.srcVelocity.x / mass; p.vel.y += d.srcVelocity.y / mass; p.vel.z += d.srcVelocity.z / mass;
-	}
-	if (d.disposition & GXD_LIKE_EXISTING)
-		useMtx = d.mtx != nullptr;
-	if (d.disposition & GXD_ON_GROUND)
-	{
-		pos.z = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
-		orientation = GameClientRandomValueReal(0.0f, 2 * PI);
-		p.resting = TRUE;
-	}
-	if (d.disposition & GXD_OUT)
-	{
-		orientation = GameClientRandomValueReal(0.0f, 2 * PI);
-		pos.z = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
-		const Real h = 4.0f * d.dispositionIntensity;
-		force.x = GameClientRandomValueReal(-h, h);
-		force.y = GameClientRandomValueReal(-h, h);
-		if (d.orientInForceDirection)
-			orientation = atan2(force.y, force.x);
-	}
-	if (d.disposition & (GXD_FLYING | GXD_UP | GXD_RANDOM_FORCE))
-	{
-		useMtx = FALSE;
-		const Real spin = d.spinRate >= 0.0f ? d.spinRate : (PI / 32.0f) * d.dispositionIntensity;
-		const Real yr = d.yawRate >= 0.0f ? d.yawRate : spin;
-		const Real rr = d.rollRate >= 0.0f ? d.rollRate : spin;
-		const Real pr = d.pitchRate >= 0.0f ? d.pitchRate : spin;
-		p.yaw = GameClientRandomValueReal(-yr, yr);
-		p.roll = GameClientRandomValueReal(-rr, rr);
-		p.pitch = GameClientRandomValueReal(-pr, pr);
-		if (d.disposition & GXD_FLYING)
-		{
-			const Real h = 4.0f * d.dispositionIntensity, v = 3.0f * d.dispositionIntensity;
-			force.x = GameClientRandomValueReal(-h, h);
-			force.y = GameClientRandomValueReal(-h, h);
-			force.z = GameClientRandomValueReal(v * 0.33f, v);
-		}
-		else if (d.disposition & GXD_UP)
-		{
-			const Real h = 2.0f * d.dispositionIntensity, v = 4.0f * d.dispositionIntensity;
-			force.x = GameClientRandomValueReal(-h, h);
-			force.y = GameClientRandomValueReal(-h, h);
-			force.z = GameClientRandomValueReal(v * 0.75f, v);
-		}
-		else
-		{
-			const Real angle = GameClientRandomValueReal(0, 2 * PI);
-			const Real pitch = GameClientRandomValueReal(d.minPitch, d.maxPitch);
-			const Real mag = GameClientRandomValueReal(d.minMag, d.maxMag);
-			Matrix3D m(1);
-			m.Scale(mag); m.Rotate_Z(angle); m.Rotate_Y(-pitch);
-			const Vector3 v = m.Get_X_Vector();
-			force.x = v.X; force.y = v.Y; force.z = v.Z;
-		}
-		if (d.orientInForceDirection)
-			orientation = atan2(force.y, force.x);
-	}
-	p.vel.x += force.x / mass; p.vel.y += force.y / mass; p.vel.z += force.z / mass;
-
-	if (useMtx)
-		p.xf = *d.mtx;
-	else
-	{ p.xf.Make_Identity(); p.xf.Rotate_Z(orientation); }
-	p.xf.Set_Translation(Vector3(pos.x, pos.y, pos.z));
+	p.resting = gxDebrisPlace(d, d.mass > 0.0f ? d.mass : 1.0f, p.xf, p.vel, p.yaw, p.pitch, p.roll);
 	if (draw)
 		draw->setTransformMatrix(&p.xf);
 	else
@@ -1806,8 +1818,306 @@ void gxClientDebris(const GXClientDebris &d)
 	s_gxDebris.push_back(p);
 }
 
+//-------------------------------------------------------------------------------------------------
+// clientHulks (drawing side): vehicle husks / wrecks (KINDOF_HULK) that the logic no longer creates as
+// objects. Each one lives here as a row (rowDraw on) or a client drawable: the template's own model, placed
+// and pushed as doStuffToObj would, falling with gravity when the husk has physics, dying when its lifetime
+// runs out (or on landing with KillWhenRestingOnGround), then SlowDeath's sink and removal. Client random only.
+// ponytail: the debris ballistics (one bounce, no unit collisions); a Loc: TransitionDamageFX offset starts at
+// the root; SlowDeath's midpoint / final phase FX and OCLs are not played (they would be logic side effects).
+//-------------------------------------------------------------------------------------------------
+namespace {
+const UnsignedInt GXH_NEVER = 0xffffffffu;
+struct GXHulk
+{
+	DrawableID id;          // drawable path (rowDraw off)
+	UnsignedInt rowKey;     // row path, 0 = drawable
+	Matrix3D xf;
+	Coord3D vel;
+	Real yaw, pitch, roll;
+	UnsignedInt age, dieAt, sinkAt, removeAt, fadeAt, fadeFrames, fadeInFrames;
+	Int bounces;
+	Real sinkRate;
+	UnsignedInt sinkDelay, sinkVar, destDelay, destVar;
+	Bool physics, bouncing, killOnRest, slowDeath, capped, fadeOut;
+	Bool resting, dead, faded;
+	AudioEventRTS bounce;
+	Bool hasBounce;
+};
+std::vector<GXHulk> s_gxHulks;
+UnsignedInt s_gxHulksFrame = 0;
+UnsignedInt s_gxHulksNextKey = 0;
+
+// TransitionDamageFX particle systems of the worst body state that has any, on a client drawable
+void gxHulkDrawableDamageFX(Drawable *draw, const ThingTemplate *tmpl)
+{
+	const ModuleInfo &bi = tmpl->getBehaviorModuleInfo();
+	for (Int m = 0; m < (Int)bi.getCount(); ++m)
+	{
+		if (bi.getNthName(m).compare("TransitionDamageFX") != 0 || !bi.getNthData(m))
+			continue;
+		const TransitionDamageFXModuleData *td = (const TransitionDamageFXModuleData *)bi.getNthData(m);
+		static const BodyDamageType order[3] = { BODY_RUBBLE, BODY_REALLYDAMAGED, BODY_DAMAGED };
+		for (Int o = 0; o < 3; ++o)
+		{
+			Bool any = FALSE;
+			for (Int i = 0; i < DAMAGE_MODULE_MAX_FX; ++i)
+			{
+				const FXDamageParticleSystemInfo &ps = td->m_particleSystem[order[o]][i];
+				if (!ps.particleSysTemplate)
+					continue;
+				any = TRUE;
+				ParticleSystem *sys = TheParticleSystemManager->createParticleSystem(ps.particleSysTemplate);
+				if (!sys)
+					continue;
+				Coord3D pos = ps.locInfo.loc;
+				if (ps.locInfo.locType == FX_DAMAGE_LOC_TYPE_BONE)
+				{
+					Coord3D found[32];
+					const Int n = draw->getPristineBonePositions(ps.locInfo.boneName.str(), ps.locInfo.randomBone ? 1 : 0,
+						found, nullptr, ps.locInfo.randomBone ? 32 : 1);
+					if (n > 0)
+						pos = found[ps.locInfo.randomBone ? GameClientRandomValue(0, n - 1) : 0];
+				}
+				sys->setPosition(&pos);
+				sys->attachToDrawable(draw);
+			}
+			if (any)
+				break;
+		}
+	}
+}
+
+void gxHulkDie(GXHulk &h)
+{
+	h.dead = TRUE;
+	if (!h.slowDeath)
+		h.removeAt = h.age;
+	else if (h.capped)
+	{	// SlowDeathBehavior with the script's hulk lifetime override: sink at once, gone in a second
+		h.sinkAt = h.age + 1;
+		h.removeAt = h.age + LOGICFRAMES_PER_SECOND + 1;
+	}
+	else
+	{
+		h.sinkAt = h.age + h.sinkDelay + (UnsignedInt)GameClientRandomValue(0, (Int)h.sinkVar);
+		h.removeAt = h.age + h.destDelay + (UnsignedInt)GameClientRandomValue(0, (Int)h.destVar);
+	}
+	if (h.fadeOut && h.removeAt > h.age)
+	{
+		const UnsignedInt left = h.removeAt - h.age;
+		h.fadeFrames = left < (UnsignedInt)LOGICFRAMES_PER_SECOND ? left : (UnsignedInt)LOGICFRAMES_PER_SECOND;
+		h.fadeAt = h.removeAt - h.fadeFrames;
+	}
+}
+
+void gxHulkEnd(const GXHulk &h, Drawable *draw)
+{
+	if (draw)
+		TheGameClient->destroyDrawable(draw);
+	else if (h.rowKey)
+		gxRowEnd(h.rowKey);
+}
+
+void gxClientHulksStep()
+{
+	if (s_gxHulks.empty() || !TheGameLogic)
+		return;
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (frame == s_gxHulksFrame)
+		return;		// steps follow logic frames, like the husk objects did
+	s_gxHulksFrame = frame;
+	const Real g = TheGlobalData->m_gravity;
+	size_t out = 0;
+	for (size_t i = 0; i < s_gxHulks.size(); ++i)
+	{
+		GXHulk &h = s_gxHulks[i];
+		Drawable *draw = h.rowKey ? nullptr : TheGameClient->findDrawableByID(h.id);
+		if (!h.rowKey && !draw)
+			continue;
+		++h.age;
+		if (!h.dead && h.age >= h.dieAt)
+			gxHulkDie(h);
+		if (h.dead && h.age >= h.removeAt)
+		{
+			gxHulkEnd(h, draw);
+			continue;
+		}
+		Bool moved = FALSE;
+		if (h.fadeInFrames && h.age <= h.fadeInFrames && h.rowKey && gxRowFadeOn())
+			gxRowAlpha(h.rowKey, (Real)h.age / (Real)h.fadeInFrames);
+		if (h.fadeFrames && !h.faded && h.age >= h.fadeAt)
+		{
+			if (draw)
+				draw->fadeOut(h.fadeFrames);
+			h.faded = TRUE;
+		}
+		if (h.rowKey && h.faded && gxRowFadeOn())
+			gxRowAlpha(h.rowKey, (Real)(h.removeAt - h.age) / (Real)h.fadeFrames);
+
+		Vector3 t = h.xf.Get_Translation();
+		if (h.dead && h.sinkRate > 0.0f && h.age >= h.sinkAt)
+		{	// SlowDeath sink: physics held, straight down
+			t.Z -= h.sinkRate;
+			h.resting = TRUE;
+			moved = TRUE;
+		}
+		else if (h.physics && !h.resting)
+		{
+			h.vel.z += g;
+			t.X += h.vel.x; t.Y += h.vel.y; t.Z += h.vel.z;
+			const Real ground = TheTerrainLogic->getGroundHeight(t.X, t.Y);
+			if (t.Z <= ground)
+			{
+				t.Z = ground;
+				if (h.bouncing && h.bounces == 0 && h.vel.z < -1.0f)
+				{
+					h.vel.z = -h.vel.z * 0.3f;
+					h.vel.x *= 0.5f; h.vel.y *= 0.5f;
+					h.yaw *= 0.5f; h.pitch *= 0.5f; h.roll *= 0.5f;
+					++h.bounces;
+					if (h.hasBounce && TheAudio)
+					{
+						const Coord3D at = { t.X, t.Y, t.Z };
+						h.bounce.setPosition(&at);
+						TheAudio->addAudioEvent(&h.bounce);
+					}
+				}
+				else
+				{
+					h.vel.zero();
+					h.resting = TRUE;
+					if (h.rowKey)
+						gxRowLanded(h.rowKey);
+					if (h.killOnRest && !h.dead)
+						gxHulkDie(h);
+				}
+			}
+			if (!h.resting)
+			{
+				h.xf.Rotate_Z(h.yaw); h.xf.Rotate_Y(h.pitch); h.xf.Rotate_X(h.roll);
+			}
+			moved = TRUE;
+		}
+		if (moved)
+		{
+			h.xf.Set_Translation(t);
+			if (draw)
+				draw->setTransformMatrix(&h.xf);
+			else
+				gxRowMove(h.rowKey, h.xf);
+		}
+		else if (h.rowKey)
+			gxRowMove(h.rowKey, h.xf);	// still: keeps its systems, shroud and anim stepping
+		if (h.dead && h.age >= h.removeAt)
+		{
+			gxHulkEnd(h, draw);
+			continue;
+		}
+		s_gxHulks[out++] = h;
+	}
+	s_gxHulks.resize(out);
+}
+
+void gxClientHulksReset()
+{
+	s_gxHulks.clear();	// rows end in gxRowReset, drawables with the rest
+	s_gxHulksFrame = 0;
+}
+} // namespace
+
+void gxClientHulk(const GXClientHulk &hk)
+{
+	const GXClientDebris &d = hk.place;
+	if (!d.tmpl || !TheThingFactory || !ThePartitionManager || !ThePlayerList || !TheTerrainLogic)
+		return;
+	const Bool row = gxRowDrawOn();
+	if (!row)
+	{	// a client drawable cannot hide itself under shroud later: skip it when the spot is hidden now
+		Player *local = rts::getObservedOrLocalPlayer();
+		if (local && ThePartitionManager->getShroudStatusForPlayer(local->getPlayerIndex(), &d.pos) != CELLSHROUD_CLEAR)
+			return;
+	}
+
+	GXHulk h;
+	h.physics = hk.hasPhysics;
+	// a husk's mass is its PhysicsBehavior's (the nugget's Mass is for debris models only)
+	const Real mass = hk.mass > 0.0f ? hk.mass : 1.0f;
+	h.resting = gxDebrisPlace(d, mass, h.xf, h.vel, h.yaw, h.pitch, h.roll);
+	if (!h.physics)
+	{	// no PhysicsBehavior: forces do nothing, it stays where it was put
+		h.vel.zero();
+		h.yaw = h.pitch = h.roll = 0.0f;
+		h.resting = TRUE;
+	}
+	h.bouncing = hk.allowBouncing || (d.disposition & (GXD_FLYING | GXD_UP | GXD_RANDOM_FORCE)) != 0;
+	h.killOnRest = hk.killWhenRestingOnGround;
+	h.slowDeath = hk.hasSlowDeath;
+	h.capped = hk.hulkLifetimeCapFrames >= 0;
+	h.sinkRate = hk.sinkRate;
+	h.sinkDelay = hk.sinkDelayFrames; h.sinkVar = hk.sinkDelayVarianceFrames;
+	h.destDelay = hk.destructionDelayFrames; h.destVar = hk.destructionDelayVarianceFrames;
+	h.fadeOut = d.fadeOut;
+	h.age = 0; h.bounces = 0; h.dead = FALSE; h.faded = FALSE;
+	h.sinkAt = h.removeAt = h.fadeAt = GXH_NEVER; h.fadeFrames = 0;
+	h.fadeInFrames = d.fadeIn ? LOGICFRAMES_PER_SECOND / 3 : 0;
+	h.hasBounce = d.bounceSound != nullptr;
+	if (h.hasBounce)
+		h.bounce = *d.bounceSound;
+
+	// LifetimeUpdate: the caller's lifetime, else the nugget's, else the module's; the script's hulk cap wins
+	h.dieAt = GXH_NEVER;
+	if (hk.hasLifetime)
+	{
+		if (h.capped)
+			h.dieAt = (UnsignedInt)hk.hulkLifetimeCapFrames;
+		else if (d.lifetimeFrames)
+			h.dieAt = d.lifetimeFrames;
+		else if (d.maxFrames > 0)
+			h.dieAt = (UnsignedInt)GameClientRandomValue((Int)d.minFrames, (Int)d.maxFrames);
+		else
+			h.dieAt = (UnsignedInt)GameClientRandomValue((Int)hk.lifeMinFrames, (Int)hk.lifeMaxFrames);
+	}
+
+	if (row)
+	{
+		h.id = INVALID_DRAWABLE_ID;
+		h.rowKey = GXROW_LANE_HULK | (++s_gxHulksNextKey & 0x0fffffffu);
+		if (!gxRowSpawnHulk(h.rowKey, d.tmpl, d.color, d.shadowType, h.xf, hk.particleSystem))
+			return;
+		if (h.fadeInFrames && gxRowFadeOn())
+			gxRowAlpha(h.rowKey, 0.0f);
+		if (h.resting)
+			gxRowLanded(h.rowKey);
+	}
+	else
+	{
+		Drawable *draw = TheThingFactory->newDrawable(d.tmpl);
+		if (!draw)
+			return;
+		h.id = draw->getID();
+		h.rowKey = 0;
+		draw->setIndicatorColor(d.color);	// the model draw keeps its own colours unless OkToChangeModelColor
+		draw->setTransformMatrix(&h.xf);
+		if (h.fadeInFrames)
+			draw->fadeIn(h.fadeInFrames);
+		gxHulkDrawableDamageFX(draw, d.tmpl);
+		if (hk.particleSystem && *hk.particleSystem && TheParticleSystemManager)
+		{
+			const ParticleSystemTemplate *t = TheParticleSystemManager->findTemplate(hk.particleSystem);
+			ParticleSystem *sys = t ? TheParticleSystemManager->createParticleSystem(t) : nullptr;
+			if (sys)
+				sys->attachToDrawable(draw);
+		}
+	}
+	if (h.resting && h.physics && h.killOnRest)
+		gxHulkDie(h);
+	s_gxHulks.push_back(h);
+}
+
 void gxClientDebrisUpdate()
 {
+	gxClientHulksStep();
 	if (s_gxDebris.empty() || !TheGameLogic)
 		return;
 	const UnsignedInt frame = TheGameLogic->getFrame();
@@ -1892,6 +2202,7 @@ void gxClientDebrisUpdate()
 
 void gxClientDebrisReset()
 {
+	gxClientHulksReset();
 	s_gxDebris.clear();
 	gxRowReset();
 	s_gxDebrisFrame = 0;
