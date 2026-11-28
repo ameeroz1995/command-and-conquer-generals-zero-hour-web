@@ -22,6 +22,7 @@
 #include "W3DDevice/GameClient/W3DDisplay.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DShadow.h"
+#include "W3DDevice/GameClient/Module/W3DModelDraw.h"
 
 #include <map>
 #include <string>
@@ -53,30 +54,47 @@ struct Row
 	ParticleSystemID trail;
 	ParticleSystemID jam;
 	std::string jammedFx;
+	Int jamBone;            // bone index of jammedFx in the model, 0 = root
+	enum { MAX_BONE_SYS = 4 };
+	ParticleSystemID boneSys[MAX_BONE_SYS];	// gxRowSpawnTemplate: the default state's particle-system bones
+	Int boneIdx[MAX_BONE_SYS];
+	Int boneCount;
 };
 
 std::unordered_map<UnsignedInt, Row> s_rows;	// node-based: a row's DrawableInfo address stays put
 
-ParticleSystemID startSystem(const char *name, const Coord3D &pos)
+// the parent of a row's particle system: the row, or one of its model's bones (index > 0)
+const Matrix3D &boneXf(const Row &r, Int bone, const Matrix3D &xf)
 {
-	if (!name || !*name || !TheParticleSystemManager)
-		return INVALID_PARTICLE_SYSTEM_ID;
-	const ParticleSystemTemplate *t = TheParticleSystemManager->findTemplate(name);
-	ParticleSystem *sys = t ? TheParticleSystemManager->createParticleSystem(t) : nullptr;
+	return bone > 0 ? r.robj->Get_Bone_Transform(bone) : xf;
+}
+
+// systems follow the row like systems attached to the Drawable it replaces
+// (createAttachedParticleSystemID): its orientation and the between-tick emission spread
+ParticleSystemID startSystem(const ParticleSystemTemplate *t, const Matrix3D &xf, Bool shrouded)
+{
+	ParticleSystem *sys = t && TheParticleSystemManager ? TheParticleSystemManager->createParticleSystem(t) : nullptr;
 	if (!sys)
 		return INVALID_PARTICLE_SYSTEM_ID;
-	sys->setPosition(&pos);
+	sys->gxFollow(xf, shrouded);
 	return sys->getSystemID();
 }
 
-// follow pos; forget the id once the system is gone
-void followSystem(ParticleSystemID &id, const Coord3D &pos)
+ParticleSystemID startSystem(const char *name, const Matrix3D &xf, Bool shrouded)
+{
+	if (!name || !*name || !TheParticleSystemManager)
+		return INVALID_PARTICLE_SYSTEM_ID;
+	return startSystem(TheParticleSystemManager->findTemplate(name), xf, shrouded);
+}
+
+// follow xf; forget the id once the system is gone
+void followSystem(ParticleSystemID &id, const Matrix3D &xf, Bool shrouded)
 {
 	if (id == INVALID_PARTICLE_SYSTEM_ID)
 		return;
 	ParticleSystem *sys = TheParticleSystemManager->findParticleSystem(id);
 	if (sys)
-		sys->setPosition(&pos);
+		sys->gxFollow(xf, shrouded);
 	else
 		id = INVALID_PARTICLE_SYSTEM_ID;
 }
@@ -207,9 +225,11 @@ void gxRowSpawn(const GXRowSpawn &s)
 	r.state = 0; r.frames = 0; r.landed = FALSE;
 	r.fxFinal = s.fxFinal;
 
-	r.trail = startSystem(s.trail, pos);
+	r.trail = s.xf ? startSystem(s.trail, *s.xf, !vis) : INVALID_PARTICLE_SYSTEM_ID;
 	r.jam = INVALID_PARTICLE_SYSTEM_ID;
 	r.jammedFx = s.jammedFx ? s.jammedFx : "";
+	r.jamBone = 0;
+	r.boneCount = 0;
 	if (s.xf)
 		stepAnim(r, pos, *s.xf);
 }
@@ -226,8 +246,10 @@ void gxRowMove(UnsignedInt key, const Matrix3D &xf)
 	r.robj->Set_Hidden(!vis);
 	if (r.shadow)
 		r.shadow->enableShadowInvisible(!vis);
-	followSystem(r.trail, pos);
-	followSystem(r.jam, pos);
+	followSystem(r.trail, xf, !vis);
+	followSystem(r.jam, boneXf(r, r.jamBone, xf), !vis);
+	for (Int i = 0; i < r.boneCount; ++i)
+		followSystem(r.boneSys[i], boneXf(r, r.boneIdx[i], xf), !vis);
 	stepAnim(r, pos, xf);
 }
 
@@ -240,8 +262,7 @@ void gxRowFlags(UnsignedInt key, UnsignedInt flags)
 	if ((flags & GXROW_JAMMED) && r.jam == INVALID_PARTICLE_SYSTEM_ID)
 	{
 		const Matrix3D &xf = r.robj->Get_Transform();
-		const Coord3D pos = { xf.Get_X_Translation(), xf.Get_Y_Translation(), xf.Get_Z_Translation() };
-		r.jam = startSystem(r.jammedFx.c_str(), pos);
+		r.jam = startSystem(r.jammedFx.c_str(), boneXf(r, r.jamBone, xf), r.robj->Is_Hidden() != 0);
 	}
 	else if (!(flags & GXROW_JAMMED))
 		endSystem(r.jam);
@@ -262,6 +283,8 @@ void gxRowEnd(UnsignedInt key)
 	Row &r = it->second;
 	endSystem(r.trail);
 	endSystem(r.jam);
+	for (Int i = 0; i < r.boneCount; ++i)
+		endSystem(r.boneSys[i]);
 	releaseAnims(r);
 	if (r.shadow && TheW3DShadowManager)
 		TheW3DShadowManager->removeShadow(r.shadow);
@@ -281,4 +304,78 @@ void gxRowReset()
 {
 	while (!s_rows.empty())
 		gxRowEnd(s_rows.begin()->first);
+}
+
+namespace {
+const W3DModelDrawModuleData *firstModelDraw(const ThingTemplate *tmpl)
+{
+	const ModuleInfo &mi = tmpl->getDrawModuleInfo();
+	for (Int i = 0; i < (Int)mi.getCount(); ++i)
+	{
+		const ModuleData *d = mi.getNthData(i);
+		const W3DModelDrawModuleData *md = d ? d->getAsW3DModelDrawModuleData() : nullptr;
+		if (md)
+			return md;
+	}
+	return nullptr;
+}
+
+Int boneIndex(RenderObjClass *robj, const AsciiString &bone)
+{
+	if (bone.isEmpty() || stricmp(bone.str(), "None") == 0)
+		return 0;
+	const Int i = robj->Get_Bone_Index(bone.str());
+	return i > 0 ? i : 0;
+}
+} // namespace
+
+Bool gxRowSpawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, const Matrix3D &xf, const char *exhaust)
+{
+	const W3DModelDrawModuleData *md = tmpl ? firstModelDraw(tmpl) : nullptr;
+	if (!md)
+		return FALSE;
+	ModelConditionFlags none;
+	const ModelConditionInfo *def = md->findBestInfo(none);
+	if (!def || def->m_modelName.isEmpty())
+		return FALSE;
+	ModelConditionFlags jammedFlags;
+	jammedFlags.set(MODELCONDITION_JAMMED);
+	const ModelConditionInfo *jam = md->findBestInfo(jammedFlags);
+	const ParticleSysBoneInfo *jamBone = nullptr;
+	if (jam && jam != def)
+		for (const ParticleSysBoneInfo &b : jam->m_particleSysBones)
+			if (b.particleSystemTemplate)
+			{
+				jamBone = &b;
+				break;
+			}
+
+	GXRowSpawn s = {};
+	s.key = key;
+	s.model = def->m_modelName.str();
+	s.tmpl = tmpl;
+	s.color = md->m_okToChangeModelColor ? color : 0;
+	s.shadowType = tmpl->getShadowType();
+	s.trail = exhaust;
+	s.jammedFx = jamBone ? jamBone->particleSystemTemplate->getName().str() : nullptr;
+	s.xf = &xf;
+	gxRowSpawn(s);
+
+	auto it = s_rows.find(key);
+	if (it == s_rows.end())
+		return FALSE;
+	Row &r = it->second;
+	if (jamBone)
+		r.jamBone = boneIndex(r.robj, jamBone->boneName);
+	const Bool hidden = r.robj->Is_Hidden() != 0;
+	for (const ParticleSysBoneInfo &b : def->m_particleSysBones)
+	{
+		if (!b.particleSystemTemplate || r.boneCount >= Row::MAX_BONE_SYS)
+			continue;
+		const Int bi = boneIndex(r.robj, b.boneName);
+		r.boneIdx[r.boneCount] = bi;
+		r.boneSys[r.boneCount] = startSystem(b.particleSystemTemplate, boneXf(r, bi, xf), hidden);
+		++r.boneCount;
+	}
+	return TRUE;
 }

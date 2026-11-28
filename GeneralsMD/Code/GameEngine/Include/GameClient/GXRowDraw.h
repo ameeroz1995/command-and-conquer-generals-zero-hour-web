@@ -37,3 +37,11 @@ void gxRowFlags(UnsignedInt key, UnsignedInt flags);   // on change only; GXROW_
 void gxRowLanded(UnsignedInt key);                   // debris: switch to the final anim and play fxFinal
 void gxRowEnd(UnsignedInt key);                      // row gone: model back to the pool, trail stops and fades
 void gxRowReset();                                   // end of a game
+
+// Projectile rows (combat's missile rows): spawn from the object template's W3DModelDraw the way the
+// missile's Drawable looks: default-state model and its particle-system bones, the JAMMED state's
+// particle-system bone as jammedFx (shown with GXROW_JAMMED), the template's shadow, house color only
+// when the draw allows it. exhaust: the weapon's ProjectileExhaust template name, or null. Every row
+// system follows the row's full transform (orientation and between-tick spread), like an attached one.
+// FALSE when the template has no model draw (nothing spawned). Move / flags / end as for any row.
+Bool gxRowSpawnTemplate(UnsignedInt key, const ThingTemplate *tmpl, UnsignedInt color, const Matrix3D &xf, const char *exhaust);
