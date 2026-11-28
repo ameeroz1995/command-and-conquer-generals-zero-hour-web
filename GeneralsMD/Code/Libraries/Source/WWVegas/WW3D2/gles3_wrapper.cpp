@@ -524,7 +524,8 @@ void GLES3_Begin_Scene() {
         });
         g_PageSwitches10 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
-            return 0;   // tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+            return 0   // tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+                 | (o.spawnVec === true ? 1 : 0);   // bit 0 (collide): a new spawner's (Stinger site, drones, slaves) spawn and replacement lists are kept vectors (SpawnBehavior.cpp, GxListOrVec.h; same order, same game)
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
