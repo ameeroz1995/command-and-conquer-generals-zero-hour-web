@@ -5054,3 +5054,7 @@ Level within noise. batchScan on is timed once query's pass lands.
   GXClientDebris.h, the rendering chat's header) to a weak gxClientDebris(), before the logic random pick, so no
   logic random numbers are drawn; the model pick uses client random. Without the drawing side linked, pieces are
   skipped as before. Rule off: the loop is unchanged. Drawing side: perf/webgpu 4f24854 (shared row-draw path).
+- Default ON (main, gain rule): rendering's scratch merge 4f24854 + c6a9cc5, mt WebGPU battle: strikes client work
+  78.4 -> 66.2 ms/frame, frames over 100 ms 148 -> 56, armies and aftermath lower; pieces fly and land correctly.
+  Lands with merge9 together with perf/webgpu 4f24854 (on this branch alone the pieces are not drawn).
+  Known limit: rows sink instead of fading.
