@@ -30,19 +30,21 @@
 
 extern int GLES3_Page_Switches3();
 
-namespace {
+// The shared render-object pool (combat, W3DModelDraw.cpp, robjPool): units, missiles and rows
+// return models there and take them back. Weak, so this links without it (then: clone / release).
+RenderObjClass *gxRobjTake(const char *model, Real scale, Int hexColor) __attribute__((weak));
+void gxRobjGive(RenderObjClass *r, const char *model, Real scale, Int hexColor) __attribute__((weak));
 
-struct PooledModel
-{
-	RenderObjClass *robj;
-	Shadow *shadow;
-	DrawableInfo *info;     // rowFade: marks the model as a row for the scene and carries its opacity
-};
+namespace {
 
 struct Row
 {
-	PooledModel m;
-	std::string poolKey;
+	RenderObjClass *robj;
+	Shadow *shadow;
+	DrawableInfo info;      // rowFade/rowAlpha: marks the model as a row for the scene and carries its opacity
+	std::string model;      // pool key: model, scale, color
+	Real scale;
+	Int hexColor;
 	HAnimClass *anims[3];
 	Int state;              // 0 initial, 1 flying, 2 final
 	Int frames;
@@ -53,15 +55,7 @@ struct Row
 	std::string jammedFx;
 };
 
-std::unordered_map<UnsignedInt, Row> s_rows;
-std::map<std::string, std::vector<PooledModel> > s_pool;
-
-std::string poolKeyOf(const char *model, UnsignedInt color, Int shadowType, Real scale)
-{
-	char buf[64];
-	snprintf(buf, sizeof(buf), "|%08x|%d|%g", color, shadowType, scale);
-	return std::string(model) + buf;
-}
+std::unordered_map<UnsignedInt, Row> s_rows;	// node-based: a row's DrawableInfo address stays put
 
 ParticleSystemID startSystem(const char *name, const Coord3D &pos)
 {
@@ -107,13 +101,6 @@ void releaseAnims(Row &r)
 	}
 }
 
-void park(PooledModel &m)
-{
-	if (m.shadow)
-		m.shadow->enableShadowInvisible(TRUE);
-	if (m.robj && m.robj->Peek_Scene() && W3DDisplay::m_3DScene)
-		W3DDisplay::m_3DScene->Remove_Render_Object(m.robj);
-}
 
 Bool isAnimationComplete(RenderObjClass *r)
 {
@@ -128,10 +115,10 @@ void stepAnim(Row &r, const Coord3D &pos, const Matrix3D &xf)
 	const Int oldState = r.state;
 	if (r.state != 2 && r.landed && r.frames > 3)
 		r.state = 2;
-	else if (r.state < 2 && isAnimationComplete(r.m.robj))
+	else if (r.state < 2 && isAnimationComplete(r.robj))
 		++r.state;
 	HAnimClass *h = r.anims[r.state];
-	if (h && (h != r.m.robj->Peek_Animation() || oldState != r.state))
+	if (h && (h != r.robj->Peek_Animation() || oldState != r.state))
 	{
 		RenderObjClass::AnimMode mode = modes[r.state];
 		if (r.state == 2)
@@ -140,7 +127,7 @@ void stepAnim(Row &r, const Coord3D &pos, const Matrix3D &xf)
 			if (r.finalStop)
 				mode = RenderObjClass::ANIM_MODE_MANUAL;
 		}
-		r.m.robj->Set_Animation(h, 0, mode);
+		r.robj->Set_Animation(h, 0, mode);
 	}
 	++r.frames;
 }
@@ -171,7 +158,7 @@ void gxRowAlpha(UnsignedInt key, Real alpha)
 {
 	auto it = s_rows.find(key);
 	if (it != s_rows.end())
-		it->second.m.info->m_gxRowAlpha = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+		it->second.info.m_gxRowAlpha = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
 }
 
 void gxRowSpawn(const GXRowSpawn &s)
@@ -180,40 +167,35 @@ void gxRowSpawn(const GXRowSpawn &s)
 		return;
 	gxRowEnd(s.key);	// a reused key replaces the old row
 
-	const Real scale = s.tmpl ? s.tmpl->getAssetScale() : 1.0f;
-	Row r;
-	r.poolKey = poolKeyOf(s.model, s.color, s.shadowType, scale);
-	std::vector<PooledModel> &free = s_pool[r.poolKey];
-	if (!free.empty())
+	Row &r = s_rows[s.key];
+	r.model = s.model;
+	r.scale = s.tmpl ? s.tmpl->getAssetScale() : 1.0f;
+	r.hexColor = s.color ? (Int)(s.color | 0xFF000000) : 0;
+	r.robj = gxRobjTake ? gxRobjTake(s.model, r.scale, r.hexColor)
+		: W3DDisplay::m_assetManager->Create_Render_Obj(s.model, r.scale, r.hexColor);
+	if (!r.robj)
 	{
-		r.m = free.back();
-		free.pop_back();
+		s_rows.erase(s.key);
+		return;
 	}
-	else
+	r.shadow = nullptr;
+	if (s.shadowType != SHADOW_NONE && TheW3DShadowManager)
 	{
-		r.m.robj = W3DDisplay::m_assetManager->Create_Render_Obj(s.model, scale, s.color ? (s.color | 0xFF000000) : 0);
-		r.m.shadow = nullptr;
-		if (!r.m.robj)
-			return;
-		r.m.info = new DrawableInfo;
-		r.m.info->m_gxRow = true;
-		if (s.shadowType != SHADOW_NONE && TheW3DShadowManager)
-		{
-			Shadow::ShadowTypeInfo info;
-			info.m_type = (ShadowType)s.shadowType;
-			r.m.shadow = TheW3DShadowManager->addShadow(r.m.robj, &info);
-		}
+		Shadow::ShadowTypeInfo info;
+		info.m_type = (ShadowType)s.shadowType;
+		r.shadow = TheW3DShadowManager->addShadow(r.robj, &info);
 	}
-	r.m.info->m_gxRowAlpha = 1.0f;
-	r.m.robj->Set_User_Data(gxRowFadeOn() ? r.m.info : nullptr);
+	r.info.m_gxRow = true;
+	r.info.m_gxRowAlpha = 1.0f;
+	r.robj->Set_User_Data(gxRowFadeOn() ? &r.info : nullptr);
 	if (s.xf)
-		r.m.robj->Set_Transform(*s.xf);
-	W3DDisplay::m_3DScene->Add_Render_Object(r.m.robj);
+		r.robj->Set_Transform(*s.xf);
+	W3DDisplay::m_3DScene->Add_Render_Object(r.robj);
 	const Coord3D pos = { s.xf ? s.xf->Get_X_Translation() : 0, s.xf ? s.xf->Get_Y_Translation() : 0, s.xf ? s.xf->Get_Z_Translation() : 0 };
 	const Bool vis = visibleTo(pos);
-	r.m.robj->Set_Hidden(!vis);
-	if (r.m.shadow)
-		r.m.shadow->enableShadowInvisible(!vis);
+	r.robj->Set_Hidden(!vis);
+	if (r.shadow)
+		r.shadow->enableShadowInvisible(!vis);
 
 	r.anims[0] = s.animInitial && *s.animInitial ? W3DDisplay::m_assetManager->Get_HAnim(s.animInitial) : nullptr;
 	r.anims[1] = s.animFlying && *s.animFlying ? W3DDisplay::m_assetManager->Get_HAnim(s.animFlying) : nullptr;
@@ -228,9 +210,8 @@ void gxRowSpawn(const GXRowSpawn &s)
 	r.trail = startSystem(s.trail, pos);
 	r.jam = INVALID_PARTICLE_SYSTEM_ID;
 	r.jammedFx = s.jammedFx ? s.jammedFx : "";
-	s_rows[s.key] = r;
 	if (s.xf)
-		stepAnim(s_rows[s.key], pos, *s.xf);
+		stepAnim(r, pos, *s.xf);
 }
 
 void gxRowMove(UnsignedInt key, const Matrix3D &xf)
@@ -239,12 +220,12 @@ void gxRowMove(UnsignedInt key, const Matrix3D &xf)
 	if (it == s_rows.end())
 		return;
 	Row &r = it->second;
-	r.m.robj->Set_Transform(xf);
+	r.robj->Set_Transform(xf);
 	const Coord3D pos = { xf.Get_X_Translation(), xf.Get_Y_Translation(), xf.Get_Z_Translation() };
 	const Bool vis = visibleTo(pos);
-	r.m.robj->Set_Hidden(!vis);
-	if (r.m.shadow)
-		r.m.shadow->enableShadowInvisible(!vis);
+	r.robj->Set_Hidden(!vis);
+	if (r.shadow)
+		r.shadow->enableShadowInvisible(!vis);
 	followSystem(r.trail, pos);
 	followSystem(r.jam, pos);
 	stepAnim(r, pos, xf);
@@ -258,7 +239,7 @@ void gxRowFlags(UnsignedInt key, UnsignedInt flags)
 	Row &r = it->second;
 	if ((flags & GXROW_JAMMED) && r.jam == INVALID_PARTICLE_SYSTEM_ID)
 	{
-		const Matrix3D &xf = r.m.robj->Get_Transform();
+		const Matrix3D &xf = r.robj->Get_Transform();
 		const Coord3D pos = { xf.Get_X_Translation(), xf.Get_Y_Translation(), xf.Get_Z_Translation() };
 		r.jam = startSystem(r.jammedFx.c_str(), pos);
 	}
@@ -282,9 +263,17 @@ void gxRowEnd(UnsignedInt key)
 	endSystem(r.trail);
 	endSystem(r.jam);
 	releaseAnims(r);
-	r.m.robj->Set_Animation();	// pooled models start from their rest pose
-	park(r.m);
-	s_pool[r.poolKey].push_back(r.m);
+	if (r.shadow && TheW3DShadowManager)
+		TheW3DShadowManager->removeShadow(r.shadow);
+	if (r.robj->Peek_Scene() && W3DDisplay::m_3DScene)
+		W3DDisplay::m_3DScene->Remove_Render_Object(r.robj);
+	r.robj->Set_User_Data(nullptr);
+	r.robj->Set_Animation();
+	r.robj->Set_Hidden(false);
+	if (gxRobjGive)
+		gxRobjGive(r.robj, r.model.c_str(), r.scale, r.hexColor);	// shared pool: resets the rest on take
+	else
+		REF_PTR_RELEASE(r.robj);
 	s_rows.erase(it);
 }
 
@@ -292,13 +281,4 @@ void gxRowReset()
 {
 	while (!s_rows.empty())
 		gxRowEnd(s_rows.begin()->first);
-	for (auto &kv : s_pool)
-		for (PooledModel &m : kv.second)
-		{
-			if (m.shadow && TheW3DShadowManager)
-				TheW3DShadowManager->removeShadow(m.shadow);
-			REF_PTR_RELEASE(m.robj);
-			delete m.info;
-		}
-	s_pool.clear();
 }
