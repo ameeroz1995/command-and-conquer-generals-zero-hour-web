@@ -5016,3 +5016,67 @@ Level within noise. batchScan on is timed once query's pass lands.
   TransportAIUpdate 0.90, JetAIUpdate 0.71, StealthUpdate 0.47, SpawnBehavior 0.36); creation 1.89 ms/tick
   (new units 50-110 ms each, about 300-750 allocations); script conditions 0.48 ms/tick
   (SKIRMISH_SPECIAL_POWER_READY 0.26).
+
+## 2026-11-28 (query): phase 13 parts B and E (powerRows bit 25 ON, areaRows bit 26 OFF)
+- powerRows (eighth word bit 25, default on): every SpecialPowerModule lists itself under its power's template ID
+  (SpecialPowerModule::gxPowerRows; swap-remove on destruction). evaluateSkirmishSpecialPowerIsReady reads that list
+  with the same filters as the walk (controlling player, not under construction / disabled, the object's module for the
+  power, canUseSpecialPower). The ready frame must be read through the const interface: the non-const
+  getReadyFrame() overload returns the raw frame and skips the shared-sync / pause handling. With verify (first word
+  bit 21) the walk also runs and is compared ("GXVERIFY nameMaps ... powerRows").
+  Battle: SKIRMISH_SPECIAL_POWER_READY 0.28 -> 0.008 ms/tick; work ms/tick inside noise (off 31.19/30.49, on
+  30.79/30.77; p99 and over-100 ms frames unchanged). ai7 verify 12000 frames 0 mismatches of 333,824; ai7 36004 and
+  referee match.
+- areaRows (eighth word bit 26, default off): PLAYER_HAS_UNIT_TYPE_IN_AREA, PLAYER_HAS_UNIT_KIND_IN_AREA and
+  SKIRMISH_VALUE_IN_AREA summed per template from Player::m_gxByTmpl. Exact, but slower (0.07 -> 0.8-1.0 ms/tick for
+  SKIRMISH_VALUE_IN_AREA) since that index is rebuilt on every team membership change. Off.
+- tmplRowsIncr (eighth word bit 27, default on; set OFF in query-79, see below): Player::m_gxByTmpl (#2) takes each team join / leave
+  (Player::becomingTeamMember: push, or swap-remove) instead of a full rebuild on next use. The producer list is redone
+  from those lists only when asked (gxRefreshProducers): a new object joins its team (Object.cpp setTeam) before its
+  modules exist, so the producer check can't be made at join time (first try: 96 verify mismatches). Verify compares the
+  kept index with a fresh walk. With areaRows on, SKIRMISH_VALUE_IN_AREA 0.79 -> 0.14 ms/tick. ai7 logic
+  9.80 vs 9.83 ms/tick (default vs tmplRowsIncr + liveCountRows off). Exact: ai7 verify over 12000 frames 0 of 374,784; ai7 36004 frames (areaRows on) and referee
+  match.
+- areaRows stays off: even with incremental rows, 0.137 vs 0.068 ms/tick for the walk. That check rules out only inert
+  objects, so it visits the same objects as the walk. A real gain needs a spatial query of the trigger area.
+- liveCountRows (eighth word bit 28, default off): live counts (countObjectsByThingTemplate with ignoreDead) from the
+  per-template lists. Exact, but no gain (PLAYER_LOST_OBJECT_TYPE 0.032 vs 0.034 ms/tick): those checks cost the
+  name -> template lookups and ObjectTypes copy, not the walk.
+
+## 2026-11-28 (query-79): areaRows ON (trigger-area unit lists), typeCache ON (bit 29), tmplRowsIncr OFF
+- areaRows (eighth word bit 26) now reads a per-trigger list of the objects inside it instead of m_gxByTmpl.
+  Object keeps the triggers its isInside flags name (m_gxTrigIdx/m_gxTrigPos, at most MAX_TRIGGER_AREA_INFOS);
+  Object::gxTrigSync updates s_gxTrigRows (push / swap-remove) at the end of updateTriggerAreaFlags,
+  setTriggerAreaFlagsForChangeInPosition, after xfer load and in the destructor. The check then filters by
+  controlling player and template exactly like the walk, so it reads the same isInside flags the walk reads.
+  SKIRMISH_VALUE_IN_AREA 0.077 -> 0.036/0.040 ms/tick (battle); ai7 IN_TRIGGER_AREA 0.030 -> 0.017. ON.
+- typeCache (eighth word bit 29, new): BUILT_BY_PLAYER, PLAYER_HAS_OBJECT_COMPARISON (evaluatePlayerUnitCondition) and
+  PLAYER_LOST_OBJECT_TYPE keep the resolved template list on the condition's Parameter until g_gxTypeContentGen
+  changes (bumped with every s_gxTypesEpoch bump, after doObjectTypeListMaintenance add/remove and at
+  ScriptEngine::reset). Verify re-resolves and compares ("typeCache"). BUILT_BY_PLAYER 0.060/0.054 -> 0.045 ms/tick;
+  GXCOND total 0.304/0.279 (both off) -> 0.242 (typeCache) -> 0.191/0.203 (both). ON.
+- tmplRowsIncr (bit 27) -> OFF. Nothing on the default path reads m_gxByTmpl: buildMoreIndex (fifth word bit 26),
+  tmplIndex (fifth bit 24), liveCountRows (bit 28) are off and areaRows no longer uses it. The 9.80 vs 9.83 ai7 logic
+  was noise, so it is off by the gain rule. Correction to the entry above / PHASE13_MEASURE: BUILT_BY_PLAYER,
+  OBJECT_COMPARISON and LOST_OBJECT_TYPE do not count from tmplIndex by default; they walk the player's units.
+- Exact: ai7 verify over 12000 frames 0 mismatches of 646,144 (areaRows + typeCache on); ai7 36004 frames and referee match.
+- Work pairs (battle, tickTiming off): off 32.33/34.65, on 33.64/32.49 ms/tick; p99 [144-152 / 141-164]; over 100 ms
+  off 17/20, on 15/9. Inside noise. ai7 logic 11.98 (on) vs 10.93 (off), but every unrelated timer (search, move,
+  physics, aiLoop) was ~8-10% higher in that run too: machine load, not this change. GXCOND in the same runs 0.160 vs 0.184.
+
+## Phase 13 query: laserCells / stealthCells (eighth word bits 5 / 31, both OFF: no real gain)
+- Each partition cell keeps a count per object class (1 = a kind some PointDefenseLaser targets, 2 = stealthed or
+  a garrisonable contain); the scan-manager snapshot keeps the OR per cell. A search whose filter list holds
+  PartitionFilterPointDefenseTarget (laserCells) or PartitionFilterStealthedOrStealthGarrisoned (stealthCells)
+  skips cells with no object of that class. Class is refreshed on STEALTHED changes (setStatus, xfer load).
+- Exact (mt): ai7 verify 12000 frames on and off: every GXVERIFY check 0 mismatches; scan-manager drift
+  22722 in both arms (same answers); the 8 failCache lines (AIPathfind) appear in both arms, not from this change.
+  Referee and ai7 36004 match the recording.
+- Work pairs (battle, mt, tickTiming off): off 36.08/36.77, on 37.54/36.09 ms/tick; p99 [192-199 / 226-240];
+  over 100 ms off 15/19, on 17/16. No gain.
+- moduleCost (ranking only, inflated ~2x): PointDefenseLaserUpdate 1.87 -> 1.40, StealthDetectorUpdate 0.84 -> 0.63
+  ms/tick; cells per call 16.7 -> 10.2 (laser), 16.9 -> 9.5 (stealth). ~0.35 ms/tick real at best, below the noise.
+- Re-time at low load (query-87, 2026-11-28/29, query-84 build, mt, draw off, tickTiming off; arm starts at load < 6, counts
+  only if load < 8 at its end). Strikes work ms/tick: off 38.7 / 39.4, on 35.4 / 35.9; armies off 32.4 / 28.8, on 28.3 / 28.4;
+  frames > 100 ms (strikes) off 6 / 9, on 3 / 3. But the rejected off arm (end load 10.7) read 34.0 strikes / 28.4 armies,
+  faster than both on arms, and moduleCost caps the real saving at ~0.35 ms/tick. Read as noise: both stay OFF.
