@@ -598,6 +598,7 @@ Object *AI::findClosestEnemy( const Object *me, Real range, UnsignedInt qualifie
 	// web port (match rule scanManager): next tick's scan pass reruns this scan (PartitionManager.cpp)
 	extern void gxScanNoteRequest(const Object *me, Real range, UnsignedInt qualifiers, const AttackPriorityInfo *info, PartitionFilter *optionalFilter);
 	gxScanNoteRequest(me, range, qualifiers, info, optionalFilter);
+	GxNamedScope gxsFce("~fce");	// tickTiming (ai): the whole enemy search, so callers' self time is their own work
 
 	if ((qualifiers & CAN_ATTACK) && !me->isAbleToAttack())
 	{
@@ -675,16 +676,6 @@ Object *AI::findClosestEnemy( const Object *me, Real range, UnsignedInt qualifie
 		filters[numFilters++] = &filterInsignificant;
 
 	filters[numFilters++] = &filterStealth;
-
-	if ((qualifiers & CAN_ATTACK) && (GLES3_Page_Switches8() & (1 << 19)))
-	{
-		// filterOrder (eighth word bit 19, exact): the filters have no side effects and all must pass, so
-		// the weapon test (the costly one) moves after the fog, insignificant-building and stealth tests
-		Int k = 0;
-		for (Int i = 0; i < numFilters; ++i)
-			if (filters[i] != &filterAttack) filters[k++] = filters[i];
-		filters[k++] = &filterAttack;
-	}
 
 	if (optionalFilter)
 	{

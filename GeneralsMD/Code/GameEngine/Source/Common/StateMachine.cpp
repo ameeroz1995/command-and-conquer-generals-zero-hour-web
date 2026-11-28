@@ -176,6 +176,7 @@ StateReturnType State::friend_checkForTransitions( StateReturnType status )
 			// check transition condition list
 			if (!GXROW_STATE.transitions.empty())
 			{
+				GxNamedScope gxsTests("~sm.tests");	// tickTiming (ai): the condition tests (and any state change they start)
 				for(std::vector<TransitionInfo>::const_iterator it = GXROW_STATE.transitions.begin(); it != GXROW_STATE.transitions.end(); ++it)
 				{
 					if (it->test( this, it->userData ))
@@ -679,7 +680,7 @@ StateReturnType StateMachine::internalSetState( StateID newStateID )
 
 	// invoke the old state's onExit()
 	if (GXROW_STATEMACHINE.currentState)
-		GXROW_STATEMACHINE.currentState->onExit( EXIT_NORMAL );
+		{ GxNamedScope gxs("~sm.exit"); GXROW_STATEMACHINE.currentState->onExit( EXIT_NORMAL ); }
 
 	// set the new state
 	GXROW_STATEMACHINE.currentState = newState; gxNoteCurrentState();
@@ -691,7 +692,7 @@ StateReturnType StateMachine::internalSetState( StateID newStateID )
 		// onEnter() could conceivably change GXROW_STATEMACHINE.currentState, so save it for a moment...
 		State* stateBeforeEnter = GXROW_STATEMACHINE.currentState;
 
-		StateReturnType status = GXROW_STATEMACHINE.currentState->onEnter();
+		StateReturnType status; { GxNamedScope gxs("~sm.enter"); status = GXROW_STATEMACHINE.currentState->onEnter(); }
 
 		// it is possible that the state's onEnter() method may cause the state to be destroyed
 		if (GXROW_STATEMACHINE.currentState == nullptr)

@@ -1285,6 +1285,7 @@ Bool outOfWeaponRangeObject( State *thisState, void* userData )
 		// so just skip it for contact weapons
 		if (victim && !weapon->isContactWeapon() && onGround && !victim->isSignificantlyAboveTerrain())
 		{
+			GxNamedScope gxs("~cond.viewBlocked");	// tickTiming (ai): the pathfinder's line-of-sight test
 			viewBlocked = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), victim, *victim->getPosition());
 		}
 		// A weapon with leech range temporarily has unlimited range and is locked onto its target.
@@ -1295,7 +1296,9 @@ Bool outOfWeaponRangeObject( State *thisState, void* userData )
 			//	victim->getID(), victim->getTemplate()->getName().str()));
 			return true;
 		}
-		if (!weapon->hasLeechRange() && !weapon->isWithinAttackRange(obj, victim))
+		Bool gxInRange;
+		{ GxNamedScope gxs("~cond.inRange"); gxInRange = weapon->hasLeechRange() || weapon->isWithinAttackRange(obj, victim); }
+		if (!gxInRange)
 		{
 			//CRCDEBUG_LOG(("outOfWeaponRangeObject() - object %d (%s) is out of range for attacking %d (%s)",
 			//	obj->getID(), obj->getTemplate()->getName().str(),
@@ -1403,7 +1406,8 @@ static Bool cannotPossiblyAttackObject( State *thisState, void* userData )
 		{
 			return TRUE;
 		}
-		CanAttackResult result = obj->getAbleToAttackSpecificObject( attackType, victim, obj->getAI()->getLastCommandSource() );
+		CanAttackResult result;
+		{ GxNamedScope gxs("~cond.canAttack"); result = obj->getAbleToAttackSpecificObject( attackType, victim, obj->getAI()->getLastCommandSource() ); }
 		if( result != ATTACKRESULT_POSSIBLE && result != ATTACKRESULT_POSSIBLE_AFTER_MOVING )
 		{
 			return TRUE;
@@ -3794,8 +3798,8 @@ StateReturnType AIAttackMoveToState::update()
 
 	if (!m_attackMoveMachine->isInIdleState())
 	{
-		ai->setLocomotorGoalNone();
-		owner->clearModelConditionState(MODELCONDITION_MOVING);
+		{ GxNamedScope gxs("~attackMove.stopMoving"); ai->setLocomotorGoalNone();
+		owner->clearModelConditionState(MODELCONDITION_MOVING); }
 		m_attackMoveMachine->updateStateMachine();
 
 		// if the machine is now idling, then we need to attempt to get a new target
@@ -3844,6 +3848,7 @@ StateReturnType AIAttackMoveToState::update()
 
 	if (shouldRepathThisFrame)
 	{
+		GxNamedScope gxs("~attackMove.repath");
 		AIMoveToState::onEnter();
 		forceRepath();
 	}

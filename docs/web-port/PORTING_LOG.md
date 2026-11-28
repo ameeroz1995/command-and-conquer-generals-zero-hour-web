@@ -5016,3 +5016,17 @@ Level within noise. batchScan on is timed once query's pass lands.
   TransportAIUpdate 0.90, JetAIUpdate 0.71, StealthUpdate 0.47, SpawnBehavior 0.36); creation 1.89 ms/tick
   (new units 50-110 ms each, about 300-750 allocations); script conditions 0.48 ms/tick
   (SKIRMISH_SPECIAL_POWER_READY 0.26).
+
+## 2026-11-28 (ai): phase 13 part B, filterOrder guard half ON (eighth word bit 19)
+- filterOrder now only reorders the guard search's filters (AIGuard.cpp: weapon test after side, map status,
+  area and flying). The findClosestEnemy half is removed (no gain). Default ON.
+- Gates on ai-p13g (mt): referee matches; merge8-ai7 36004 frames matches (937 s).
+- merge8-ai7 timing, 18000 frames, swapped pairs: logic off 4.958 / 4.797, on 4.711 / 4.680 ms/tick (-3.7%);
+  search 0.642 / 0.626 -> 0.495 / 0.489.
+- Battle, draw off, tickTiming off (off, on, on, off), strikes work 37.9 / 34.4 off vs 34.5 / 40.2 on ms
+  (the second "on" ran at load 12): level, as expected (guard search is ~0.02 ms/tick in the battle).
+- Measuring scopes added (tickTiming only): ~sm.tests / ~sm.enter / ~sm.exit, ~fce, ~cond.viewBlocked /
+  ~cond.inRange / ~cond.canAttack, ~attackMove.stopMoving / ~attackMove.repath. Battle ranking (timers on,
+  inflated): AIAttackMoveToState self 1.40 ms (507 calls), ~sm.transitions 1.31 (1542), ~sm.tests 0.61 (283),
+  ~sm.enter 0.49, canAttack 0.33, viewBlocked 0.14, inRange 0.12, stopMoving 0.13. No single big item: the
+  per-frame attack cost is many ~1 us calls.
