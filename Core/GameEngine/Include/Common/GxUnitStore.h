@@ -74,6 +74,9 @@ static inline int GLES3_Page_Switches8() { return 0; }
 /// switch geomColumns (round 5, fifth word bit 4, value 16; with hotInStore): geometry and transform also
 /// as plain columns (gType .. gHeight, xfm[12]), read by the hot readers instead of the structs
 inline bool gxGeomColumnsOn() { return (GLES3_Page_Switches5() & 16) != 0; }	// complete wherever geom is used (Common/Geometry.h)
+/// switch xfNoColumns (eighth word bit 11, paths, phase 13 e): the transform columns xfm[12] are not kept;
+/// their one reader (the 3D direction) reads the stored matrix itself (the same floats)
+inline bool gxXfColumnsOn() { return gxGeomColumnsOn() && (GLES3_Page_Switches8() & 2048) == 0; }
 
 /// A Coord3D-shaped view of one row of three float columns: `velRef(s).x += a` writes the column.
 /// Use it right away (the columns can reallocate when objects are created).
@@ -160,7 +163,7 @@ public:
 	GxCol<float>						gMajor, gMinor, gHeight;
 	GxCol<float>						xfm[12];		///< transform rows: xfm[r * 4 + c] = xf[s][r][c]
 	void gxGeomSync(int s);							///< geom[s] -> gType .. gHeight (geomColumns)
-	void gxXfSync(int s) { if (!gxGeomColumnsOn()) return; const Matrix3D &m = xf[s]; for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) xfm[r * 4 + c][s] = m[r][c]; }
+	void gxXfSync(int s) { if (!gxXfColumnsOn()) return; const Matrix3D &m = xf[s]; for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) xfm[r * 4 + c][s] = m[r][c]; }
 
 	// ---- combat block (round 4, combat agent): weapons ----
 	GxCol<int>							target;			///< current victim ObjectID, 0 none (write-through: AIUpdateInterface::setCurrentVictim)

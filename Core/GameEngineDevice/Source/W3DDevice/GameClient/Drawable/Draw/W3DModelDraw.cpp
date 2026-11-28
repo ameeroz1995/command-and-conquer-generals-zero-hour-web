@@ -38,6 +38,7 @@
 
 #include "Common/crc.h"
 #include "Common/GxUnitStore.h"
+#include "Common/GxTime.h"
 #include "Common/CRCDebug.h"
 #include "Common/GameState.h"
 #include "Common/GlobalData.h"
@@ -49,6 +50,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/FXList.h"
 #include "GameClient/Shadow.h"
+#include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"		// for real-time frame
 #include "GameLogic/Object.h"
 #include "GameLogic/WeaponSet.h"
@@ -3732,10 +3734,20 @@ Int W3DModelDraw::getCurrentBonePositions(
 }
 
 //-------------------------------------------------------------------------------------------------
+// web port (measuring only, tickTiming; paths phase 13 e4): the draw module's share of a transform
+// reaction, "GXDRXF" every 900 frames: render-object transform, tread tracks, and tracks on screen
+static double s_gxDrMs[2]; static unsigned long long s_gxDrN[3]; static UnsignedInt s_gxDrPrinted = 0;
 void W3DModelDraw::reactToTransformChange( const Matrix3D* oldMtx,
 																					 const Coord3D* oldPos,
 																					 Real oldAngle )
 {
+	const bool gxOn = gxTimingOn(); double gxT0 = 0.0;
+	if (gxOn)
+	{
+		const UnsignedInt f = TheGameLogic->getFrame();
+		if (f % 900 == 0 && f != s_gxDrPrinted) { s_gxDrPrinted = f; printf("GXDRXF f%u: model transforms %llu in %.0f ms, track edges %llu in %.0f ms (%llu on screen)\n", f, s_gxDrN[0], s_gxDrMs[0], s_gxDrN[1], s_gxDrMs[1], s_gxDrN[2]); }
+		gxT0 = emscripten_get_now();
+	}
 
 	// set the position of our render object
 	if( m_renderObject )
@@ -3743,6 +3755,15 @@ void W3DModelDraw::reactToTransformChange( const Matrix3D* oldMtx,
 		Matrix3D mtx = *getDrawable()->getTransformMatrix();
 		adjustTransformMtx(mtx);
 		m_renderObject->Set_Transform(mtx);
+	}
+	if (gxOn) { const double t = emscripten_get_now(); s_gxDrMs[0] += t - gxT0; gxT0 = t; if (m_renderObject) ++s_gxDrN[0]; }
+	struct GxDrEnd { bool on; double t0; ~GxDrEnd() { if (on) s_gxDrMs[1] += emscripten_get_now() - t0; } } gxEnd = { gxOn && m_trackRenderObject != nullptr, gxT0 };
+	if (gxOn && m_trackRenderObject)
+	{
+		++s_gxDrN[1];
+		ICoord2D gxS;
+		if (TheTacticalView && TheTacticalView->worldToScreen(getDrawable()->getPosition(), &gxS)) ++s_gxDrN[2];
+		gxEnd.t0 = emscripten_get_now();
 	}
 
 	if (m_trackRenderObject)

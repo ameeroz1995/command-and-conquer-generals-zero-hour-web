@@ -130,7 +130,7 @@ void Thing::getUnitDirectionVector2D(Coord3D& dir) const
 void Thing::getUnitDirectionVector3D(Coord3D& dir) const
 {
 	Vector3 vdir;
-	if (m_gxHotInStore && gxGeomColumnsOn())	// web port (geomColumns): the x axis from the plain columns
+	if (m_gxHotInStore && gxXfColumnsOn())	// web port (geomColumns): the x axis from the plain columns
 	{
 		const GxUnitStore &st = TheGxUnitStore;
 		vdir.Set(st.xfm[0][m_gxSlot], st.xfm[4][m_gxSlot], st.xfm[8][m_gxSlot]);

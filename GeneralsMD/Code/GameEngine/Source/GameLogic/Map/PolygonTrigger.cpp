@@ -34,11 +34,80 @@
 #include "Common/Xfer.h"
 #include "GameLogic/PolygonTrigger.h"
 #include "GameLogic/TerrainLogic.h"
+#include <vector>
 
 /* ********* PolygonTrigger class ****************************/
 PolygonTrigger *PolygonTrigger::ThePolygonTriggerListPtr = nullptr;
 UnsignedInt g_gxTriggerEpoch = 1;	// web port (switch scriptLookups)
 Int PolygonTrigger::s_currentID = 1;
+static UnsignedInt s_gxPointsEpoch = 1;	// web port (triggerMask): bumped when a trigger's points or bounds change
+
+// web port (switch triggerMask): grid of 64-unit cells over the union of all trigger bounds; each cell
+// holds the triggers (as bits in list order) whose bounds overlap it. A point inside a trigger's bounds
+// lies in a cell its bounds overlap, so the triggers left out can't contain the point (same answers).
+namespace {
+struct GxTrigGrid
+{
+	UnsignedInt listEpoch = 0, pointsEpoch = 0;
+	Bool ok = false;
+	Int ox = 0, oy = 0, hx = -1, hy = -1, nx = 0, ny = 0;
+	std::vector<const PolygonTrigger*> trigs;
+	std::vector<UnsignedInt64> cells;
+};
+GxTrigGrid s_gxGrid;
+const Int GX_TRIG_SHIFT = 6;
+}
+
+Bool PolygonTrigger::gxTriggersAt(const ICoord3D &p, const PolygonTrigger *const *&list, UnsignedInt64 &mask)
+{
+	GxTrigGrid &g = s_gxGrid;
+	if (g.listEpoch != g_gxTriggerEpoch || g.pointsEpoch != s_gxPointsEpoch)
+	{
+		g.listEpoch = g_gxTriggerEpoch; g.pointsEpoch = s_gxPointsEpoch;
+		g.ok = false; g.trigs.clear(); g.cells.clear(); g.nx = g.ny = 0; g.hx = g.hy = -1;
+		Int n = 0;
+		for (const PolygonTrigger *t = ThePolygonTriggerListPtr; t; t = t->getNext())
+		{
+			if (t->m_boundsNeedsUpdate) t->updateBounds();	// what pointInTrigger would do first
+			if (t->m_numPoints == 0) { g.trigs.push_back(t); continue; }	// empty: no bounds, never inside
+			if (n == 0 || t->m_bounds.lo.x < g.ox) g.ox = t->m_bounds.lo.x;
+			if (n == 0 || t->m_bounds.lo.y < g.oy) g.oy = t->m_bounds.lo.y;
+			if (n == 0 || t->m_bounds.hi.x > g.hx) g.hx = t->m_bounds.hi.x;
+			if (n == 0 || t->m_bounds.hi.y > g.hy) g.hy = t->m_bounds.hi.y;
+			++n;
+			g.trigs.push_back(t);
+		}
+		if (g.trigs.size() > 64)
+			return false;
+		if (n > 0)
+		{
+			g.nx = ((g.hx - g.ox) >> GX_TRIG_SHIFT) + 1;
+			g.ny = ((g.hy - g.oy) >> GX_TRIG_SHIFT) + 1;
+			if ((long long)g.nx * g.ny > (1 << 20))
+				return false;
+			g.cells.assign((size_t)g.nx * g.ny, 0);
+			for (size_t i = 0; i < g.trigs.size(); ++i)
+			{
+				const PolygonTrigger *t = g.trigs[i];
+				if (t->m_numPoints == 0) continue;
+				const Int x0 = (t->m_bounds.lo.x - g.ox) >> GX_TRIG_SHIFT, x1 = (t->m_bounds.hi.x - g.ox) >> GX_TRIG_SHIFT;
+				const Int y0 = (t->m_bounds.lo.y - g.oy) >> GX_TRIG_SHIFT, y1 = (t->m_bounds.hi.y - g.oy) >> GX_TRIG_SHIFT;
+				for (Int y = y0; y <= y1; ++y)
+					for (Int x = x0; x <= x1; ++x)
+						g.cells[(size_t)y * g.nx + x] |= (UnsignedInt64)1 << i;
+			}
+		}
+		g.ok = true;
+	}
+	if (!g.ok)
+		return false;
+	list = g.trigs.empty() ? nullptr : &g.trigs[0];
+	if (g.nx == 0 || p.x < g.ox || p.y < g.oy || p.x > g.hx || p.y > g.hy)
+		mask = 0;	// outside every trigger's bounds
+	else
+		mask = g.cells[(size_t)((p.y - g.oy) >> GX_TRIG_SHIFT) * g.nx + ((p.x - g.ox) >> GX_TRIG_SHIFT)];
+	return true;
+}
 /**
  PolygonTrigger - Constructor.
 */
@@ -358,6 +427,7 @@ void PolygonTrigger::addPoint(const ICoord3D &point)
 	m_points[m_numPoints] = point;
 	m_numPoints++;
 	m_boundsNeedsUpdate = true;
+	++s_gxPointsEpoch;	// web port (triggerMask)
 }
 
 /**
@@ -378,6 +448,7 @@ void PolygonTrigger::setPoint(const ICoord3D &point, Int ndx)
 	}
 	m_points[ndx] = point;
 	m_boundsNeedsUpdate = true;
+	++s_gxPointsEpoch;	// web port (triggerMask)
 }
 
 /**
@@ -403,6 +474,7 @@ void PolygonTrigger::insertPoint(const ICoord3D &point, Int ndx)
 	m_points[ndx] = point;
 	m_numPoints++;
 	m_boundsNeedsUpdate = true;
+	++s_gxPointsEpoch;	// web port (triggerMask)
 }
 
 /**
@@ -420,6 +492,7 @@ void PolygonTrigger::deletePoint(Int ndx)
 	}
 	m_numPoints--;
 	m_boundsNeedsUpdate = true;
+	++s_gxPointsEpoch;	// web port (triggerMask)
 }
 
 void PolygonTrigger::getCenterPoint(Coord3D* pOutCoord)	const
@@ -553,6 +626,7 @@ void PolygonTrigger::xfer( Xfer *xfer )
 
 	// bounds need update
 	xfer->xferBool( &m_boundsNeedsUpdate );
+	++s_gxPointsEpoch;	// web port (triggerMask)
 
 }
 
