@@ -64,9 +64,9 @@ int GLES3_Page_Switches3() { return g_PageSwitches3; }
 // paths 18-23, combat 24-29. Default: the bits whose switches default on.
 static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches8 = 512;	// eighth word (phase 13): collide 0-4, query 5 and 24-29, paths 6-11, combat 12-17, ai 18-23, 30-31 main
+static int g_PageSwitches8 = (int)0x2618B20Du;	// merge9: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches9 = 0;	// ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+static int g_PageSwitches9 = (int)0x00003001u;	// merge9: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
