@@ -5088,3 +5088,17 @@ Level within noise. batchScan on is timed once query's pass lands.
 - lazyCaption: pair 1 (on B) 29.3/42.3/26.5 -> 28.7/42.2/26.7; pair 2 (on A) on 30.3/41.4/24.9 vs off 31.1/41.6/24.9.
   Armies 2-3% lower in both orders, strikes and aftermath level. Within noise: stays OFF.
 - Gate: merge8-ai7.rep (36004 frames, mt) with both on matches the recording (593 s). referee.rep matched earlier with each on.
+
+## 2026-11-28 (collide): phase 13 part D, where a slow creation's time goes (diag soa-33d, not committed)
+- Scratch build: each ThingFactory::newObject over 5 ms prints its phases (GXSLOW): Object ctor (behaviour modules,
+  slowest module, ExperienceTracker..sendObjectCreated, sendObjectCreated), onCreate, partition register, initObject.
+  Battle, opt, draw:false, preloadAssets on.
+- In every slow creation the time is in sendObjectCreated (the client drawable): modules 0-1.5 ms, onCreate, register
+  and init 0-0.7 ms. Map objects at frame 0: AmericaCommandCenter 472 ms, ChinaCommandCenter 294, SupplyDock 136,
+  civilian buildings 64-129. Battle spawns at frame 4, all preloaded templates: Tank_ChinaInfantryTankHunter,
+  Slth_GLAInfantryAngryMob*, GC_Slth_GLAInfantryHijacker, Slth_GLAInfantryTerrorist, CINE_GLAInfantryRebel_SUR
+  ~20-23 ms each. Later: StingerMissile 20.9 (f9), SupW_AuroraFuelAirBomb 32.7, GLAAngryMobRockProjectileObject 22.1.
+- So the first drawable of a template still costs ~20 ms after preloadAssets has loaded its models. A whole-Object
+  pool or lazy logic modules can't remove this. The next cut is inside the drawable's creation (draw modules /
+  render-object instancing on first use), which is drawing-side code.
+- The slowest battle frame (531 ms at f123) has no slow creation in it: something else.
