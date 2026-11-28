@@ -522,7 +522,8 @@ void GLES3_Begin_Scene() {
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
-            return 0;   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+            return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+                 | (o.preloadAnims === false ? 0 : 1);   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
         });
         g_PageSwitches8 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
@@ -530,7 +531,6 @@ void GLES3_Begin_Scene() {
                  | (o.preloadAssets === false ? 0 : 1)   // bit 0 (collide, on): models / textures of the map's objects, the factions' buildable things (KINDOF_PRELOAD), debris and particles load at game start, not at first creation (GameLogic.cpp, GameClient.cpp; drawing only, same game)
                  | (o.clientDebris === true ? 4 : 0)   // bit 2 (collide): match rule clientDebris (rule word 2 bit 1): generic debris not created as game objects (ObjectCreationList.cpp; changes the game, the host / replay decide)
                  | (o.lazyStates === false ? 0 : 8)   // bit 3 (collide, on): a new unit's AI states are built the first time it enters each one, not all ~40 at creation (StateMachine.cpp, AIStates.cpp; same game)
-                 | (o.preloadAnims === false ? 0 : 32)   // bit 5 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
                  | (o.lazyCaption === true ? 16 : 0)   // bit 4 (collide): a new drawable's construction-percent text is made at its first construction draw, not at creation (Drawable.cpp; drawing only, same game)
                  | (o.moduleCost === true ? 16777216 : 0);   // bit 24 (query): with tickTiming, cost per module type and per created object template, printed as GXMOD / GXSPAWN lines (GxTime.h; measuring only)
         });
