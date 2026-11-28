@@ -398,11 +398,11 @@ void ModelConditionInfo::preloadAssets( TimeOfDay timeOfDay, Real scale )
 		TheDisplay->preloadModelAssets( m_modelName );
 	}
 
-	// web port: preloadAnims (eighth word bit 5, collide): the state's animations load here too, so a
+	// web port: preloadAnims (ninth word bit 0, collide): the state's animations load here too, so a
 	// unit's first walk / death / attack animation doesn't stop the game for a synchronous file read
 	// (~20 ms a file). Drawing only (the asset manager keeps them): same game.
-	extern int GLES3_Page_Switches8();
-	if( GLES3_Page_Switches8() & 32 )
+	extern int GLES3_Page_Switches9();
+	if( GLES3_Page_Switches9() & 1 )
 	{
 		for( W3DAnimationVector::const_iterator it = m_animations.begin(); it != m_animations.end(); ++it )
 		{
@@ -1154,10 +1154,10 @@ void W3DModelDrawModuleData::preloadAssets( TimeOfDay timeOfDay, Real scale ) co
 
 	}
 
-	// web port: preloadAnims (eighth word bit 5): transitions between states (e.g. a building's damage
+	// web port: preloadAnims (ninth word bit 0): transitions between states (e.g. a building's damage
 	// steps) have their own models and animations
-	extern int GLES3_Page_Switches8();
-	if( GLES3_Page_Switches8() & 32 )
+	extern int GLES3_Page_Switches9();
+	if( GLES3_Page_Switches9() & 1 )
 	{
 		for( TransitionMap::iterator it = m_transitionMap.begin(); it != m_transitionMap.end(); ++it )
 			it->second.preloadAssets( timeOfDay, scale );

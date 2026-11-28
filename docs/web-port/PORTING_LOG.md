@@ -5329,3 +5329,5 @@ Level within noise. batchScan on is timed once query's pass lands.
   load, no switch effect), p99 74.3 / 77.4 / 78.3 / 80.4 ms, over 100 ms 119 / 144 / 122 / 148: level.
 - Gates: merge8-ai7 (36004 frames, mt) matches in all four timing runs, referee matches, with it on.
 - ON: the first-wave spike drops 40% for +17-27 MB. Off on its own gives the old behaviour.
+- (2026-11-29, main's ask) Moved to the ninth word, bit 0 (GLES3_Page_Switches9, cherry-picked 09cc68f): eighth-word
+  bit 5 is query's laserCells. Still ON.
