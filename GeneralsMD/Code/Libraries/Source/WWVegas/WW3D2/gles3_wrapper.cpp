@@ -58,7 +58,7 @@ static int g_PageSwitches2 = 15 | 32 | 64 | 1048576 | 2097152 | 4194304 | 256 | 
 int GLES3_Page_Switches2() { return g_PageSwitches2; }
 // Third switch word (round 3 of the logic agents). Bits by owner: paths 0-3, collide 4-7, ai 8-11,
 // query 12-15, combat 16-19; 20-30 free. Default: the bits whose switches default on.
-static int g_PageSwitches3 = 0 | 16 | 32 | 256 | 16777216 | 128 | 524288 | 134217728 | 33554432 | 1024 | 2048 | 8192 | 16384;	// collide 4-5, ai 8, particleWorker 24 on
+static int g_PageSwitches3 = 0 | 16 | 32 | 256 | 16777216 | 128 | 524288 | 134217728 | 33554432 | 1024 | 2048 | 8192;	// collide 4-5, ai 8, particleWorker 24 on
 int GLES3_Page_Switches3() { return g_PageSwitches3; }
 static bool g_Scaled3D = false;     // context without MSAA: the offscreen 3D pass is used
 static bool g_In3DPass = false;     // the offscreen framebuffer is bound
@@ -489,7 +489,7 @@ void GLES3_Begin_Scene() {
                  | (o.lightDrawableUpdate === false ? 0 : 1024)   // bit 10: off-screen units skip their per-frame visual update on 3 frames of 4 when nothing with a visible end is under way (GameClient.cpp, Drawable.cpp; drawing only)
                  | (o.lightSounds === false ? 0 : 2048)   // bit 11: sounds of off-screen units follow them every 6th call; deaths still stop them at once (MilesAudioManager.cpp; sound only)
                  | (o.rowDraw === false ? 0 : 8192)   // bit 13: debris and projectile rows drawn from pooled models, no per-piece Drawable (GXRowDraw.cpp; drawing only)
-                 | (o.rowFade === false ? 0 : 16384)   // bit 14: rows (debris, projectiles) fade out through the see-through pass instead of sinking (GXRowDraw.cpp, W3DScene.cpp; drawing only)
+                 | (o.rowFade === true ? 16384 : 0)   // bit 14 (off: see-through pieces are drawn one by one, +2.5 ms in strikes): rows (debris, projectiles) fade out through the see-through pass instead of sinking (GXRowDraw.cpp, W3DScene.cpp; drawing only)
                  | (o.lightOffscreen === false ? 0 : 33554432)   // bit 25: units and particle systems off screen do less per-frame visual work (W3DView.cpp, ParticleSys.cpp; drawing only)
                  | (o.sortMaterials === false ? 0 : 67108864)   // bit 26: see-through draws with equal materials merge (sortingrenderer.cpp)
                  | (o.cpopSegments === true ? 1 : 0)   // bit 0: route-following reads each route's segments from one flat array (AIPathfind.cpp; same game)
