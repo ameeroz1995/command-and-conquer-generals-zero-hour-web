@@ -1313,7 +1313,7 @@
             { key: 'searchKernel', def: true, label: 'LEANER ROUTE SEARCH STEPS', note: 'Each step of a route search skips repeated lookups, and a search around terrain and buildings only checks that the unit fits on the map. Same game.' },
             { key: 'lineKernel', def: true, label: 'ROUTE SEARCH STRAIGHT-LINE STEPS INLINE', note: 'With the leaner steps on, the straight-line part of a route search runs its checks in one loop. Same game.' },
             { key: 'passKernel', def: false, label: 'LEANER ROUTE-FOLLOWING LINE CHECKS (EXPERIMENT)', note: 'Moving units check the straight line to their next route point with fewer repeated lookups. Same game.' },
-            { key: 'xfSame', def: false, label: 'SKIP UNCHANGED TRANSFORM REACTIONS', note: 'A unit whose position and facing are set to exactly what they already were skips the follow-up updates. Same game.' },
+            { key: 'xfSame', def: true, label: 'SKIP UNCHANGED TRANSFORM REACTIONS', note: 'A unit whose position and facing are set to exactly what they already were skips the follow-up updates. Same game.' },
             { key: 'triggerMask', def: false, label: 'TRIGGER AREAS BY MAP CELL', note: 'A moving unit is tested only against the trigger areas near it. Same game.' },
             { key: 'xfNoColumns', def: false, label: 'NO TRANSFORM COPY IN THE UNIT STORE', note: 'The unit store stops keeping a second copy of each unit\'s transform. Same game.' },
             { key: 'locoKernel', def: false, label: 'STEERING TERRAIN CHECKS IN THE MOVEMENT PASS', note: 'The ground checks each moving unit\'s steering makes are done for all units in one pass before they move. Same game.' },

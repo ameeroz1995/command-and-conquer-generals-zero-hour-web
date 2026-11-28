@@ -5056,3 +5056,21 @@ Level within noise. batchScan on is timed once query's pass lands.
   verify 1.6 M, 0 mismatches. Timing (tickTiming off, swapped pairs, load 5-9): work ms armies 27.0 / 25.6
   off, 27.0 / 27.0 on; strikes 33.7 / 32.1 off, 37.4 / 35.6 on (slower: the extra pass costs more than the
   lookups it saves). merge8-ai7 loco 0.431 off vs 0.442 on (on run at load 15, not counted). OFF.
+
+## 2026-11-29 — paths, phase 13 B (e): after-move cuts (xfSame ON; triggerMask, xfNoColumns OFF)
+- xfSame (eighth word bit 9, ON, same game): a transform change that leaves matrix, position and angle
+  bit-for-bit unchanged returns before the reactions (they would rewrite the same values).
+- triggerMask (bit 10, OFF so far, same game): a 64-unit grid over the trigger bounds; a moved unit tests only
+  the triggers whose bounds touch its cell, in list order (<= 64 triggers, else the full walk). Verify mode
+  walks all and checks the cell: merge8-ai7 0 mismatches.
+- xfNoColumns (bit 11, OFF, same game): the store's xfm[12] columns aren't kept; the 3D direction reads xf.
+- GXDRXF (measuring only, tickTiming): draw-module transform split (render object, tread tracks, on screen).
+- Gates on paths-xf3 (mt, all three on): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; earlier
+  single-threaded merge8-ai7 verify 0 mismatches (triggerMask, store check); bench_visual within noise.
+- Timing (no-draw battle, mt, tickTiming off, swapped pairs, load 4-8), work ms/tick armies / strikes / aftermath:
+  - xfSame off 28.3 / 34.3 / 20.9 and 30.3 / 38.8 / 21.7; on 26.7 / 33.2 / 19.6 and 27.6 / 35.0 / 20.6. ON.
+  - triggerMask off 30.3 / 36.6 / 23.8 and 27.1 / 33.1 / 20.2; on 27.8 / 34.4 / 21.9 and 31.7 / 38.4 / 23.2
+    (that run ended at load 10.4): level; a second set on top of xfSame is queued.
+  - xfNoColumns off 28.8 / 33.6 / 20.0 and 30.3 / 36.5 / 19.1; on 27.2 / 32.0 / 22.0 and 30.9 / 36.3 / 22.0:
+    aftermath slower in both. OFF.
+  - all three off 29.7 / 36.8 / 21.6 and 27.8 / 37.4 / 21.9; on 29.5 / 38.3 / 26.9 and 30.9 / 39.3 / 25.4.
