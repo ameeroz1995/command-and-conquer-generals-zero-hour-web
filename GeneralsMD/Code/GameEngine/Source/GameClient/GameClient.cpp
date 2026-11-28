@@ -442,6 +442,8 @@ void GameClient::init()
 
 /// phase 13 (eighth word bit 15, fireFXQueue): set by W3DModelDraw when it queues weapon fire FX in the logic tick
 void (*g_gxDrainFireFX)(Bool play) = nullptr;
+/// phase 13 (ninth word bit 12, robjPool): set by W3DModelDraw; drops pooled render objects on reset
+void (*g_gxRobjPoolClear)() = nullptr;
 
 //-------------------------------------------------------------------------------------------------
 /** Reset the game client for a new game */
@@ -480,6 +482,7 @@ void GameClient::reset()
 	// TheSuperHackers @fix Mauller 13/04/2025 Reset the drawable id so it does not keep growing over the lifetime of the game.
 	m_nextDrawableID = (DrawableID)1;
 
+	if (g_gxRobjPoolClear) g_gxRobjPoolClear();	// robjPool: the drawables are gone; drop their kept render objects
 }
 
 /** -----------------------------------------------------------------------------------------------

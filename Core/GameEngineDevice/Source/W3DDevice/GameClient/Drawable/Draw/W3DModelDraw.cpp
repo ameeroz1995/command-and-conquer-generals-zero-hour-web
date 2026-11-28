@@ -84,6 +84,8 @@ static inline Bool isValidTimeToCalcLogicStuff()
 
 #if defined(DEBUG_CRC) && defined(RTS_DEBUG)
 #include <cstdarg>
+#include <unordered_map>	// robjPool
+#include <string>
 class LogClass
 {
 public:
@@ -1725,6 +1727,100 @@ const ModelConditionInfo* W3DModelDrawModuleData::findBestInfo(const ModelCondit
 // moduleCost (measuring only): model draw creation split by name in the module table
 #define GX_MCOST(name) static int gxMk_ = -1; \
 	GxCostScope gxMCost_(&GxTimeState::mod, gxCostOn() ? (gxMk_ < 0 ? (gxMk_ = (int)NAMEKEY(name)) : gxMk_) : -1)
+// Phase 13 C (ninth word bit 12, robjPool; same game, client only): render objects of destroyed model
+// draws are kept per (model, scale, house color) and handed to the next draw of that model instead of
+// cloning the prototype again (Create_Render_Obj: ~50 us per unit / missile / debris piece). On take the
+// object is put back to what a fresh clone has: transform, hidden flags (own and per sub-object, as the
+// first clone of that key had them), animation, captured bones, object scale, collision type, user data.
+// Objects someone else still holds (refs > 1) and models with particle emitters are not pooled.
+// Shadows / decals / tracks are not part of the pool (their owners add and remove their own).
+// ponytail: up to 32 per key, cleared on GameClient::reset; raise the cap if misses stay high.
+struct GxRobjPoolKey
+{
+	AsciiString model; UnsignedInt scaleBits; Int color;
+	bool operator==(const GxRobjPoolKey &o) const { return scaleBits == o.scaleBits && color == o.color && model == o.model; }
+};
+struct GxRobjPoolHash { size_t operator()(const GxRobjPoolKey &k) const { return std::hash<std::string>()(k.model.str()) ^ (k.scaleBits * 2654435761u) ^ (UnsignedInt)k.color; } };
+struct GxRobjPoolEntry { std::vector<RenderObjClass *> free; std::vector<char> subHidden; Int collision = 0; Bool poolable = true; Bool seen = false; };
+static std::unordered_map<GxRobjPoolKey, GxRobjPoolEntry, GxRobjPoolHash> &gxRobjPool()
+{
+	static std::unordered_map<GxRobjPoolKey, GxRobjPoolEntry, GxRobjPoolHash> p; return p;
+}
+static GxRobjPoolKey gxRobjKey(const char *model, Real scale, Int hexColor)
+{
+	GxRobjPoolKey k; k.model = model; memcpy(&k.scaleBits, &scale, sizeof(k.scaleBits)); k.color = hexColor; return k;
+}
+static void gxRobjPoolClear()
+{
+	for (auto &kv : gxRobjPool())
+		for (RenderObjClass *r : kv.second.free) REF_PTR_RELEASE(r);
+	gxRobjPool().clear();
+}
+extern void (*g_gxRobjPoolClear)();	// GameClient.cpp: called from GameClient::reset
+
+/// A render object for (model, scale, house color): a pooled one reset to fresh-clone state, else a new clone.
+RenderObjClass *gxRobjTake(const char *model, Real scale, Int hexColor)
+{
+	if (!(GLES3_Page_Switches9() & 4096))
+		return W3DDisplay::m_assetManager->Create_Render_Obj(model, scale, hexColor);
+	g_gxRobjPoolClear = &gxRobjPoolClear;
+	GxRobjPoolEntry &e = gxRobjPool()[gxRobjKey(model, scale, hexColor)];
+	if (!e.free.empty())
+	{
+		RenderObjClass *r = e.free.back(); e.free.pop_back();
+		r->Set_Transform(Matrix3D(true));
+		r->Set_Hidden(FALSE);
+		r->Set_Animation_Hidden(FALSE);
+		r->Set_Animation();
+		const Int nb = r->Get_Num_Bones();
+		for (Int b = 0; b < nb; ++b)
+			if (r->Is_Bone_Captured(b)) r->Release_Bone(b);
+		r->Set_ObjectScale(1.0f);
+		r->Set_Collision_Type(e.collision);
+		r->Set_User_Data(nullptr);
+		const Int ns = r->Get_Num_Sub_Objects();
+		for (Int i = 0; i < ns && i < (Int)e.subHidden.size(); ++i)
+		{
+			RenderObjClass *sub = r->Get_Sub_Object(i);
+			if (sub) { sub->Set_Hidden(e.subHidden[i] != 0); sub->Release_Ref(); }
+		}
+		return r;
+	}
+	RenderObjClass *r = W3DDisplay::m_assetManager->Create_Render_Obj(model, scale, hexColor);
+	if (r && !e.seen)
+	{
+		e.seen = true;
+		e.collision = r->Get_Collision_Type();
+		const Int ns = r->Get_Num_Sub_Objects();
+		e.subHidden.resize(ns);
+		for (Int i = 0; i < ns; ++i)
+		{
+			RenderObjClass *sub = r->Get_Sub_Object(i);
+			e.subHidden[i] = sub && sub->Is_Hidden() ? 1 : 0;
+			if (sub && (sub->Class_ID() == RenderObjClass::CLASSID_PARTICLEEMITTER || sub->Get_Num_Sub_Objects() > 0))
+				e.poolable = false;	// emitters keep emitting state; nested aggregates: not reset here
+			if (sub) sub->Release_Ref();
+		}
+	}
+	return r;
+}
+
+/// Hand back a render object taken with gxRobjTake (already out of the scene); released if it can't be kept.
+void gxRobjGive(RenderObjClass *r, const char *model, Real scale, Int hexColor)
+{
+	if (!r) return;
+	if (GLES3_Page_Switches9() & 4096)
+	{
+		auto it = gxRobjPool().find(gxRobjKey(model, scale, hexColor));
+		if (it != gxRobjPool().end() && it->second.poolable && it->second.free.size() < 32 && r->Num_Refs() == 1)
+		{
+			it->second.free.push_back(r);
+			return;
+		}
+	}
+	REF_PTR_RELEASE(r);
+}
+
 //-------------------------------------------------------------------------------------------------
 W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawModule(thing, moduleData)
 {
@@ -2850,7 +2946,13 @@ void W3DModelDraw::nukeCurrentRender(Matrix3D* xform)
 			*xform = m_renderObject->Get_Transform();
 		if (W3DDisplay::m_3DScene != nullptr)
 			W3DDisplay::m_3DScene->Remove_Render_Object(m_renderObject);
-		REF_PTR_RELEASE(m_renderObject);
+		if (m_gxRobjModel.isNotEmpty())
+		{
+			gxRobjGive(m_renderObject, m_gxRobjModel.str(), m_gxRobjScale, m_gxRobjColor);	// robjPool
+			m_gxRobjModel.clear();
+		}
+		else
+			REF_PTR_RELEASE(m_renderObject);
 		m_renderObject = nullptr;
 	}
 	else
@@ -3117,7 +3219,8 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 		}
 		else
 		{
-			{ GX_MCOST("ModelCreateRobj"); m_renderObject = W3DDisplay::m_assetManager->Create_Render_Obj(newState->m_modelName.str(), draw->getScale(), m_hexColor); }	// moduleCost
+			{ GX_MCOST("ModelCreateRobj"); m_renderObject = gxRobjTake(newState->m_modelName.str(), draw->getScale(), m_hexColor);
+			  m_gxRobjModel = newState->m_modelName; m_gxRobjScale = draw->getScale(); m_gxRobjColor = m_hexColor; }	// moduleCost
 			DEBUG_ASSERTCRASH(m_renderObject, ("*** ASSET ERROR: Model %s not found!",newState->m_modelName.str()));
 			// store's ANIM bit (combat): the bone workers take their units from the store's ANIM list
 			if (m_renderObject && m_renderObject->Class_ID() == RenderObjClass::CLASSID_HLOD && draw->getObject())
