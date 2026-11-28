@@ -28,6 +28,8 @@ struct GXRowSpawn
 };
 
 Bool gxRowDrawOn();               // the rowDraw switch
+Bool gxRowFadeOn();               // the rowFade switch: rows can be drawn see-through (gxRowAlpha)
+void gxRowAlpha(UnsignedInt key, Real alpha);   // 1 = solid; < 1 goes through the see-through pass
 void gxRowSpawn(const GXRowSpawn &s);
 void gxRowMove(UnsignedInt key, const Matrix3D &xf);   // once per logic tick while the row lives
 enum { GXROW_JAMMED = 1 };

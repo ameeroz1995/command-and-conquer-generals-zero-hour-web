@@ -1836,8 +1836,10 @@ void gxClientDebrisUpdate()
 				draw->fadeOut(p.fadeFrames);
 			p.faded = TRUE;
 		}
-		if (p.rowKey && p.faded && p.resting)
-		{	// rows have no opacity: a resting piece sinks into the ground instead of fading
+		if (p.rowKey && p.faded && gxRowFadeOn())
+			gxRowAlpha(p.rowKey, (Real)(p.life - p.age) / (Real)p.fadeFrames);
+		else if (p.rowKey && p.faded && p.resting)
+		{	// rowFade off: a resting piece sinks into the ground instead of fading
 			Vector3 t = p.xf.Get_Translation();
 			t.Z -= 0.3f;
 			p.xf.Set_Translation(t);

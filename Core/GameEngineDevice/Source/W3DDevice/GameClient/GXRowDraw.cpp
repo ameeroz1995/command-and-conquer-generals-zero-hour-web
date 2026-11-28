@@ -8,6 +8,7 @@
 #include "Common/GameUtility.h"
 #include "Common/Player.h"
 #include "Common/ThingTemplate.h"
+#include "GameClient/DrawableInfo.h"
 #include "GameClient/FXList.h"
 #include "GameClient/GXRowDraw.h"
 #include "GameClient/ParticleSys.h"
@@ -35,6 +36,7 @@ struct PooledModel
 {
 	RenderObjClass *robj;
 	Shadow *shadow;
+	DrawableInfo *info;     // rowFade: marks the model as a row for the scene and carries its opacity
 };
 
 struct Row
@@ -157,6 +159,18 @@ Bool gxRowDrawOn()
 	return (GLES3_Page_Switches3() & 8192) != 0;
 }
 
+Bool gxRowFadeOn()
+{
+	return (GLES3_Page_Switches3() & 16384) != 0;
+}
+
+void gxRowAlpha(UnsignedInt key, Real alpha)
+{
+	auto it = s_rows.find(key);
+	if (it != s_rows.end())
+		it->second.m.info->m_gxRowAlpha = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+}
+
 void gxRowSpawn(const GXRowSpawn &s)
 {
 	if (!s.model || !*s.model || !W3DDisplay::m_assetManager || !W3DDisplay::m_3DScene)
@@ -178,6 +192,8 @@ void gxRowSpawn(const GXRowSpawn &s)
 		r.m.shadow = nullptr;
 		if (!r.m.robj)
 			return;
+		r.m.info = new DrawableInfo;
+		r.m.info->m_gxRow = true;
 		if (s.shadowType != SHADOW_NONE && TheW3DShadowManager)
 		{
 			Shadow::ShadowTypeInfo info;
@@ -185,7 +201,8 @@ void gxRowSpawn(const GXRowSpawn &s)
 			r.m.shadow = TheW3DShadowManager->addShadow(r.m.robj, &info);
 		}
 	}
-	r.m.robj->Set_User_Data(nullptr);
+	r.m.info->m_gxRowAlpha = 1.0f;
+	r.m.robj->Set_User_Data(gxRowFadeOn() ? r.m.info : nullptr);
 	if (s.xf)
 		r.m.robj->Set_Transform(*s.xf);
 	W3DDisplay::m_3DScene->Add_Render_Object(r.m.robj);
@@ -278,6 +295,7 @@ void gxRowReset()
 			if (m.shadow && TheW3DShadowManager)
 				TheW3DShadowManager->removeShadow(m.shadow);
 			REF_PTR_RELEASE(m.robj);
+			delete m.info;
 		}
 	s_pool.clear();
 }
