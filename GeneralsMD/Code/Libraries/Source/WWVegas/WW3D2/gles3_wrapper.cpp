@@ -64,8 +64,8 @@ int GLES3_Page_Switches3() { return g_PageSwitches3; }
 // paths 18-23, combat 24-29. Default: the bits whose switches default on.
 static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches8 = 0;	// eighth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, 30-31 main
-int GLES3_Page_Switches8() { return g_PageSwitches8; }
+static int g_PageSwitches8 = 512;	// eighth word (phase 13; default-on: paths xfSame 512): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, 30-31 main
+int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches9 = 0;	// ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
@@ -534,7 +534,13 @@ void GLES3_Begin_Scene() {
                  | (o.areaRows === false ? 0 : 67108864)   // bit 26 (query): script checks counting a player's units or their value in an area read the area's own list of units inside it (ScriptConditions.cpp; same game)
                  | (o.tmplRowsIncr === true ? 134217728 : 0)   // bit 27 (query): a player's per-type unit index takes each team join / leave instead of being rebuilt (Player.cpp; same game)
                  | (o.liveCountRows === true ? 268435456 : 0)   // bit 28 (query): counts of a player's live units of some types (script check "player lost object type" and others) read the per-type index, not every unit (Player.cpp; same game)
-                 | (o.typeCache === false ? 0 : 536870912);   // bit 29 (query): script count checks keep the unit types a parameter names, resolved once, until an object type list changes (ScriptConditions.cpp; same game)
+                 | (o.typeCache === false ? 0 : 536870912)   // bit 29 (query): script count checks keep the unit types a parameter names, resolved once, until an object type list changes (ScriptConditions.cpp; same game)
+                 | (o.physKernel === true ? 128 : 0)   // bit 7 (paths): with physSimd (rides on match rule physBulk), the bulk pass also looks up each due unit's ground height at its next position (PhysicsUpdate.cpp; same game as physBulk)
+                 | (o.locoKernel === true ? 256 : 0)   // bit 8 (paths): the locomotor's two terrain checks at each served unit's position computed in the movement pass before anyone moves (AIUpdate.cpp, Locomotor.cpp; same game)
+                 | (o.xfSame === true ? 512 : 0)   // bit 9 (paths): a transform change that leaves the matrix, position and angle bit-for-bit the same skips the reactions (Object.cpp; same game)
+                 | (o.triggerMask === true ? 1024 : 0)   // bit 10 (paths): a moved unit tests only the trigger areas whose bounds touch its 64-unit cell (PolygonTrigger.cpp, Object.cpp; same game)
+                 | (o.xfNoColumns === true ? 2048 : 0)   // bit 11 (paths): with geomColumns, the transform is not copied into the store's plain columns; the direction reads the stored matrix (GxUnitStore.h; same game)
+                 | (o.drawSync === true ? 64 : 0);   // bit 6 (paths): an object's transform change reaches its drawable's draw modules on their next use, the next change or before the client update (Drawable.cpp; same game)
         });
         g_PageSwitches7 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

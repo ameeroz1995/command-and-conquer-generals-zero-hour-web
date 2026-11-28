@@ -181,6 +181,7 @@ AsciiString DebugDescribeObject(const Object *obj)
 // web port: switch words (gles3_wrapper.cpp) and verify counters (GameLogic.cpp)
 #ifdef __EMSCRIPTEN__
 extern int GLES3_Page_Switches();
+extern int GLES3_Page_Switches8();
 extern int GLES3_Page_Switches3();
 extern int gx_verify_mismatch, gx_verify_checked;
 #else
@@ -1852,9 +1853,31 @@ void Object::reactToTurretChange( WhichTurretType turret, Real oldRotation, Real
 
 //-------------------------------------------------------------------------------------------------
 //DECLARE_PERF_TIMER(Object_reactToTransformChange)
+// web port (measuring only, tickTiming; phase 13 part B): reactToTransformChange by section, "GXXFK"
+// every 900 frames: drawable, store sync, partition place, dirty + contain, trigger areas + extent
+static double s_gxXfMs[5]; static unsigned long long s_gxXfN = 0, s_gxXfSame = 0; static UnsignedInt s_gxXfPrinted = 0;
+static double s_gxTrMs[3]; static unsigned long long s_gxTrCalls = 0, s_gxTrVisits = 0;	// triggers: client notify, pathfinder updatePos, polygon walk
 void Object::reactToTransformChange(const Matrix3D* oldMtx, const Coord3D* oldPos, Real oldAngle)
 {
+	const bool gxOn = gxTimingOn(); double gxT[6] = { 0 };
+	if (gxOn) {
+		const UnsignedInt f = TheGameLogic->getFrame();
+		if (f % 900 == 0 && f != s_gxXfPrinted) { s_gxXfPrinted = f; printf("GXXFK f%u: calls %llu, drawable %.0f ms, store %.0f ms, place %.0f ms, dirty+contain %.0f ms, triggers %.0f ms (moved a unit: %llu, notify %.0f ms, pathfinder pos %.0f ms, polygon walk %.0f ms, %llu trigger visits), unchanged (xfSame skips) %llu\n", f, s_gxXfN, s_gxXfMs[0], s_gxXfMs[1], s_gxXfMs[2], s_gxXfMs[3], s_gxXfMs[4], s_gxTrCalls, s_gxTrMs[0], s_gxTrMs[1], s_gxTrMs[2], s_gxTrVisits, s_gxXfSame); }
+		++s_gxXfN; gxT[0] = emscripten_get_now();
+	}
 	//USE_PERF_TIMER(Object_reactToTransformChange)
+	// web port (switch xfSame, eighth word bit 9): the transform, position and angle are bit-for-bit what
+	// they were, so every reaction below would rewrite the same values (posDiff / angDiff are false)
+	if (GLES3_Page_Switches8() & 512)
+	{
+		const Real gxAngNow = getOrientation();
+		if (memcmp(oldMtx, getTransformMatrix(), sizeof(Matrix3D)) == 0 && memcmp(oldPos, getPosition(), sizeof(Coord3D)) == 0
+				&& memcmp(&oldAngle, &gxAngNow, sizeof(Real)) == 0)
+		{
+			if (gxOn) ++s_gxXfSame;
+			return;
+		}
+	}
 	// web port (round 5): one position read for the checks below (with the position in the store
 	// each getPosition() copies the store's x/y/z into the row); nothing before makeDirty moves us
 	const Coord3D *gxPosNow = getPosition();
@@ -1864,17 +1887,26 @@ void Object::reactToTransformChange(const Matrix3D* oldMtx, const Coord3D* oldPo
 	}
 	if (m_gxObj->m_drawable)
 	{
+#ifdef __EMSCRIPTEN__
+		extern int GLES3_Page_Switches8();
+		if (GLES3_Page_Switches8() & 64)	// switch drawSync (eighth word bit 6): draw modules react later
+			m_gxObj->m_drawable->gxSetTransformDeferred(this->getTransformMatrix());
+		else
+#endif
   	m_gxObj->m_drawable->setTransformMatrix( this->getTransformMatrix() );
 	}
+	if (gxOn) gxT[1] = emscripten_get_now();
 
 	if (!gxPosInStore())
 		TheGxUnitStore.setPos(this, *gxPosNow);	// web port (round 4): write-through without positionInStore
 	else if (m_gxHotInStore)
 		TheGxUnitStore.gxXfSync(gxStoreSlot());	// web port: geomColumns, every transform change ends here
+	if (gxOn) gxT[2] = emscripten_get_now();
 
 	// web port (switch searchCache): range searches keep a copy of where we are
 	if (m_gxObj->m_partitionData)
 		m_gxObj->m_partitionData->gxRefreshPlace();
+	if (gxOn) gxT[3] = emscripten_get_now();
 
 	Bool posDiff = isPosDifferent(oldPos, gxPosNow);
 	Bool angDiff = isAngleDifferent(oldAngle, getOrientation());
@@ -1887,6 +1919,7 @@ void Object::reactToTransformChange(const Matrix3D* oldMtx, const Coord3D* oldPo
 		if (getContain())
 			getContain()->containReactToTransformChange();
 	}
+	if (gxOn) gxT[4] = emscripten_get_now();
 
 	if (posDiff)
 	{
@@ -1899,6 +1932,7 @@ void Object::reactToTransformChange(const Matrix3D* oldMtx, const Coord3D* oldPo
 		else
 			m_gxObj->m_privateStatus |= OFF_MAP;
 	}
+	if (gxOn) { gxT[5] = emscripten_get_now(); for (int i = 0; i < 5; ++i) s_gxXfMs[i] += gxT[i + 1] - gxT[i]; }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2773,6 +2807,27 @@ ExitInterface *Object::getObjectExitInterface() const
 
 }
 
+// web port (switch triggerMask): next trigger of a cell's mask (lowest bit first = list order)
+static inline const PolygonTrigger *gxNextNearTrigger(const PolygonTrigger *const *list, UnsignedInt64 &mask)
+{
+	if (!mask) return nullptr;
+	const int i = __builtin_ctzll(mask); mask &= mask - 1;
+	return list[i];
+}
+static unsigned long long s_gxTmChecked = 0, s_gxTmBad = 0; static UnsignedInt s_gxTmPrinted = 0;
+static void gxVerifyNearTrigger(const PolygonTrigger *t, ICoord3D &p, const PolygonTrigger *const *list, UnsignedInt64 mask)
+{
+	++s_gxTmChecked;
+	if (t->pointInTrigger(p))
+	{
+		Bool found = false;
+		for (; mask && !found; mask &= mask - 1) found = list[__builtin_ctzll(mask)] == t;
+		if (!found) ++s_gxTmBad;
+	}
+	const UnsignedInt f = TheGameLogic->getFrame();
+	if (f % 300 == 0 && f != s_gxTmPrinted) { s_gxTmPrinted = f; printf("GXVERIFY triggerMask checked %llu, mismatches %llu\n", s_gxTmChecked, s_gxTmBad); }
+}
+
 //-------------------------------------------------------------------------------------------------
 /** Checks the object against trigger areas when the position changes. */
 //-------------------------------------------------------------------------------------------------
@@ -2793,16 +2848,20 @@ void Object::setTriggerAreaFlagsForChangeInPosition()
 		return; // didn't move enough to change integer position.
 	}
 
+	const bool gxOn = gxTimingOn(); double gxT0 = gxOn ? emscripten_get_now() : 0.0, gxT1 = gxT0, gxT2 = gxT0;
+	if (gxOn) ++s_gxTrCalls;
 	if (!isKindOf(KINDOF_IMMOBILE)) {
 		if (isKindOf(KINDOF_INFANTRY) || isKindOf(KINDOF_VEHICLE) ) {
 			TheGameClient->notifyTerrainObjectMoved(this);
 		}
 	}
+	if (gxOn) gxT1 = emscripten_get_now();
 
 	if (getAIUpdateInterface())
 	{
 		TheAI->pathfinder()->updatePos(this, getPosition());
 	}
+	if (gxOn) gxT2 = emscripten_get_now();
 
 	UnsignedInt now = TheGameLogic->getFrame();
 	if (m_gxObj->m_enteredOrExitedFrame != 0 && m_gxObj->m_enteredOrExitedFrame != now)
@@ -2828,8 +2887,17 @@ void Object::setTriggerAreaFlagsForChangeInPosition()
 
 	m_gxObj->m_iPos = iPos;
 
-	for (const PolygonTrigger *pTrig = PolygonTrigger::getFirstPolygonTrigger(); pTrig; pTrig = pTrig->getNext())
+	// web port (switch triggerMask, eighth word bit 10): visit only the triggers whose bounds touch our
+	// cell, in list order (the others can't contain us). Verify mode walks them all and checks the cell.
+	const PolygonTrigger *const *gxNear = nullptr; UnsignedInt64 gxNearMask = 0;
+	const Bool gxMaskOk = (GLES3_Page_Switches8() & 1024) && PolygonTrigger::gxTriggersAt(m_gxObj->m_iPos, gxNear, gxNearMask);
+	const Bool gxMaskVerify = gxMaskOk && (GLES3_Page_Switches() & 2097152);
+	const Bool gxUseMask = gxMaskOk && !gxMaskVerify;
+	for (const PolygonTrigger *pTrig = gxUseMask ? gxNextNearTrigger(gxNear, gxNearMask) : PolygonTrigger::getFirstPolygonTrigger(); pTrig;
+			 pTrig = gxUseMask ? gxNextNearTrigger(gxNear, gxNearMask) : pTrig->getNext())
 	{
+		if (gxOn) ++s_gxTrVisits;
+		if (gxMaskVerify) gxVerifyNearTrigger(pTrig, m_gxObj->m_iPos, gxNear, gxNearMask);
 		Bool skip = false;
 		for (i = 0; i < m_gxObj->m_numTriggerAreasActive; i++)
 		{
@@ -2873,6 +2941,8 @@ void Object::setTriggerAreaFlagsForChangeInPosition()
 
 	}
 	gxTrigSync();
+
+	if (gxOn) { const double t3 = emscripten_get_now(); s_gxTrMs[0] += gxT1 - gxT0; s_gxTrMs[1] += gxT2 - gxT1; s_gxTrMs[2] += t3 - gxT2; }
 }
 
 

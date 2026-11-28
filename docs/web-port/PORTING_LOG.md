@@ -5080,3 +5080,66 @@ Level within noise. batchScan on is timed once query's pass lands.
   only if load < 8 at its end). Strikes work ms/tick: off 38.7 / 39.4, on 35.4 / 35.9; armies off 32.4 / 28.8, on 28.3 / 28.4;
   frames > 100 ms (strikes) off 6 / 9, on 3 / 3. But the rejected off arm (end load 10.7) read 34.0 strikes / 28.4 armies,
   faster than both on arms, and moduleCost caps the real saving at ~0.35 ms/tick. Read as noise: both stay OFF.
+## 2026-11-28 — paths, phase 13 part B: physics step, drawable sync (drawSync, physKernel: both OFF)
+- Measured (battle, GXPHYSK / GXXFK, timers inflate, shares only): PhysicsBehavior's step is 1.15 ms/tick
+  before setTransformMatrix (integration, rotation, ground, bounce), 2.81 in it, 0.89 after. Inside every
+  transform reaction (4.87 M in the battle): drawable sync 37%, partition place 18%, partition dirty +
+  contain 17%, trigger areas 16% (client terrain notify, pathfinder unit cells, ~7-polygon walk), store 11%.
+  The transform side effects run per object in order on the main thread; only the part before is a row kernel.
+- Ceiling for (b): a measuring-only build skipping the drawable sync entirely (not the same picture),
+  timing slots, two swapped pairs: no-draw work ms armies 28.5 / 28.9 with the sync vs 28.0 / 27.4
+  without, strikes 38.5 / 36.0 vs 39.3 / 37.2; drawing on: armies 51.3 vs 49.5, strikes 70.9 vs 73.9.
+  No measurable gain even with the whole sync gone.
+- drawSync (eighth word bit 6, OFF, same game): built anyway as asked. The object's transform change sets
+  the drawable's own matrix at once; the draw modules' reaction (W3DModelDraw Set_Transform, tread track
+  edges, debris / tracer / prop) runs on the next access to the draw modules (getDrawModules, both
+  variants, and getDrawModulesNonDirty), on the drawable's next change (one change pending at a time, so
+  each reaction sees the matrix it saw before), before the client update (all pending), before xfer and
+  at destruction. Rendering chat consulted (no conflicting work; lightDrawableUpdate's skipped drawables
+  are covered by the flush before the update loop). Checks: referee.rep, merge8-ai7.rep (36,004 frames)
+  match; battle verify 0 mismatches; bench_visual on referee.rep 0 / 74 / 0 / 74 changed pixels at
+  600 / 1800 / 3600 / 5400 against an A/A baseline of 208 / 70 / 165 / 144 (noise). Timing (load 17-21):
+  work ms armies 27.5 / 27.8 off, 25.6 / 30.7 on; strikes 34.4 / 36.5 off, 32.9 / 38.5 on: level. OFF.
+- physKernel (eighth word bit 7, OFF, same game as physBulk): with physSimd (on physBulk's match rule) the
+  bulk pass also looks up each due unit's ground height at x + vx, y + vy (braking: x, y) and layer, into a
+  per-row buffer; the step takes it when its matrix x, y and layer are those (read-only terrain lookups,
+  worker-safe over row ranges). Checks: battle verify 2.6 M and a physBulk recording (paths-pb.rep, made
+  with physKernel off, GX=ECFEEEE7) 1.6 M checks, 0 mismatches; paths-pb.rep replays to a match with it on;
+  referee and merge8-ai7 match. Timing (physBulk + physSimd both sides, tickTiming off, swapped pairs, load
+  7-9): strikes work ms off 41.8 / 40.7, on 45.7 / 39.9: level. OFF.
+- (d) partition and trigger share: gxRefreshPlace and makeDirty are a few stores and a list insert per
+  move and their values are read by range searches later in the same tick, so they can't wait; the trigger
+  walk visits ~7 polygons with a bounds reject first and Pathfinder::updatePos already returns unless the
+  unit's cell changed. Nothing worth batching found; not built.
+- locoKernel (eighth word bit 8, OFF, same game): in the movement pass, after the angle kernel, the
+  locomotor's two terrain reads at each served unit's position (validMovementTerrain, getLayerHeight on its
+  layer) are computed for all rows before anyone moves (AIUpdate.cpp gxLocoGroundKernel); the locomotor
+  takes them when frame, locomotor, layer and exact position match (Locomotor.cpp, gxTakeLocoGround).
+  Checks: referee.rep and merge8-ai7.rep (36,004 frames) match; merge8-ai7 verify 5.0 M checks, battle
+  verify 1.6 M, 0 mismatches. Timing (tickTiming off, swapped pairs, load 5-9): work ms armies 27.0 / 25.6
+  off, 27.0 / 27.0 on; strikes 33.7 / 32.1 off, 37.4 / 35.6 on (slower: the extra pass costs more than the
+  lookups it saves). merge8-ai7 loco 0.431 off vs 0.442 on (on run at load 15, not counted). OFF.
+
+## 2026-11-29 — paths, phase 13 B (e): after-move cuts (xfSame ON; triggerMask, xfNoColumns OFF)
+- xfSame (eighth word bit 9, ON, same game): a transform change that leaves matrix, position and angle
+  bit-for-bit unchanged returns before the reactions (they would rewrite the same values).
+- triggerMask (bit 10, OFF so far, same game): a 64-unit grid over the trigger bounds; a moved unit tests only
+  the triggers whose bounds touch its cell, in list order (<= 64 triggers, else the full walk). Verify mode
+  walks all and checks the cell: merge8-ai7 0 mismatches.
+- xfNoColumns (bit 11, OFF, same game): the store's xfm[12] columns aren't kept; the 3D direction reads xf.
+- GXDRXF (measuring only, tickTiming): draw-module transform split (render object, tread tracks, on screen).
+- Gates on paths-xf3 (mt, all three on): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; earlier
+  single-threaded merge8-ai7 verify 0 mismatches (triggerMask, store check); bench_visual within noise.
+- Timing (no-draw battle, mt, tickTiming off, swapped pairs, load 4-8), work ms/tick armies / strikes / aftermath:
+  - xfSame off 28.3 / 34.3 / 20.9 and 30.3 / 38.8 / 21.7; on 26.7 / 33.2 / 19.6 and 27.6 / 35.0 / 20.6. ON.
+  - triggerMask off 30.3 / 36.6 / 23.8 and 27.1 / 33.1 / 20.2; on 27.8 / 34.4 / 21.9 and 31.7 / 38.4 / 23.2
+    (that run ended at load 10.4): level; a second set on top of xfSame is queued.
+  - xfNoColumns off 28.8 / 33.6 / 20.0 and 30.3 / 36.5 / 19.1; on 27.2 / 32.0 / 22.0 and 30.9 / 36.3 / 22.0:
+    aftermath slower in both. OFF.
+  - all three off 29.7 / 36.8 / 21.6 and 27.8 / 37.4 / 21.9; on 29.5 / 38.3 / 26.9 and 30.9 / 39.3 / 25.4.
+- triggerMask second set (xfSame on both sides, paths-xf3 mt, tickTiming off, swapped pairs), work ms armies / strikes /
+  aftermath: off 28.6 / 35.4 / 23.5 and 36.5 / 42.8 / 24.6; on 36.6 / 43.7 / 25.7 (load rose to 14.5) and
+  32.3 / 40.1 / 24.1. Over both sets the "on" runs were faster in the calm pairs and slower in the loaded ones: no
+  measured gain. Stays OFF.
+- JetAIUpdate (GXJET, measuring only): its own work is ~0.17 ms/tick with timers on (~0.08 real); 77% of the
+  module's time is the AIUpdateInterface base update (ai's state machines). No jet kernel (main agreed).
