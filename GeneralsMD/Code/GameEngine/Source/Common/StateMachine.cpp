@@ -570,6 +570,60 @@ void StateMachine::defineState( StateID id, State *state, StateID successID, Sta
 }
 
 //-----------------------------------------------------------------------------
+// web port (lazyStates): see StateMachine.h
+extern int GLES3_Page_Switches8();
+void StateMachine::gxDefineStates( const GxLazyState *defs, Int count )
+{
+	GxStateMachineRow &r = GXROW_STATEMACHINE;
+	if (!r.gxDefined)
+	{
+		r.gxDefined = true;
+		r.gxNoMap = gxSweepOn(GXSW_STATE_NOMAP);
+		if (r.gxNoMap) r.stateById.reserve(64);
+	}
+	const Bool lazy = r.gxNoMap && r.gxLazy == nullptr && (GLES3_Page_Switches8() & 8) != 0;
+	if (lazy)
+	{
+		for (Int k = 0; k < count; ++k)
+			if ((UnsignedInt)defs[k].id >= 1024) { DEBUG_CRASH(("lazyStates: state ID too large")); }
+		r.gxLazy = defs; r.gxLazyCount = count;
+	}
+	for (Int k = 0; k < count; ++k)
+	{
+		const GxLazyState &d = defs[k];
+		if (!lazy || d.eager || (UnsignedInt)d.id >= 1024)
+		{
+			defineState(d.id, d.make(this), d.successID, d.failureID);
+			continue;
+		}
+		// as defineState: an ID already taken keeps its first state; the first ID defined is the default
+		std::vector<State *> &v = r.stateById;
+		if (v.size() <= (size_t)d.id) v.resize((size_t)d.id + 1, nullptr);
+		if (r.defaultStateID == INVALID_STATE_ID)
+			r.defaultStateID = d.id;
+	}
+}
+
+State *StateMachine::gxBuildLazyState( StateID id )
+{
+	GxStateMachineRow &r = GXROW_STATEMACHINE;
+	for (Int k = 0; k < r.gxLazyCount; ++k)
+	{
+		const GxLazyState &d = r.gxLazy[k];
+		if (d.id != id || d.eager) continue;
+		std::vector<State *> &v = r.stateById;
+		if ((size_t)id < v.size() && v[id]) return v[id];
+		State *state = d.make(this);
+		v[id] = state;
+		state->friend_setID( id );
+		state->friend_onSuccess( d.successID );
+		state->friend_onFailure( d.failureID );
+		return state;
+	}
+	return nullptr;
+}
+
+//-----------------------------------------------------------------------------
 /**
  * Given a state ID, return the state instance
  */
@@ -581,6 +635,17 @@ State *StateMachine::internalGetState( StateID id )
 		const std::vector<State *> &v = GXROW_STATEMACHINE.stateById;
 		if ((UnsignedInt)id < v.size() && v[id])
 			return v[id];
+		if (GXROW_STATEMACHINE.gxLazy)	// lazyStates: a recipe not built yet
+		{
+			if (State *st = gxBuildLazyState(id))
+				return st;
+			if (State *st = gxBuildLazyState(GXROW_STATEMACHINE.defaultStateID))	// the recovery below lands here
+				if (GXROW_STATEMACHINE.stateMap.find(id) == GXROW_STATEMACHINE.stateMap.end())
+				{
+					DEBUG_CRASH( ("StateMachine::internalGetState(): Invalid state for object %s using state %d", GXROW_STATEMACHINE.owner->getTemplate()->getName().str(), id) );
+					return st;
+				}
+		}
 	}
 	// locate the actual state associated with the given ID
 	std::map<StateID, State *>::iterator i;

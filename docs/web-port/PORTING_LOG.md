@@ -5244,3 +5244,88 @@ Level within noise. batchScan on is timed once query's pass lands.
   25.4/37.5/25.1, 23.8/36.1/24.5. Sum off 86.2 vs on 83.8 (-2.8%). The rule plays a different game, so the per-phase
   swings (armies -17%, aftermath +15%) are mostly a different battle, not cost. Frames over 100 ms 10/10/10 off vs
   8/11/9 on.
+- Hook for the drawing side: with the rule on, each piece is sent as a GXClientDebris record (GameClient/
+  GXClientDebris.h, the rendering chat's header) to a weak gxClientDebris(), before the logic random pick, so no
+  logic random numbers are drawn; the model pick uses client random. Without the drawing side linked, pieces are
+  skipped as before. Rule off: the loop is unchanged. Drawing side: perf/webgpu 4f24854 (shared row-draw path).
+- Measured with the drawing side (main: OFF on this branch, which can't draw the pieces alone; main turns it ON at
+  merge9 together with perf/webgpu 4f24854): rendering's scratch merge 4f24854 + c6a9cc5, mt WebGPU battle: strikes client work
+  78.4 -> 66.2 ms/frame, frames over 100 ms 148 -> 56, armies and aftermath lower; pieces fly and land correctly.
+  Known limit: rows sink instead of fading.
+
+## 2026-11-28 (collide): phase 13 part D, lazyStates (eighth word bit 3) and lazyCaption (bit 4), both OFF (no measured gain)
+- Creation cost: AIStateMachine and its states were ~39% of the allocations made inside ThingFactory::newObject in the
+  battle (allocation sampler, 55.7k samples); W3DDisplayStringManager::newDisplayString (build-percent caption) 873.
+- lazyStates: StateMachine::gxDefineStates takes a table of (id, make, success, failure, eager). With the switch on,
+  a state is built the first time internalGetState asks for it, not at creation (needs the stateNoMap array path).
+  AIStateMachine's 41 defineState calls are that table. Built eagerly, in their original order: the three states whose
+  constructors build an AIAttackMoveStateMachine (AI_ATTACK_MOVE_TO, AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM / _AS_
+  INDIVIDUALS), since its initDefaultState draws GameLogicRandomValue. Unknown IDs fall back to the default state as before.
+- lazyCaption: Drawable's construction-percent display string is made at its first construction-percent draw.
+- Gates (soa-32, mt): referee matches with each on; merge8-ai7 with both on matches (timing run; the gate run hit the
+  3600 s limit on a loaded machine).
+- Timing (soa-32 mt, battle draw:false tickTiming:false, off/on/on/off, work ms armies / strikes / aftermath):
+  lazyStates off 31.1/47.0/26.0 and 36.4/59.4/32.2, on 33.0/44.8/29.8 and 30.1/63.5/27.2; over 100 ms 16/41 off vs
+  13/18 on; heap 5 MB lower. lazyCaption off 31.9/47.3/30.1 and 29.9/45.2/29.2, on 30.6/47.8/31.1 and 31.8/44.6/28.4;
+  heap 3 MB lower. merge8-ai7 mt timing, both off then both on (one pair): logic 37.20 vs 40.90 ms/tick,
+  p99 257 vs 321 ms, over 100 ms 4846 vs 4880.
+- moduleCost (ranking only, inflates ~2x): battle creation 0.97 -> 0.80 ms/tick with lazyStates.
+- Both OFF: no gain above noise. Exact and kept for merging with later creation work.
+
+## 2026-11-28 (collide): lazyStates ON (eighth word bit 3), lazyCaption stays OFF: concurrent swapped A/B
+- The earlier one-lane pairs could not settle these switches: load rose mid-run. This time both arms ran at once
+  (bench_ab, lanes 4 and 8, soa-32 mt, draw:false, tickTiming:false), in swapped order, so both arms saw the same load.
+  Load during the runs was 15-29, the same for both arms.
+- lazyStates, work ms armies / strikes / aftermath: pair 1 (off A, on B) 30.8/40.3/24.2 -> 30.2/39.3/23.4; pair 2 (on A,
+  off B) on 29.1/39.0/24.1 vs off 29.5/38.8/23.8. On was faster in 5 of 6 phase pairs, including pair 1, where on ran in
+  lane B (the slower lane). Frames over 100 ms level (25 off, 25 on over both pairs). Heap 4-9 MB lower. ON.
+- lazyCaption: pair 1 (on B) 29.3/42.3/26.5 -> 28.7/42.2/26.7; pair 2 (on A) on 30.3/41.4/24.9 vs off 31.1/41.6/24.9.
+  Armies 2-3% lower in both orders, strikes and aftermath level. Within noise: stays OFF.
+- Gate: merge8-ai7.rep (36004 frames, mt) with both on matches the recording (593 s). referee.rep matched earlier with each on.
+
+## 2026-11-28 (collide): phase 13 part D, where a slow creation's time goes (diag soa-33d, not committed)
+- Scratch build: each ThingFactory::newObject over 5 ms prints its phases (GXSLOW): Object ctor (behaviour modules,
+  slowest module, ExperienceTracker..sendObjectCreated, sendObjectCreated), onCreate, partition register, initObject.
+  Battle, opt, draw:false, preloadAssets on.
+- In every slow creation the time is in sendObjectCreated (the client drawable): modules 0-1.5 ms, onCreate, register
+  and init 0-0.7 ms. Map objects at frame 0: AmericaCommandCenter 472 ms, ChinaCommandCenter 294, SupplyDock 136,
+  civilian buildings 64-129. Battle spawns at frame 4, all preloaded templates: Tank_ChinaInfantryTankHunter,
+  Slth_GLAInfantryAngryMob*, GC_Slth_GLAInfantryHijacker, Slth_GLAInfantryTerrorist, CINE_GLAInfantryRebel_SUR
+  ~20-23 ms each. Later: StingerMissile 20.9 (f9), SupW_AuroraFuelAirBomb 32.7, GLAAngryMobRockProjectileObject 22.1.
+- So the first drawable of a template still costs ~20 ms after preloadAssets has loaded its models. A whole-Object
+  pool or lazy logic modules can't remove this. The next cut is inside the drawable's creation (draw modules /
+  render-object instancing on first use), which is drawing-side code.
+- The slowest battle frame (531 ms at f123) has no slow creation in it: something else.
+
+## 2026-11-29 (collide): phase 13 part D, the first-drawable cost: synchronous file reads; spawnWarm built and dropped
+- Diag builds soa-34d / soa-35d (not committed), battle, opt, draw:false, preloadAssets on. Every slow creation's
+  time is in the W3D draw module: an on-demand .w3d load (Load_3D_Assets), and in it the file Open, a synchronous
+  range request of ~18-27 ms whatever the size (586 bytes to 290 KB); parsing is < 1 ms. 375 such opens in one battle.
+- At game start (map objects, loading screen) these are models and their textures. In the battle, frames 3-9 load
+  ~20 files (~450 ms, the 360-411 ms frame 5 with "files 17-19"): mostly idle / walk / death animations
+  (uimob*_da2, uitunf_wkc, uihjck_ida ...) of units the benchmark spawns from every general (Slth_, Tank_, CINE_,
+  WebBenchmark.cpp picks every side's infantry / vehicles / aircraft). Those templates are not KINDOF_PRELOAD, so
+  preloadAssets skips them, and preloadAssets loads only models, never animations.
+- The shipped battle read-ahead list (gx_battle_files.inc, warmBattleFiles) lacks 9 of the 12 files checked.
+- spawnWarm (eighth word bit 1, tried): at game start, background exact-range reads (Warm_Queue_JS) of every
+  model / animation file named by the draw modules of every template of the players' sides. Battle: 1494 templates,
+  5350 files, 4433 queued = 156 MB, more than the 128 MB read-ahead cap, and it queued ahead of the battle list.
+  Frame 5 unchanged (360 ms, 17 files). Swapped A/B (soa-36 mt, lanes 4+8, load 4-7): armies +11% then -20%,
+  aftermath -12% then +9%: noise. Gates matched (referee, merge8-ai7 36004). Dropped; patch kept at
+  ~/generals-bench/collide-spawnWarm-dropped.patch.
+
+## 2026-11-29 (collide): phase 13 part D, preloadAnims (eighth word bit 5, ON)
+- With preloadAssets, ModelConditionInfo::preloadAssets also loads each state's animations (getAnimHandle, then
+  released: the asset manager keeps them), and W3DModelDrawModuleData::preloadAssets also walks the transition states
+  (models + animations). Drawing only. Fixes the real-game case found above: a buildable unit's first walk / death /
+  attack animation was a ~20 ms synchronous read mid-game.
+- soa-37 mt, battle draw:false tickTiming:false, swapped bench_ab on lanes 4+8 (load 14-18, same for both arms):
+  pair 1 (on B) work ms 30.7/42.2/26.0 -> 29.7/41.2/25.3; pair 2 (on A) on 30.3/41.9/25.3 vs off 30.4/42.0/25.4.
+  Frames over 100 ms off 12 and 11, on 13 and 10.
+- Single runs, concurrently on lanes 4 and 8: frame 5 (first wave) 513 ms with 18 file reads off -> 306 ms with 2 on;
+  read-ahead list 425 -> 383 files still to read. Heap: map loaded 644 -> 671 MB, battle end 917 -> 934 MB (file cache
+  210 -> 223 MB). Load: no change at the job log's 10 s resolution (not timed finer).
+- merge8-ai7.rep mt timing, off/on/on/off (load 16 -> 9): logic 11.25 / 11.57 / 11.97 / 12.18 ms/tick (drifts with the
+  load, no switch effect), p99 74.3 / 77.4 / 78.3 / 80.4 ms, over 100 ms 119 / 144 / 122 / 148: level.
+- Gates: merge8-ai7 (36004 frames, mt) matches in all four timing runs, referee matches, with it on.
+- ON: the first-wave spike drops 40% for +17-27 MB. Off on its own gives the old behaviour.

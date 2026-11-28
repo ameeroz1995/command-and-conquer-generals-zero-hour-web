@@ -64,10 +64,8 @@ int GLES3_Page_Switches3() { return g_PageSwitches3; }
 // paths 18-23, combat 24-29. Default: the bits whose switches default on.
 static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches8 = 512;	// eighth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, 30-31 main
-int GLES3_Page_Switches8() { return g_PageSwitches8; }
-static int g_PageSwitches9 = 0;	// ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
-int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
+static int g_PageSwitches8 = 512;	// eighth word (phase 13): collide 0-4, query 5 and 24-29, paths 6-11, combat 12-17, ai 18-23, 30-31 main
+int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
 static int g_PageSwitches5 = (int)0x30FFFFF3u;	// merge8: default-on bits of every lane, computed from the Settings defaults
@@ -551,7 +549,11 @@ void GLES3_Begin_Scene() {
                  | (o.bonusRows === false ? 0 : 4096)   // bit 12 (combat): weapon bonus answer kept per weapon row for the frame (Weapon.cpp computeBonus; same game)
                  | (o.chooseRows === false ? 0 : 8192)   // bit 13 (combat): weapon choice reads victim anti mask / AI once, no range walk for PREFER_MOST_DAMAGE (WeaponSet.cpp; same game)
                  | (o.fireBoneCache === true ? 16384 : 0)   // bit 14 (combat): fire-bone transform kept per frame per render object and bone (W3DModelDraw.cpp; client only)
-                 | (o.fireFXQueue === false ? 0 : 32768);   // bit 15 (combat): weapon fire FX queued in the logic tick, played at the start of GameClient::update (W3DModelDraw.cpp; client random only, same game)
+                 | (o.fireFXQueue === false ? 0 : 32768)   // bit 15 (combat): weapon fire FX queued in the logic tick, played at the start of GameClient::update (W3DModelDraw.cpp; client random only, same game)
+            return 0   // eighth word (phase 13): collide 0-4, query 5 and 24-29, paths 6-11, combat 12-17, ai 18-23, 30-31 main
+                 | (o.lazyStates === false ? 0 : 8)   // bit 3 (collide, on): a new unit's AI states are built the first time it enters each one, not all ~40 at creation (StateMachine.cpp, AIStates.cpp; same game)
+                 | (o.preloadAnims === false ? 0 : 32)   // bit 5 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
+                 | (o.lazyCaption === true ? 16 : 0);   // bit 4 (collide): a new drawable's construction-percent text is made at its first construction draw, not at creation (Drawable.cpp; drawing only, same game)
         });
         g_PageSwitches7 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
