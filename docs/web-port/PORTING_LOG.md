@@ -5058,3 +5058,22 @@ Level within noise. batchScan on is timed once query's pass lands.
   merge9 together with perf/webgpu 4f24854): rendering's scratch merge 4f24854 + c6a9cc5, mt WebGPU battle: strikes client work
   78.4 -> 66.2 ms/frame, frames over 100 ms 148 -> 56, armies and aftermath lower; pieces fly and land correctly.
   Known limit: rows sink instead of fading.
+
+## 2026-11-28 (collide): phase 13 part D, lazyStates (eighth word bit 3) and lazyCaption (bit 4), both OFF (no measured gain)
+- Creation cost: AIStateMachine and its states were ~39% of the allocations made inside ThingFactory::newObject in the
+  battle (allocation sampler, 55.7k samples); W3DDisplayStringManager::newDisplayString (build-percent caption) 873.
+- lazyStates: StateMachine::gxDefineStates takes a table of (id, make, success, failure, eager). With the switch on,
+  a state is built the first time internalGetState asks for it, not at creation (needs the stateNoMap array path).
+  AIStateMachine's 41 defineState calls are that table. Built eagerly, in their original order: the three states whose
+  constructors build an AIAttackMoveStateMachine (AI_ATTACK_MOVE_TO, AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM / _AS_
+  INDIVIDUALS), since its initDefaultState draws GameLogicRandomValue. Unknown IDs fall back to the default state as before.
+- lazyCaption: Drawable's construction-percent display string is made at its first construction-percent draw.
+- Gates (soa-32, mt): referee matches with each on; merge8-ai7 with both on matches (timing run; the gate run hit the
+  3600 s limit on a loaded machine).
+- Timing (soa-32 mt, battle draw:false tickTiming:false, off/on/on/off, work ms armies / strikes / aftermath):
+  lazyStates off 31.1/47.0/26.0 and 36.4/59.4/32.2, on 33.0/44.8/29.8 and 30.1/63.5/27.2; over 100 ms 16/41 off vs
+  13/18 on; heap 5 MB lower. lazyCaption off 31.9/47.3/30.1 and 29.9/45.2/29.2, on 30.6/47.8/31.1 and 31.8/44.6/28.4;
+  heap 3 MB lower. merge8-ai7 mt timing, both off then both on (one pair): logic 37.20 vs 40.90 ms/tick,
+  p99 257 vs 321 ms, over 100 ms 4846 vs 4880.
+- moduleCost (ranking only, inflates ~2x): battle creation 0.97 -> 0.80 ms/tick with lazyStates.
+- Both OFF: no gain above noise. Exact and kept for merging with later creation work.

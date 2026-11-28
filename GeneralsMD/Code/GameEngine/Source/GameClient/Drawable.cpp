@@ -28,6 +28,11 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#ifdef __EMSCRIPTEN__
+extern int GLES3_Page_Switches8();	// web port: lazyCaption
+#else
+static inline int GLES3_Page_Switches8() { return 0; }
+#endif
 #include <unordered_map>
 
 #include "Common/AudioEventInfo.h"
@@ -372,10 +377,16 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 
 	m_lastConstructDisplayed = -1.0f;
 	//Fix for the building percent
+	// web port (lazyCaption, eighth word bit 2^4): made, with this font, at the first construction-percent draw instead
+	m_gxConstructStringPending = (GLES3_Page_Switches8() & 16) != 0;
+	m_constructDisplayString = nullptr;
+	if (!m_gxConstructStringPending)
+	{
 	m_constructDisplayString = TheDisplayStringManager->newDisplayString();
 	m_constructDisplayString->setFont(TheFontLibrary->getFont(TheInGameUI->getDrawableCaptionFontName(),
 																TheGlobalLanguageData->adjustFontSize(TheInGameUI->getDrawableCaptionPointSize()),
 																TheInGameUI->isDrawableCaptionBold() ));
+	}
 
 	m_ambientSound = nullptr;
   m_ambientSoundEnabled = true;
@@ -3729,6 +3740,7 @@ void Drawable::drawConstructPercent( const IRegion2D *healthBarRegion )
 			TheDisplayStringManager->freeDisplayString( m_constructDisplayString );
 			m_constructDisplayString = nullptr;
 		}
+		m_gxConstructStringPending = false;	// lazyCaption: as the constructor's string would now be freed
 		return;
 	}
 
@@ -3740,7 +3752,14 @@ void Drawable::drawConstructPercent( const IRegion2D *healthBarRegion )
 
 	// construction is partially complete, allocate a display string if we need one
 	if( m_constructDisplayString == nullptr )
+	{
 		m_constructDisplayString = TheDisplayStringManager->newDisplayString();
+		if (m_gxConstructStringPending)	// lazyCaption: the string the constructor would have made, with its font
+			m_constructDisplayString->setFont(TheFontLibrary->getFont(TheInGameUI->getDrawableCaptionFontName(),
+																TheGlobalLanguageData->adjustFontSize(TheInGameUI->getDrawableCaptionPointSize()),
+																TheInGameUI->isDrawableCaptionBold() ));
+		m_gxConstructStringPending = false;
+	}
 
 	// set the string if the value has changed
 	if( m_lastConstructDisplayed != obj->getConstructionPercent() )

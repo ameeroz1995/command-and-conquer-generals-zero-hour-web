@@ -840,50 +840,52 @@ AIStateMachine::AIStateMachine( Object *obj, AsciiString name ) : StateMachine( 
 	GXROW_AISTATEMACHINE.temporaryStateFramEnd = 0;
 
 	// order matters: first state is the default state.
-	defineState( AI_IDLE,																	newInstance(AIIdleState)( this, AIIdleState::LOOK_FOR_TARGETS), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_TO,															newInstance(AIMoveToState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_OUT_OF_THE_WAY,									newInstance(AIMoveOutOfTheWayState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_AND_TIGHTEN,											newInstance(AIMoveAndTightenState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_AWAY_FROM_REPULSORS,							newInstance(AIMoveAwayFromRepulsorsState)( this ), AI_WANDER_IN_PLACE, AI_WANDER_IN_PLACE );
-	defineState( AI_WANDER_IN_PLACE,											newInstance(AIWanderInPlaceState)( this ), AI_MOVE_AWAY_FROM_REPULSORS, AI_MOVE_AWAY_FROM_REPULSORS );
-	defineState( AI_ATTACK_MOVE_TO,												newInstance(AIAttackMoveToState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM,					newInstance(AIAttackFollowWaypointPathState)( this, true ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS,	newInstance(AIAttackFollowWaypointPathState)( this, false ), AI_IDLE, AI_IDLE );
-
-	defineState( AI_FOLLOW_WAYPOINT_PATH_AS_TEAM,					newInstance(AIFollowWaypointPathState)( this, true ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS,	newInstance(AIFollowWaypointPathState)( this, false ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_WAYPOINT_PATH_AS_TEAM_EXACT,		newInstance(AIFollowWaypointPathExactState)( this, true ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS_EXACT,newInstance(AIFollowWaypointPathExactState)( this, false ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_PATH,													newInstance(AIFollowPathState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_EXITPRODUCTION_PATH,						newInstance(AIFollowPathState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_AND_EVACUATE,					newInstance(AIMoveAndEvacuateState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_AND_EVACUATE_AND_EXIT,	newInstance(AIMoveAndEvacuateState)( this ), AI_MOVE_AND_DELETE, AI_MOVE_AND_DELETE );
-	defineState( AI_MOVE_AND_DELETE,						newInstance(AIMoveAndDeleteState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_WAIT,												newInstance(AIWaitState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACK_POSITION,						newInstance(AIAttackState)( this, false, false, false,  nullptr ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACK_OBJECT,							newInstance(AIAttackState)( this, false, true, false, nullptr ), AI_IDLE, AI_IDLE );
-	defineState( AI_FORCE_ATTACK_OBJECT,				newInstance(AIAttackState)( this, false, true, true, nullptr ), AI_IDLE, AI_IDLE );
-
-	defineState( AI_ATTACK_AND_FOLLOW_OBJECT,		newInstance(AIAttackState)( this, true, true, false, nullptr ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACK_SQUAD,								newInstance(AIAttackSquadState)( this, nullptr ), AI_IDLE, AI_IDLE );
-	defineState( AI_WANDER,											newInstance(AIWanderState)( this ), AI_IDLE, AI_MOVE_AWAY_FROM_REPULSORS );
-	defineState( AI_PANIC,											newInstance(AIPanicState)( this ), AI_IDLE, AI_MOVE_AWAY_FROM_REPULSORS );
-	defineState( AI_DEAD,												newInstance(AIDeadState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_DOCK,												newInstance(AIDockState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_ENTER,											newInstance(AIEnterState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_EXIT,												newInstance(AIExitState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_EXIT_INSTANTLY,							newInstance(AIExitInstantlyState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_GUARD,											newInstance(AIGuardState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_GUARD_TUNNEL_NETWORK,				newInstance(AITunnelNetworkGuardState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_GUARD_RETALIATE,						newInstance(AIGuardRetaliateState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_HUNT,												newInstance(AIHuntState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACK_AREA,								newInstance(AIAttackAreaState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_FACE_OBJECT,								newInstance(AIFaceState)( this, true ), AI_IDLE, AI_IDLE );
-	defineState( AI_FACE_POSITION,							newInstance(AIFaceState)( this, false ), AI_IDLE, AI_IDLE );
-	defineState( AI_PICK_UP_CRATE,							newInstance(AIPickUpCrateState)( this ), AI_IDLE, AI_IDLE );
-
-	defineState( AI_RAPPEL_INTO,								newInstance(AIRappelState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_BUSY,												newInstance(AIBusyState)( this ), AI_IDLE, AI_IDLE );
+	// web port (lazyStates, eighth word bit 2^3): the same list as recipes. The attack-move and attack-follow states
+	// are eager: building them enters their sub-machine's idle state, which draws a random number.
+	static const GxLazyState defs[] = {
+		{ AI_IDLE, [](StateMachine *m) -> State * { return newInstance(AIIdleState)( m, AIIdleState::LOOK_FOR_TARGETS ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_TO, [](StateMachine *m) -> State * { return newInstance(AIMoveToState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_OUT_OF_THE_WAY, [](StateMachine *m) -> State * { return newInstance(AIMoveOutOfTheWayState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_AND_TIGHTEN, [](StateMachine *m) -> State * { return newInstance(AIMoveAndTightenState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_AWAY_FROM_REPULSORS, [](StateMachine *m) -> State * { return newInstance(AIMoveAwayFromRepulsorsState)( m ); }, AI_WANDER_IN_PLACE, AI_WANDER_IN_PLACE, FALSE },
+		{ AI_WANDER_IN_PLACE, [](StateMachine *m) -> State * { return newInstance(AIWanderInPlaceState)( m ); }, AI_MOVE_AWAY_FROM_REPULSORS, AI_MOVE_AWAY_FROM_REPULSORS, FALSE },
+		{ AI_ATTACK_MOVE_TO, [](StateMachine *m) -> State * { return newInstance(AIAttackMoveToState)( m ); }, AI_IDLE, AI_IDLE, TRUE },
+		{ AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM, [](StateMachine *m) -> State * { return newInstance(AIAttackFollowWaypointPathState)( m, true ); }, AI_IDLE, AI_IDLE, TRUE },
+		{ AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS, [](StateMachine *m) -> State * { return newInstance(AIAttackFollowWaypointPathState)( m, false ); }, AI_IDLE, AI_IDLE, TRUE },
+		{ AI_FOLLOW_WAYPOINT_PATH_AS_TEAM, [](StateMachine *m) -> State * { return newInstance(AIFollowWaypointPathState)( m, true ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS, [](StateMachine *m) -> State * { return newInstance(AIFollowWaypointPathState)( m, false ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_WAYPOINT_PATH_AS_TEAM_EXACT, [](StateMachine *m) -> State * { return newInstance(AIFollowWaypointPathExactState)( m, true ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS_EXACT, [](StateMachine *m) -> State * { return newInstance(AIFollowWaypointPathExactState)( m, false ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_PATH, [](StateMachine *m) -> State * { return newInstance(AIFollowPathState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_EXITPRODUCTION_PATH, [](StateMachine *m) -> State * { return newInstance(AIFollowPathState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_AND_EVACUATE, [](StateMachine *m) -> State * { return newInstance(AIMoveAndEvacuateState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_AND_EVACUATE_AND_EXIT, [](StateMachine *m) -> State * { return newInstance(AIMoveAndEvacuateState)( m ); }, AI_MOVE_AND_DELETE, AI_MOVE_AND_DELETE, FALSE },
+		{ AI_MOVE_AND_DELETE, [](StateMachine *m) -> State * { return newInstance(AIMoveAndDeleteState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_WAIT, [](StateMachine *m) -> State * { return newInstance(AIWaitState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_POSITION, [](StateMachine *m) -> State * { return newInstance(AIAttackState)( m, false, false, false,  nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_OBJECT, [](StateMachine *m) -> State * { return newInstance(AIAttackState)( m, false, true, false, nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FORCE_ATTACK_OBJECT, [](StateMachine *m) -> State * { return newInstance(AIAttackState)( m, false, true, true, nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_AND_FOLLOW_OBJECT, [](StateMachine *m) -> State * { return newInstance(AIAttackState)( m, true, true, false, nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_SQUAD, [](StateMachine *m) -> State * { return newInstance(AIAttackSquadState)( m, nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_WANDER, [](StateMachine *m) -> State * { return newInstance(AIWanderState)( m ); }, AI_IDLE, AI_MOVE_AWAY_FROM_REPULSORS, FALSE },
+		{ AI_PANIC, [](StateMachine *m) -> State * { return newInstance(AIPanicState)( m ); }, AI_IDLE, AI_MOVE_AWAY_FROM_REPULSORS, FALSE },
+		{ AI_DEAD, [](StateMachine *m) -> State * { return newInstance(AIDeadState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_DOCK, [](StateMachine *m) -> State * { return newInstance(AIDockState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ENTER, [](StateMachine *m) -> State * { return newInstance(AIEnterState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_EXIT, [](StateMachine *m) -> State * { return newInstance(AIExitState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_EXIT_INSTANTLY, [](StateMachine *m) -> State * { return newInstance(AIExitInstantlyState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_GUARD, [](StateMachine *m) -> State * { return newInstance(AIGuardState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_GUARD_TUNNEL_NETWORK, [](StateMachine *m) -> State * { return newInstance(AITunnelNetworkGuardState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_GUARD_RETALIATE, [](StateMachine *m) -> State * { return newInstance(AIGuardRetaliateState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_HUNT, [](StateMachine *m) -> State * { return newInstance(AIHuntState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_AREA, [](StateMachine *m) -> State * { return newInstance(AIAttackAreaState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FACE_OBJECT, [](StateMachine *m) -> State * { return newInstance(AIFaceState)( m, true ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FACE_POSITION, [](StateMachine *m) -> State * { return newInstance(AIFaceState)( m, false ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_PICK_UP_CRATE, [](StateMachine *m) -> State * { return newInstance(AIPickUpCrateState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_RAPPEL_INTO, [](StateMachine *m) -> State * { return newInstance(AIRappelState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_BUSY, [](StateMachine *m) -> State * { return newInstance(AIBusyState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+	};
+	gxDefineStates( defs, (Int)(sizeof(defs) / sizeof(defs[0])) );
 }
 
 //----------------------------------------------------------------------------------------------------------
