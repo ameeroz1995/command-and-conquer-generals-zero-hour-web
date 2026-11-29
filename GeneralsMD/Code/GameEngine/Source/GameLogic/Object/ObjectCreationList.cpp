@@ -73,6 +73,7 @@
 
 
 #include "Common/CRCDebug.h"
+#include "GameLogic/GxEffectRows.h"	// web port: match rule effectRows
 
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1356,6 +1357,32 @@ protected:
 			DEBUG_ASSERTCRASH(tmpl, ("Object %s not found",m_names[pick].str()));
 			if (!tmpl)
 				continue;
+
+			// web port, match rule effectRows (rule word 2 bit 10): a damage field made by a plain on-ground list
+			// is a row; placement and random draws as doStuffToObj does them for ON_GROUND_ALIGNED
+			if (m_nameAreObjects && container == nullptr && m_disposition == ON_GROUND_ALIGNED && !m_spreadFormation
+				&& !m_fadeIn && !m_fadeOut && m_particleSysName.isEmpty() && !m_inheritsVeterancy && m_invulnerableTime == 0
+				&& !m_ignorePrimaryObstacle && !m_containInsideSourceObject && !m_diesOnBadLand
+				&& gxEffectRowsOn() && gxEffectFieldEligible(tmpl))
+			{
+				Coord3D offset = m_offset;
+				if (mtx)
+					adjustVector(&offset, mtx);
+				Coord3D at;
+				at.x = pos->x + offset.x;
+				at.y = pos->y + offset.y;
+				at.z = 99999.0f;
+				const UnsignedInt lifeMin = lifetimeFrames ? lifetimeFrames : (m_maxFrames > 0 ? m_minFrames : 0);
+				const UnsignedInt lifeMax = lifetimeFrames ? lifetimeFrames : (m_maxFrames > 0 ? m_maxFrames : 0);
+				const Real healthPercent = GameLogicRandomValueReal( m_minHealth, m_maxHealth );
+				const PathfindLayerEnum layer = TheTerrainLogic->getHighestLayerForDestination(&at);
+				const Real angle = GameLogicRandomValueReal(0.0f, 2 * PI);
+				at.z = TheTerrainLogic->getLayerHeight( at.x, at.y, layer );
+				if (layer != LAYER_GROUND)
+					at.z += 1.0f;
+				if (gxEffectFieldSpawn(tmpl, debrisOwner, at, angle, lifeMin, lifeMax, healthPercent, sourceObj))
+					continue;
+			}
 
 			Object *debris = TheThingFactory->newObject( tmpl, debrisOwner );
 			if( !debris )

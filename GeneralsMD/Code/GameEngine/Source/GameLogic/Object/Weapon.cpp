@@ -35,6 +35,7 @@
 #include "Common/GxMatchRules.h"
 #include "Common/GxTime.h"
 #include "GameLogic/GxMissileRows.h"	// web port: match rule missileRows
+#include "GameLogic/GxEffectRows.h"	// web port: match rule effectRows
 #include <unordered_map>
 #ifdef __EMSCRIPTEN__
 extern int GLES3_Page_Switches();
@@ -1838,6 +1839,10 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID,
     if (radius > 0.0f && gxMissileRowsOn())
       gxMissileRowsSplash(this, source, pos, radius, primaryRadiusSqr, primaryDamage, secondaryDamage,
                           affects, damageType, deathType, sourceID);
+    // web port (combat, match rule effectRows): and field rows
+    if (radius > 0.0f && gxEffectRowsOn())
+      gxEffectRowsSplash(this, source, pos, radius, primaryRadiusSqr, primaryDamage, secondaryDamage,
+                         affects, damageType, deathType, sourceID);
   } else {
     DEBUG_CRASH(
         ("projectile weapons should never get dealDamage called directly"));

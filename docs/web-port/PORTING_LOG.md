@@ -5116,3 +5116,35 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Timing p12c mt, battle draw:false tickTiming off, order off/on/on/off, load 12.8 -> 7.7: work ms armies / strikes /
   aftermath off 29.6/39.9/25.4, 33.9/43.6/25.8; on 30.2/39.7/24.1, 29.9/39.1/22.5. Sums 94.9 vs 94.0 and 103.3 vs
   91.5 (the second pair mostly load drift). Frames over 100 ms 15/16 off vs 11/12 on. Small, ON.
+
+## Phase 13 C (combat): effectRows (ninth word bit 17 -> rule word 2 bit 10, OFF, match rule)
+- Damage fields and countermeasure flares are rows of one shared row type (GxEffectRows.cpp), not objects. One pass a
+  tick after the missile rows.
+- Fields: templates made only of FireWeaponUpdate (no ExclusiveWeaponDelay, no projectile weapon) + LifetimeUpdate or
+  DeletionUpdate + ActiveBody / InactiveBody + DestroyDie / FXListDie, IMMOBILE + NO_COLLIDE (poison, radiation,
+  fire fields), made by a plain ON_GROUND_ALIGNED object creation list. The list's placement and random draws are
+  kept (health, orientation, lifetime). Weapons fire from a hidden stand-in per (template, player): update modules
+  asleep forever, drawable hidden and silent, indestructible. LifetimeUpdate end = kill: the template's FXListDie on
+  the stand-in; DeletionUpdate end = silent.
+- Range searches see field rows: splash in dealDamageInternal (same filters; the firing row skips itself; only
+  HAZARD_CLEANUP hurts HazardousMaterialArmor), CleanupHazardUpdate's scan (stand-ins filtered out; the closer of
+  the best object and the best row; a row is attacked by position and the cleanup stream's splash cleans it).
+- Flares: CountermeasureFlare templates (PhysicsBehavior + AIUpdateInterface + LifetimeUpdate, plus the default
+  InactiveBody + DestroyDie). The row starts with the aircraft's velocity plus the launch push over the flare's mass,
+  then falls under gravity until the ground. IDs are 0x40000000 | key (findObjectByID gives null for them).
+  CountermeasuresBehavior keeps them in its list and measures them by position. An object missile diverted to a
+  flare row flies at the flare's position at diversion (it does no damage after diversion, as before); a missile row
+  follows the flare row every tick.
+- Not saved in save games. Drawing: gxRowSpawnTemplate / gxRowMove (flares) / gxRowEnd, weak; draw needs are in the
+  shared notes (combat-effectRows.md): fire-field particle bones, flare particle bones, and the poison fields'
+  SoundAmbient loop.
+- Battle with the rule (temporary counters): 362 field rows, 4549 field shots, 100 cleaned up or killed, 220 lifetime
+  ends, 55 cleanup scans chose a row. No flares in the battle or a 7-AI game (no countermeasure upgrades bought). A
+  test build with countermeasures forced on gave 510 flare rows and 72 decoyed object missiles; with missileRows
+  also on, 351 flares and 82 decoys (rows and objects). No errors.
+- Gates p13y mt: rule off referee.rep (9000) and merge8-ai7.rep (36004) match; rules on: combat-er1.rep (new:
+  recorded on p13x with effectRows + missileRows, Twilight Flame 7 AIs, 18003 frames, in AI_SCRIPT_REPLAYS; 172 field
+  rows in it) and combat-mr1.rep (12003) match.
+- Timing p13y mt, battle draw:false tickTiming off, order off/on/on/off (load 6.6 -> 5.9), work ms armies / strikes /
+  aftermath: off 30.8/43.0/25.4, 30.4/36.9/21.6; on 26.9/37.6/23.3, 27.5/37.6/22.0. Sums 99.2 vs 87.8 and 88.9 vs 87.1
+  (-11.5%, -2.0%; a slightly different game). Frames over 100 ms 12/10 off vs 12/11 on.

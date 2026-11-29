@@ -47,6 +47,7 @@ enum GxMatchRule2
 	GXRULE2_FAIL_CACHE    = 1,	///< failCache (paths): a terrain-only route search that ran its full flood and found nothing is answered "no route" again for the same exact inputs until an obstacle, cell type or zone changes, charging the same cells to the queue's budget; not exact because such floods end where the cell-info pool runs out, which depends on the units (AIPathfind.cpp)
 	GXRULE2_CLIENT_DEBRIS = 2,	///< clientDebris (collide): generic debris (GenericDebris) are not created as game objects; they no longer use object IDs, random numbers, physics or updates (ObjectCreationList.cpp)
 	GXRULE2_MISSILE_ROWS  = 512,	///< missileRows (combat): plain missiles (MissileAIUpdate templates) fly as rows, not objects: no object ID, update, physics or drawable; one pass a tick after the update queue; collision by bounding sphere + geometry test; PDL, splash and jamming reach the rows; a hidden stand-in object per template and player is the detonation source (GxMissileRows.cpp)
+	GXRULE2_EFFECT_ROWS   = 1024,	///< effectRows (combat): damage fields (poison / radiation / fire) and countermeasure flares are rows, not objects; fields fire from a hidden stand-in per template and player, splash and cleanup scans reach them; flares get IDs no object uses and still decoy missiles (GxEffectRows.cpp)
 };
 
 unsigned int gxLocalMatchRules();		///< the rules the local Settings switches ask for

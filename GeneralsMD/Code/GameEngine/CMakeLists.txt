@@ -952,6 +952,7 @@ set(GAMEENGINE_SRC
     Source/GameLogic/Object/PartitionManager.cpp
     Source/GameLogic/Object/GxUnitStore.cpp
     Source/GameLogic/Object/GxMissileRows.cpp
+    Source/GameLogic/Object/GxEffectRows.cpp
     Source/GameLogic/Object/SimpleObjectIterator.cpp
     Source/GameLogic/Object/SpecialPower/BaikonurLaunchPower.cpp
     Source/GameLogic/Object/SpecialPower/CashBountyPower.cpp

@@ -50,6 +50,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/FXList.h"
 #include "GameClient/ParticleSys.h"
+#include "GameLogic/GxEffectRows.h"	// web port: match rule effectRows (flare rows)
 
 const Real BIGNUM = 99999.0f;
 
@@ -691,7 +692,18 @@ UpdateSleepTime MissileAIUpdate::update()
 		if( victim )
 		{
 			ObjectID targetID = missile->calculateCountermeasureToDivertTo( *victim );
-			if( targetID != INVALID_ID )
+			Coord3D gxFlarePos;
+			if( targetID != INVALID_ID && gxEffectFlareFind( targetID, &gxFlarePos ) )
+			{
+				// web port, match rule effectRows: a flare row has no object; fly at where it is now (the missile
+				// does no damage any more)
+				getStateMachine()->setGoalPosition( &gxFlarePos );
+				aiMoveToPosition( &gxFlarePos, CMD_FROM_AI );
+				R().originalTargetPos = gxFlarePos;
+				R().isTrackingTarget = FALSE;
+				m_victimID = INVALID_ID;
+			}
+			else if( targetID != INVALID_ID )
 			{
 				victim = TheGameLogic->findObjectByID( targetID );
 				getStateMachine()->setGoalPosition(victim->getPosition());
