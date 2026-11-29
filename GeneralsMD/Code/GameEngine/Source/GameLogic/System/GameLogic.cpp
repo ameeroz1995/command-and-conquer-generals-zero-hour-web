@@ -126,6 +126,7 @@ DECLARE_PERF_TIMER(SleepyMaintenance)
 
 #include "Common/UnitTimings.h" //Contains the DO_UNIT_TIMINGS define jba.
 #include "Common/GxEventIndex.h"
+#include "Common/GxJobs.h"	// web port (phase 11): job-system core
 GxEventIndex TheGxEventIndex;	// #11
 // If defined, the game times various units.
 #ifdef DO_UNIT_TIMINGS
@@ -4172,6 +4173,7 @@ void GameLogic::update()
 	USE_PERF_TIMER(GameLogic_update)
 
 	LatchRestore<Bool> inUpdateLatch(m_isInUpdate, TRUE);
+	gxJobsTick();	// web port (switch jobSystem, ninth word bit 26): start workers; jobSelfTest's synthetic job
 #ifdef DO_UNIT_TIMINGS
 	unitTimings();
 #endif
