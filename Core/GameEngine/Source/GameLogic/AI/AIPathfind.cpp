@@ -1047,19 +1047,13 @@ void Path::computePointOnPath(
 	//
 	Coord2D segmentDirNorm;
 	Real segmentLength;
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches(), GLES3_Page_Switches3();	// GLES3_Page_Switches4: GxTime.h
-	const Bool gxSegs = (GLES3_Page_Switches3() & 1) != 0;	// switch cpopSegments (third word bit 0)
-	const Bool gxVerifySegs = gxSegs && (GLES3_Page_Switches() & 2097152) != 0;
-#else
-	const Bool gxSegs = FALSE, gxVerifySegs = FALSE;
-#endif
-	if (gxSegs) {
-		if (!m_gxSegsValid)	// the optimized segments, as the loop below walks them
+	// web port (cpopSegments + cpopSimd, permanent since phase 18): the closest segment from the route's flat
+	// segment columns, 8 per SIMD loop (the last one, which clamps to its end, as the walk does it)
+	{
+		if (!m_gxSegsValid)
 			gxPrepareSegs();
 		const Int ns = (Int)m_gxSegs.size();
-		const Bool gxSimd = (GLES3_Page_Switches4() & 262144) != 0 && ns > 0;	// switch cpopSimd (fourth word bit 18)
-		if (gxSimd)
+		if (ns > 0)
 		{
 			gxCount(GXC_CPOP_SIMD_SEGS, (unsigned long long)ns);
 			// segments 0..n-2 in the kernel; the last (it clamps to its end) as the walk does it
@@ -1095,163 +1089,8 @@ void Path::computePointOnPath(
 			}
 			totalPathLength = m_gxCum[ns];
 		}
-		const PathNode *const gxSimdNode = closeNode; const Coord3D gxSimdPos = out.posOnPath;
-		const Real gxSimdClose = closeDistSqr, gxSimdTotal = totalPathLength, gxSimdAlong = lengthAlongPathToPos;
-		if (gxSimd && gxVerifySegs) { closeNode = nullptr; closeDistSqr = 99999999.9f; totalPathLength = 0.0f; lengthAlongPathToPos = 0.0f; out.posOnPath = *getLastNode()->getPosition(); }
-		if (!gxSimd || gxVerifySegs)
-		for (const GxSeg &g : m_gxSegs)
-		{
-			toPos.x = pos.x - g.prevPos.x;
-			toPos.y = pos.y - g.prevPos.y;
-			Real alongPathDist = g.dir.x * toPos.x + g.dir.y * toPos.y;
-			Coord3D pointOnPath;
-			if (alongPathDist < 0.0f)
-			{
-				alongPathDist = 0.0f;
-				pointOnPath = g.prevPos;
-			}
-			else if (alongPathDist > g.len)
-			{
-				if (g.last)
-				{
-					alongPathDist = g.len;
-					pointOnPath = g.nodePos;
-				}
-				else
-				{
-					totalPathLength += g.len;
-					continue;
-				}
-			}
-			else
-			{
-				pointOnPath.x = g.prevPos.x + alongPathDist * g.dir.x;
-				pointOnPath.y = g.prevPos.y + alongPathDist * g.dir.y;
-				pointOnPath.z = 0;
-			}
-			Coord2D offset;
-			offset.x = pos.x - pointOnPath.x;
-			offset.y = pos.y - pointOnPath.y;
-			Real offsetDistSqr = offset.x*offset.x + offset.y*offset.y;
-			if (offsetDistSqr < closeDistSqr)
-			{
-				closeDistSqr = offsetDistSqr;
-				closeNode = g.prev;
-				out.posOnPath = pointOnPath;
-				lengthAlongPathToPos = totalPathLength + alongPathDist;
-			}
-			totalPathLength += g.len;
-		}
-		if (gxSimd && gxVerifySegs) {	// verification: the SIMD kernel must give exactly what the flat walk gave
-			extern int gx_verify_mismatch, gx_verify_checked;
-			++gx_verify_checked;
-			if (gxSimdNode != closeNode || gxSimdClose != closeDistSqr || gxSimdTotal != totalPathLength || gxSimdAlong != lengthAlongPathToPos
-				|| gxSimdPos.x != out.posOnPath.x || gxSimdPos.y != out.posOnPath.y || gxSimdPos.z != out.posOnPath.z) {
-				++gx_verify_mismatch;
-				printf("GXVERIFY cpopSimd mismatch: segs %d, total %f/%f along %f/%f\n", ns, gxSimdTotal, totalPathLength, gxSimdAlong, lengthAlongPathToPos);
-			}
-			static int s_simdChecked = 0, s_simdMismatch = 0, s_simdSegs = 0;
-			++s_simdChecked; s_simdSegs += ns;
-			if (gxSimdNode != closeNode || gxSimdClose != closeDistSqr || gxSimdTotal != totalPathLength || gxSimdAlong != lengthAlongPathToPos
-				|| gxSimdPos.x != out.posOnPath.x || gxSimdPos.y != out.posOnPath.y || gxSimdPos.z != out.posOnPath.z) ++s_simdMismatch;
-			if (s_simdChecked % 20000 == 0)
-				printf("GXVERIFY cpopSimd checked %d (segments %d), mismatches %d\n", s_simdChecked, s_simdSegs, s_simdMismatch);
-		}
 		// the node walk leaves these at the last node's stored values; so do we
 		(m_gxSegs.empty() ? m_path : m_gxSegs.back().node)->getNextOptimized(&segmentDirNorm, &segmentLength);
-	}
-	if (!gxSegs || gxVerifySegs) {
-	const PathNode* const gxCloseNode = closeNode; const Coord3D gxPos = out.posOnPath;
-	const Real gxClose = closeDistSqr, gxTotal = totalPathLength, gxAlong = lengthAlongPathToPos;
-	if (gxVerifySegs) { closeNode = nullptr; closeDistSqr = 99999999.9f; totalPathLength = 0.0f; lengthAlongPathToPos = 0.0f; out.posOnPath = *getLastNode()->getPosition(); }
-#ifdef CPOP_STARTS_FROM_PREV_SEG
-	const PathNode* prevNode = m_cpopRecentStart;
-	if (prevNode == nullptr)
-		prevNode = m_path;
-#else
-	const PathNode* prevNode = m_path;
-#endif
-
-	// note that the seg dir and len returned by this is the dist & vec from 'prevNode' to 'node'
-	for ( const PathNode* node = prevNode->getNextOptimized(&segmentDirNorm, &segmentLength);
-				node != nullptr;
-				node = node->getNextOptimized(&segmentDirNorm, &segmentLength) )
-	{
-		const Coord3D* prevNodePos = prevNode->getPosition();
-		const Coord3D* nodePos = node->getPosition();
-
-		// compute vector from start of segment to pos
-		toPos.x = pos.x - prevNodePos->x;
-		toPos.y = pos.y - prevNodePos->y;
-
-		// compute distance projection of 'toPos' onto segment
-		Real alongPathDist = segmentDirNorm.x * toPos.x + segmentDirNorm.y * toPos.y;
-
-		Coord3D pointOnPath;
-		if (alongPathDist < 0.0f)
-		{
-			// projected point is before start of segment, use starting point
-			alongPathDist = 0.0f;
-			pointOnPath = *prevNodePos;
-		}
-		else if (alongPathDist > segmentLength)
-		{
-			// projected point is beyond end of segment, use end point
-			if (node->getNextOptimized() == nullptr)
-			{
-				alongPathDist = segmentLength;
-				pointOnPath = *nodePos;
-			}
-			else
-			{
-				// beyond the end of this segment, skip this segment
-				// if bend is sharp, start of next segment will grab this point
-				// if bend is gradual, the point will project into the next segment
-				totalPathLength += segmentLength;
-				prevNode = node;
-				continue;
-			}
-		}
-		else
-		{
-			// projected point is on this segment, compute it
-			pointOnPath.x = prevNodePos->x + alongPathDist * segmentDirNorm.x;
-			pointOnPath.y = prevNodePos->y + alongPathDist * segmentDirNorm.y;
-			pointOnPath.z = 0;
-		}
-
-		// compute distance to point on path, and track the closest we've found so far
-		Coord2D offset;
-		offset.x = pos.x - pointOnPath.x;
-		offset.y = pos.y - pointOnPath.y;
-
-		Real offsetDistSqr = offset.x*offset.x + offset.y*offset.y;
-		if (offsetDistSqr < closeDistSqr)
-		{
-			closeDistSqr = offsetDistSqr;
-			closeNode = prevNode;
-			out.posOnPath = pointOnPath;
-
-			lengthAlongPathToPos = totalPathLength + alongPathDist;
-		}
-
-		// add this segment's length to find total path length
-		/// @todo Precompute this and store in path
-		totalPathLength += segmentLength;
-		prevNode = node;
-		DUMPCOORD3D(&pointOnPath);
-	}
-
-	if (gxVerifySegs) {	// verification: the flat walk must give exactly what the node walk gave
-		extern int gx_verify_mismatch, gx_verify_checked;
-		++gx_verify_checked;
-		if (gxCloseNode != closeNode || gxClose != closeDistSqr || gxTotal != totalPathLength || gxAlong != lengthAlongPathToPos
-			|| gxPos.x != out.posOnPath.x || gxPos.y != out.posOnPath.y || gxPos.z != out.posOnPath.z) {
-			++gx_verify_mismatch;
-			printf("GXVERIFY cpopSegments mismatch: segs %d, total %f/%f along %f/%f\n", (int)m_gxSegs.size(), gxTotal, totalPathLength, gxAlong, lengthAlongPathToPos);
-		}
-		if (gx_verify_checked % 100000 == 0) printf("GXVERIFY cpopSegments checked %d, mismatches %d\n", gx_verify_checked, gx_verify_mismatch);
-	}
 	}
 
 #ifdef CPOP_STARTS_FROM_PREV_SEG

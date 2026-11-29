@@ -1948,9 +1948,8 @@ void Object::reactToTransformChange(const Matrix3D* oldMtx, const Coord3D* oldPo
 		++s_gxXfN; gxT[0] = emscripten_get_now();
 	}
 	//USE_PERF_TIMER(Object_reactToTransformChange)
-	// web port (switch xfSame, eighth word bit 9): the transform, position and angle are bit-for-bit what
+	// web port (xfSame, permanent since phase 18): the transform, position and angle are bit-for-bit what
 	// they were, so every reaction below would rewrite the same values (posDiff / angDiff are false)
-	if (GLES3_Page_Switches8() & 512)
 	{
 		const Real gxAngNow = getOrientation();
 		if (memcmp(oldMtx, getTransformMatrix(), sizeof(Matrix3D)) == 0 && memcmp(oldPos, getPosition(), sizeof(Coord3D)) == 0

@@ -5838,3 +5838,9 @@ Level within noise. batchScan on is timed once query's pass lands.
   routeRing (9/6), pathScratch (9/7), flowFields (1st word bit 25; no longer a match rule: GameInfo no longer sets
   GXRULE_FLOW_FIELDS and the field path no longer tests it).
 - Gates on paths-p18a (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks.
+
+## 2026-11-30 — paths, phase 18 batch 2: route following + transforms
+- Permanent: cpopSegments (3rd word bit 0; the node walk in computePointOnPath and its verify deleted, the move
+  pass always prepares the flat segments), cpopSimd (4th word bit 18; the scalar flat walk and its verify deleted),
+  xfSame (8th word bit 9).
+- Gates on paths-p18b (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks.
