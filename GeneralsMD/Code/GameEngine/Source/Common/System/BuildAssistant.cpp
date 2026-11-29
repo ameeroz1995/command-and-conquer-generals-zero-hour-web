@@ -56,6 +56,7 @@
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/ParkingPlaceBehavior.h"
 #include "Common/GxEventIndex.h"
+#include "Common/GxAiLists.h"
 
 // PUBLIC DATA ////////////////////////////////////////////////////////////////////////////////////
 BuildAssistant *TheBuildAssistant = nullptr;
@@ -112,6 +113,7 @@ BuildAssistant::BuildAssistant()
 	m_buildPositions = nullptr;
 	m_buildPositionSize = 0;
 	m_sellList.clear();
+	m_gxSellVec = gxAiListOn(GXAL_SELL_VEC);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -161,6 +163,12 @@ void BuildAssistant::reset()
 	// clear the sell list
 	m_sellList.clear();
 
+	for (size_t i = 0; i < m_gxSell.size(); ++i)
+		deleteInstance(m_gxSell[i]);
+	m_gxSell.clear();
+	m_gxSellIdx = -1;
+	m_gxSellVec = gxAiListOn(GXAL_SELL_VEC);
+
 }
 
 static const Real FRAMES_TO_ALLOW_SCAFFOLD = LOGICFRAMES_PER_SECOND * 1.5f;
@@ -168,8 +176,120 @@ static const Real TOTAL_FRAMES_TO_SELL_OBJECT = LOGICFRAMES_PER_SECOND * 3.0f;
 //-------------------------------------------------------------------------------------------------
 /** Update phase for the build assistant */
 //-------------------------------------------------------------------------------------------------
+// sellVec: one sell list entry's update (the old loop body); TRUE = remove and delete the entry
+static Bool gxSellStep( ObjectSellInfo *sellInfo )
+{
+	Object *obj;
+	// find the object
+	obj = TheGameLogic->findObjectByID( sellInfo->m_id );
+
+	//
+	// if object is not found, remove it from the list immediately ... this is valid as
+	// the object maybe was destroyed by other means during the sell process
+	//
+	if( obj == nullptr )
+	{
+
+		return TRUE;
+
+	}
+
+	// decrement the construction percent
+	if( TheGameLogic->getFrame() - sellInfo->m_sellFrame >= FRAMES_TO_ALLOW_SCAFFOLD )
+	{
+		Real previousConstructionPercent = obj->getConstructionPercent();
+
+		// do the construction
+		obj->setConstructionPercent( previousConstructionPercent - (100.0f / TOTAL_FRAMES_TO_SELL_OBJECT) );
+
+		//
+		// did we cross the threshold from positive to negative ... if so, we will clear
+		// visual construction indicators
+		//
+		if( previousConstructionPercent > 0.0f && obj->getConstructionPercent() <= 0.0f )
+		{
+
+			obj->clearAndSetModelConditionFlags( MAKE_MODELCONDITION_MASK2( MODELCONDITION_PARTIALLY_CONSTRUCTED,
+																																			MODELCONDITION_ACTIVELY_BEING_CONSTRUCTED ),
+																					 MAKE_MODELCONDITION_MASK( MODELCONDITION_SOLD ) );
+
+			//
+			// set the animation durations so that the regular build up loop animations can be
+			// done a bit faster for selling
+			//
+			Drawable *draw = obj->getDrawable();
+			if( draw )
+				draw->setAnimationLoopDuration( TOTAL_FRAMES_TO_SELL_OBJECT / 2 );
+
+		}
+
+	}
+
+	//
+	// after we've reached zero ... the object has "sunk" back down into the ground ... but
+	// we need to keep the object around for a little while longer so that the scaffold
+	// animation can finish up and sink itself back into the ground
+	//
+	if( obj->getConstructionPercent() <= -50.0f )
+	{
+		// refund the money to the controlling player
+		Player *player = obj->getControllingPlayer();
+		if( player )
+		{
+			UnsignedInt sellValue;
+			// 0 is the init, and means you have no override.  We would be marked unsellable if someone wanted us to not sell
+			if( obj->getTemplate()->getRefundValue() != 0 )
+				sellValue = obj->getTemplate()->getRefundValue();
+			else
+				sellValue = REAL_TO_UNSIGNEDINT( obj->getTemplate()->calcCostToBuild( player ) *
+																									 TheGlobalData->m_sellPercentage );
+
+			player->getMoney()->deposit( sellValue, TRUE, FALSE );
+			// this money shouldn't be scored since it wasn't really "earned."
+//				player->getScoreKeeper()->addMoneyEarned( sellValue );
+
+		}
+
+		// cancel any of the production items and refund to the controlling player
+		ProductionUpdateInterface *pui = obj->getProductionUpdateInterface();
+		if( pui )
+			pui->cancelAndRefundAllProduction();
+
+		// for debugging
+		// UnicodeString msg;
+		// msg.format( L"'%S' has been sold\n", obj->getTemplate()->getName().str() );
+		// TheInGameUI->message( msg );
+
+		// destroy the object
+		TheGameLogic->destroyObject( obj );
+
+		// remove this object from the sell list
+		return TRUE;
+
+	}
+
+	return FALSE;
+}
+
 void BuildAssistant::update()
 {
+	if (m_gxSellVec)
+	{
+		for (m_gxSellIdx = 0; m_gxSellIdx < (Int)m_gxSell.size(); /* empty */)
+		{
+			ObjectSellInfo *gxInfo = m_gxSell[m_gxSellIdx];
+			if (gxSellStep(gxInfo))
+			{
+				deleteInstance(gxInfo);
+				m_gxSell.erase(m_gxSell.begin() + m_gxSellIdx);
+			}
+			else
+				++m_gxSellIdx;
+		}
+		m_gxSellIdx = -1;
+		return;
+	}
+
 	ObjectSellInfo *sellInfo;
 	Object *obj;
 
@@ -285,6 +405,33 @@ void BuildAssistant::update()
 void BuildAssistant::xferTheSellList( Xfer *xfer )
 {
 	ObjectSellInfo *sellInfo;
+
+	if (m_gxSellVec)
+	{
+		// sellVec: the same bytes (count, then ID and frame per entry)
+		Int gxCount = (Int)m_gxSell.size();
+		xfer->xferInt(&gxCount);
+		if (xfer->getXferMode() == XFER_LOAD)
+		{
+			m_gxSell.clear();
+			for (Int i = 0; i < gxCount; ++i)
+			{
+				sellInfo = newInstance(ObjectSellInfo);
+				xfer->xferObjectID(&sellInfo->m_id);
+				xfer->xferUnsignedInt(&sellInfo->m_sellFrame);
+				m_gxSell.push_back(sellInfo);
+			}
+		}
+		else
+		{
+			for (Int i = 0; i < gxCount; ++i)
+			{
+				xfer->xferObjectID(&m_gxSell[i]->m_id);
+				xfer->xferUnsignedInt(&m_gxSell[i]->m_sellFrame);
+			}
+		}
+		return;
+	}
 
 	Int count=0;
 	ObjectSellListIterator it, thisIterator;
@@ -1516,6 +1663,14 @@ void BuildAssistant::sellObject( Object *obj )
 
 	// if object already has an entry in the sell list, we shouldn't try to sell it again
 	ObjectSellInfo *sellInfo = nullptr;
+	if (m_gxSellVec)
+	{
+		for (size_t i = 0; i < m_gxSell.size() && !sellInfo; ++i)
+			if (m_gxSell[i]->m_id == obj->getID())
+				sellInfo = m_gxSell[i];
+	}
+	else
+	{
 	ObjectSellListIterator it;
 	for( it = m_sellList.begin(); it != m_sellList.end(); ++it )
 	{
@@ -1527,6 +1682,7 @@ void BuildAssistant::sellObject( Object *obj )
 			sellInfo = nullptr;
 
 	}
+	}
 	if( sellInfo != nullptr )
 		return;
 
@@ -1537,7 +1693,14 @@ void BuildAssistant::sellObject( Object *obj )
 	sellInfo = newInstance(ObjectSellInfo);
 	sellInfo->m_id = obj->getID();
 	sellInfo->m_sellFrame = TheGameLogic->getFrame();
-	m_sellList.push_front( sellInfo );
+	if (m_gxSellVec)
+	{
+		m_gxSell.insert(m_gxSell.begin(), sellInfo);
+		if (m_gxSellIdx >= 0)
+			++m_gxSellIdx;	// update() is walking: its entry moved one place on
+	}
+	else
+		m_sellList.push_front( sellInfo );
 
 	//
 	// set the model condition in the drawable for this object that will show the buildup

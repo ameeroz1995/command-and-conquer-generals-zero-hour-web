@@ -522,7 +522,12 @@ void GLES3_Begin_Scene() {
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
-            return 0;   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+            return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+                 | (o.crcRing === false ? 0 : 262144)   // bit 18 (ai, on, phase 12 ring #7): replay CRC queue in a reused buffer with a head index (Recorder.cpp; exact)
+                 | (o.jetTargeters === false ? 0 : 524288)   // bit 19 (ai, on, ring #8): a jet's targeted-by list as an inline vector of 4, same order (JetAIUpdate.cpp; exact)
+                 | (o.sellVec === false ? 0 : 1048576)   // bit 20 (ai, on, ring #12): the sell list as a vector, same order (BuildAssistant.cpp; exact)
+                 | (o.groupVec === false ? 0 : 2097152)   // bit 21 (ai, on, ring #11): AI group members as a vector with tombstones, same order (AIGroup.cpp; exact)
+                 | (o.aiInline === false ? 0 : 4194304);   // bit 22 (ai, on, phase 12 item 3): states point at their static condition table instead of a vector copy (StateMachine.cpp; exact)
         });
         g_PageSwitches8 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

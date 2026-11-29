@@ -5042,3 +5042,23 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Battle, draw off, tickTiming off (off, on, on, off): strikes work 41.1 / 42.6 off vs 39.7 / 39.5 on ms
   (-6%), armies 32.4 / 36.1 vs 31.3 / 30.4, aftermath 25.7 / 25.3 vs 24.2 / 22.4; load 7.5-10.
 - merge8-ai7 18000 timing: logic 5.978 / 5.233 off vs 5.515 / 5.830 on ms/tick (level, load 8-10).
+
+## 2026-11-29 (ai): phase 12 ai lists ON (ninth word bits 18-22, exact)
+- crcRing (18, ring #7): the replay CRC queue is one reused buffer with a head index (Recorder.cpp).
+- jetTargeters (19, ring #8): a jet's targeted-by list is an inline vector of 4, same order, same xfer bytes.
+- sellVec (20, ring #12): the build assistant's sell list is a vector, same order and xfer bytes; a sale
+  added during the walk is placed at the front and the walk index moves on, as with the list.
+- groupVec (21, ring #11): AI group members are a vector (GxMemberList, GxAiLists.h); a removed member leaves
+  a null slot that walks skip, so erase and append during a walk behave as the list did. Slots are closed up
+  at the start of AI::update (gxCompactAll), which also re-points fastRemove's per-object group iterators.
+- aiInline (22, item 3): states point at their static condition table instead of copying it per unit
+  (all 18 tables checked static); transitions are tested in the same order.
+- Each container reads its switch when it is made, so a mid-game toggle only affects new ones.
+- Gates on ai-p12a (mt): referee matches on (verify: 154182 checked, 0 mismatches) and off; merge8-ai7 36004
+  matches on (348 s) and off (355 s).
+- Allocations (tickTiming on): battle 1887.9 -> 1880.9 /tick (aiAllocs 1229.6 -> 1225.0); merge8-ai7
+  536.5 -> 529.9 (aiAllocs 145.5 -> 143.2).
+- Battle, draw off, tickTiming off (off, on, on, off), work ms: strikes 40.1 / 37.1 off vs 37.5 / 38.0 on;
+  aftermath 24.2 / 23.0 vs 23.3 / 22.0; armies 29.2 / 30.1 vs 31.2 / 31.6 (worse, open). p99 strikes
+  53.7 / 50.0 vs 51.5 / 50.4; frames > 100 ms strikes 6 / 5 vs 4 / 5. Load 7-13.
+- merge8-ai7 18000 timing: logic 6.198 / 5.369 off vs 5.461 / 5.404 on ms/tick (level; first off run cold).

@@ -48,6 +48,8 @@
 #include "Common/CRCDebug.h"
 #include "Common/OptionPreferences.h"
 #include "Common/version.h"
+#include "Common/GxAiLists.h"
+#include <vector>
 
 constexpr const char s_genrep[] = "GENREP";
 constexpr const UnsignedInt replayBufferBytes = 8192;
@@ -1032,7 +1034,7 @@ public:
 	void addCRC(UnsignedInt val);
 	UnsignedInt readCRC();
 
-	int GetQueueSize() const { return m_data.size(); }
+	int GetQueueSize() const { return m_gxRing ? (int)(m_gxBuf.size() - m_gxHead) : (int)m_data.size(); }
 
 	UnsignedInt getLocalPlayer() { return m_localPlayer; }
 
@@ -1045,6 +1047,10 @@ protected:
 	Bool m_skippedOne;
 	std::list<UnsignedInt> m_data;
 	UnsignedInt m_localPlayer;
+	// crcRing (ninth word bit 18, exact): the same FIFO in a reused buffer read from a head index
+	Bool m_gxRing;
+	std::vector<UnsignedInt> m_gxBuf;
+	size_t m_gxHead;
 };
 
 CRCInfo::CRCInfo(UnsignedInt localPlayer, Bool isMultiplayer)
@@ -1052,6 +1058,8 @@ CRCInfo::CRCInfo(UnsignedInt localPlayer, Bool isMultiplayer)
 	m_localPlayer = localPlayer;
 	m_skippedOne = !isMultiplayer;
 	m_sawCRCMismatch = FALSE;
+	m_gxRing = gxAiListOn(GXAL_CRC_RING);
+	m_gxHead = 0;
 }
 
 void CRCInfo::addCRC(UnsignedInt val)
@@ -1067,12 +1075,29 @@ void CRCInfo::addCRC(UnsignedInt val)
 		return;
 	}
 
+	if (m_gxRing)
+	{
+		if (m_gxHead == m_gxBuf.size()) { m_gxBuf.clear(); m_gxHead = 0; }	// empty: start over (capacity kept)
+		else if (m_gxHead >= 64 && m_gxHead * 2 >= m_gxBuf.size())
+		{	// mostly read: move the unread tail to the front (rare, keeps the buffer small)
+			m_gxBuf.erase(m_gxBuf.begin(), m_gxBuf.begin() + m_gxHead);
+			m_gxHead = 0;
+		}
+		m_gxBuf.push_back(val);
+		return;
+	}
 	m_data.push_back(val);
 	//DEBUG_LOG(("CRCInfo::addCRC() - crc %8.8X pushes list to %d entries (full=%d)", val, m_data.size(), !m_data.empty()));
 }
 
 UnsignedInt CRCInfo::readCRC()
 {
+	if (m_gxRing)
+	{
+		if (m_gxHead == m_gxBuf.size())
+			return 0;
+		return m_gxBuf[m_gxHead++];
+	}
 	if (m_data.empty())
 	{
 		DEBUG_LOG(("CRCInfo::readCRC() - bailing, full=0, size=%d", m_data.size()));

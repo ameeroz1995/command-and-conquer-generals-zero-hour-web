@@ -207,6 +207,9 @@ protected:
 	Coord3D *m_buildPositions;			///< array used to create a line of build locations (think walls)
 	Int m_buildPositionSize;				///< number of elements in the build position array
 	ObjectSellList m_sellList;			///< list of objects currently going through the "sell process"
+	std::vector<ObjectSellInfo *> m_gxSell;	///< web port (sellVec, ninth word bit 20): the same list as a vector, same order
+	Bool m_gxSellVec = false;				///< sellVec, read at construction and reset
+	Int m_gxSellIdx = -1;					///< sellVec: update()'s position while it walks the list, else -1
 
 };
 

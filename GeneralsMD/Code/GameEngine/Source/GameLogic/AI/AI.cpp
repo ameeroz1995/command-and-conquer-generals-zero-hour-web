@@ -356,6 +356,8 @@ void AI::reset()
  */
 void AI::update()
 {
+	AIGroup::gxCompactAll();	// groupVec: close up groups' null slots while no group walk is running
+
 	// Do pathfinding.
 	m_pathfinder->processPathfindQueue();
 

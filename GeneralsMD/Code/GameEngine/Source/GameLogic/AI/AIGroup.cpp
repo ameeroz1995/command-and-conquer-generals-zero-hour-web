@@ -81,6 +81,7 @@ AIGroup::AIGroup()
 	m_id = TheAI->getNextGroupID();
 	m_memberListSize = 0;
 	m_memberList.clear();
+	m_memberList.gxSetVec(gxAiListOn(GXAL_GROUP_VEC));	// groupVec (ninth word bit 21), fixed for this group's life
 	//DEBUG_LOG(( "AIGroup #%d created", m_id ));
 }
 
@@ -94,7 +95,7 @@ AIGroup::~AIGroup()
 
 #if RETAIL_COMPATIBLE_AIGROUP
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); /* empty */ )
 	{
 		Object *member = *i;
@@ -114,11 +115,59 @@ AIGroup::~AIGroup()
 	removeAll();
 
 #endif
+	gxDropPending();	// groupVec: not in the compaction list any more
 
 	deleteInstance(m_groundPath);
 	m_groundPath = nullptr;
 
 	//DEBUG_LOG(( "AIGroup #%d destroyed", m_id ));
+}
+
+// groupVec: groups with null slots, closed up at the start of AI::update
+static std::vector<AIGroup *> s_gxPendingGroups;
+
+void AIGroup::gxNotePending()
+{
+	if (!m_gxPending && m_memberList.gxHasHoles())
+	{
+		m_gxPending = true;
+		s_gxPendingGroups.push_back(this);
+	}
+}
+
+void AIGroup::gxDropPending()
+{
+	if (!m_gxPending)
+		return;
+	m_gxPending = false;
+	for (size_t k = 0; k < s_gxPendingGroups.size(); ++k)
+		if (s_gxPendingGroups[k] == this) { s_gxPendingGroups.erase(s_gxPendingGroups.begin() + k); break; }
+}
+
+void AIGroup::gxCompact()
+{
+	std::vector<Object *> &v = m_memberList.gxVec();
+	size_t k = 0;
+	for (size_t j = 0; j < v.size(); ++j)
+	{
+		Object *o = v[j];
+		if (!o)
+			continue;
+		if (o->m_gxGroupOf == this)
+			o->m_gxGroupIt = GxMemberList::iterator(&m_memberList, k);	// fastRemove: its slot moved (the last one wins, as add() stores the newest)
+		v[k++] = o;
+	}
+	v.resize(k);
+}
+
+void AIGroup::gxCompactAll()
+{
+	for (size_t k = 0; k < s_gxPendingGroups.size(); ++k)
+	{
+		s_gxPendingGroups[k]->m_gxPending = false;
+		s_gxPendingGroups[k]->gxCompact();
+	}
+	s_gxPendingGroups.clear();
 }
 
 /**
@@ -135,7 +184,7 @@ UnsignedInt AIGroup::getID()
 const VecObjectID& AIGroup::getAllIDs() const
 {
 	m_lastRequestedIDList.clear();
-	for (std::list<Object *>::const_iterator cit = m_memberList.begin(); cit != m_memberList.end(); ++cit)
+	for (GxMemberList::iterator cit = m_memberList.begin(); cit != m_memberList.end(); ++cit)
 	{
 		if ((*cit) == nullptr)
 			continue;
@@ -163,7 +212,7 @@ Real AIGroup::getSpeed()
  */
 Bool AIGroup::isMember( Object *obj )
 {
-	std::list<Object *>::iterator i = std::find( m_memberList.begin(), m_memberList.end(), obj );
+	GxMemberList::iterator i = std::find( m_memberList.begin(), m_memberList.end(), obj );
 
 	if (i == m_memberList.end())
 		return false;
@@ -202,7 +251,7 @@ void AIGroup::add( Object *obj )
 	++m_memberListSize;
 //	DEBUG_LOG(("***AIGROUP %x has size %u now.", this, m_memberListSize));
 
-	std::list<Object *>::iterator gxNode = --m_memberList.end();
+	GxMemberList::iterator gxNode = --m_memberList.end();
 	obj->enterGroup( this );
 	obj->m_gxGroupOf = this;	// fastRemove: remember the node (after enterGroup, which may remove an older one)
 	obj->m_gxGroupIt = gxNode;
@@ -222,7 +271,7 @@ Bool AIGroup::remove( Object *obj )
 #endif
 
 //	DEBUG_LOG(("***AIGROUP %x is removing Object %x (%s).", this, obj, obj->getTemplate()->getName().str()));
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	if (gxSweepOn(GXSW_FAST_REMOVE) && obj->m_gxGroupOf == this)
 		i = obj->m_gxGroupIt;	// fastRemove: the node add() stored (the first occurrence: an object is in a list once)
 	else
@@ -236,6 +285,7 @@ Bool AIGroup::remove( Object *obj )
 
 	// remove it
 	m_memberList.erase( i );
+	if (m_memberList.gxIsVec()) gxNotePending();	// groupVec: a null slot to close up later
 	--m_memberListSize;
 //	DEBUG_LOG(("***AIGROUP %x has size %u now.", this, m_memberListSize));
 
@@ -266,8 +316,27 @@ void AIGroup::removeAll()
 	AIGroupPtr refThis = AIGroupPtr::Create_AddRef(this);
 #endif
 
+	if (m_memberList.gxIsVec())
+	{
+		// groupVec: take the members out, leave null slots (a walk of this group may be on the stack)
+		std::vector<Object *> members;
+		members.reserve(m_memberListSize);
+		for (GxMemberList::iterator g = m_memberList.begin(); g != m_memberList.end(); ++g)
+			members.push_back(*g);
+		m_memberList.gxNullAll();
+		gxNotePending();
+		m_memberListSize = 0;
+		for (size_t g = 0; g < members.size(); ++g)
+			if (members[g] && members[g]->m_gxGroupOf == this) members[g]->m_gxGroupOf = nullptr;	// fastRemove
+		for (size_t g = 0; g < members.size(); ++g)
+			if (members[g])
+				members[g]->leaveGroup();
+		m_dirty = true;
+		return;
+	}
+
 	std::list<Object *> memberList;
-	memberList.swap(m_memberList);
+	memberList.swap(m_memberList.gxList());
 	m_memberListSize = 0;
 	for (std::list<Object *>::iterator g = memberList.begin(); g != memberList.end(); ++g)
 		if (*g && (*g)->m_gxGroupOf == this) (*g)->m_gxGroupOf = nullptr;	// fastRemove: their nodes left this list
@@ -288,7 +357,7 @@ void AIGroup::removeAll()
  */
 Bool AIGroup::containsAnyObjectsNotOwnedByPlayer( const Player *ownerPlayer )
 {
-	ListObjectPtrIt it;
+	GxMemberList::iterator it;
 
 	for (it = m_memberList.begin(); it != m_memberList.end(); ++it) {
 		Object *obj = (*it);
@@ -309,7 +378,7 @@ Bool AIGroup::containsAnyObjectsNotOwnedByPlayer( const Player *ownerPlayer )
  */
 Bool AIGroup::removeAnyObjectsNotOwnedByPlayer( const Player *ownerPlayer )
 {
-	ListObjectPtrIt it;
+	GxMemberList::iterator it;
 
 	for (it = m_memberList.begin(); it != m_memberList.end(); /* empty */) {
 		Object *obj = (*it);
@@ -344,7 +413,7 @@ Bool AIGroup::getCenter( Coord3D *center )
 	center->y = 0.0f;
 	center->z = 0.0f;
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		if( (*i)->isDisabledByType( DISABLED_HELD) )
@@ -403,7 +472,7 @@ Bool AIGroup::getMinMaxAndCenter( Coord2D *min, Coord2D *max, Coord3D *center )
 	center->y = 0.0f;
 	center->z = 0.0f;
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	FormationID id= NO_FORMATION_ID;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
@@ -464,7 +533,7 @@ void AIGroup::recompute()
 
 	m_speed = 9999999999.9f;
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		// don't consider immobile things for leadership
@@ -583,7 +652,7 @@ Bool AIGroup::friend_computeGroundPath( const Coord3D *pos, CommandSourceType cm
 	if (m_dirty)
 		recompute();
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	// compute current centroid of the team
 	Coord3D center;
 	Coord2D min;
@@ -799,7 +868,7 @@ Bool AIGroup::friend_moveInfantryToPos( const Coord3D *pos, CommandSourceType cm
 	MemoryPoolObjectHolder iterHolder2;
 	SimpleObjectIterator *iter2 = newInstance(SimpleObjectIterator);
 	iterHolder2.hold(iter2);
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	PlayerType controllingPlayerType = PLAYER_COMPUTER;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
@@ -1136,7 +1205,7 @@ void AIGroup::friend_moveFormationToPos( const Coord3D *pos, CommandSourceType c
 
 
 	// Move.
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		if ((*i)->isDisabledByType( DISABLED_HELD ) )
@@ -1274,7 +1343,7 @@ Bool AIGroup::friend_moveVehicleToPos( const Coord3D *pos, CommandSourceType cmd
 	SimpleObjectIterator *iter2 = newInstance(SimpleObjectIterator);
 	iterHolder2.hold(iter2);
 	PlayerType controllingPlayerType = PLAYER_COMPUTER;
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		if ((*i)->isDisabledByType( DISABLED_HELD ) )
@@ -1605,7 +1674,7 @@ void clampWaypointPosition( Coord3D &position, Int margin )
 /**
  * Move to given position(s)
  */
-static void gxShareGroupRoute( std::list<Object *> &members, const Coord3D *pos );
+static void gxShareGroupRoute( GxMemberList &members, const Coord3D *pos );
 
 void AIGroup::groupMoveToPosition( const Coord3D *p_posIn, Bool addWaypoint, CommandSourceType cmdSource )
 {
@@ -1641,7 +1710,7 @@ void AIGroup::groupMoveToPosition( const Coord3D *p_posIn, Bool addWaypoint, Com
 	if (m_dirty)
 		recompute();
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	if( !isFormation && cmdSource == CMD_FROM_PLAYER && TheGlobalData->m_groupMoveClickToGatherFactor > 0.0f )
 	{
 		ScaleRect2D( &min, &max, TheGlobalData->m_groupMoveClickToGatherFactor );
@@ -1826,7 +1895,7 @@ void AIGroup::groupScatter( CommandSourceType cmdSource )
 	if (m_dirty)
 		recompute();
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	// compute current centroid of the team
 	Coord3D center;
 	Coord2D min;
@@ -1936,7 +2005,7 @@ void AIGroup::groupTightenToPosition( const Coord3D *pos, Bool addWaypoint, Comm
 	SimpleObjectIterator *iter = newInstance(SimpleObjectIterator);
 	iterHolder.hold(iter);
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )	{
 		Real dx, dy;
 		Coord3D unitPos = *((*i)->getPosition());
@@ -2004,7 +2073,7 @@ void AIGroup::groupTightenToPosition( const Coord3D *pos, Bool addWaypoint, Comm
  */
 void AIGroup::groupFollowWaypointPath( const Waypoint *way, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2020,7 +2089,7 @@ void AIGroup::groupFollowWaypointPath( const Waypoint *way, CommandSourceType cm
  */
 void AIGroup::groupFollowWaypointPathExact( const Waypoint *way, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2036,7 +2105,7 @@ void AIGroup::groupFollowWaypointPathExact( const Waypoint *way, CommandSourceTy
  */
 void AIGroup::groupMoveToAndEvacuate( const Coord3D *pos, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2053,7 +2122,7 @@ void AIGroup::groupMoveToAndEvacuate( const Coord3D *pos, CommandSourceType cmdS
  */
 void AIGroup::groupMoveToAndEvacuateAndExit( const Coord3D *pos, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2069,7 +2138,7 @@ void AIGroup::groupMoveToAndEvacuateAndExit( const Coord3D *pos, CommandSourceTy
  */
 void AIGroup::groupFollowWaypointPathAsTeam( const Waypoint *way, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2085,7 +2154,7 @@ void AIGroup::groupFollowWaypointPathAsTeam( const Waypoint *way, CommandSourceT
  */
 void AIGroup::groupFollowWaypointPathAsTeamExact( const Waypoint *way, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2115,7 +2184,7 @@ void makeMemberStop( Object *obj, void* userData )
  */
 void AIGroup::groupIdle(CommandSourceType cmdSource)
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *obj = *i;
@@ -2194,7 +2263,7 @@ void AIGroup::groupAttackObjectPrivate( Bool forced, Object *victim, Int maxShot
 	SimpleObjectIterator *iter = newInstance(SimpleObjectIterator);
 	iterHolder.hold(iter);
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )	{
 		Real dx, dy;
 		Coord3D unitPos = *((*i)->getPosition());
@@ -2272,7 +2341,7 @@ void AIGroup::groupAttackTeam( const Team *team, Int maxShotsToFire, CommandSour
 		// Hard to kill em if they're already dead.  jba
 		return;
 	}
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2293,7 +2362,7 @@ void AIGroup::groupAttackPosition( const Coord3D *pos, Int maxShotsToFire, Comma
 	{
 		attackPos = *pos;
 	}
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		if( !pos )
@@ -2479,7 +2548,7 @@ static void gxShareClassRoute( const std::vector<Object *> &members, const Coord
 	}
 }
 
-static void gxShareGroupRoute( std::list<Object *> &members, const Coord3D *pos )
+static void gxShareGroupRoute( GxMemberList &members, const Coord3D *pos )
 {
 	extern bool gxMatchRule(unsigned int rule);
 	if (!gxMatchRule(1024 /* GXRULE_GROUP_ROUTE */))
@@ -2502,7 +2571,7 @@ static void gxShareGroupRoute( std::list<Object *> &members, const Coord3D *pos 
 void AIGroup::groupAttackMoveToPosition( const Coord3D *pos, Int maxShotsToFire, CommandSourceType cmdSource )
 {
 	gxShareGroupRoute(m_memberList, pos);
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2521,7 +2590,7 @@ void AIGroup::groupAttackMoveToPosition( const Coord3D *pos, Int maxShotsToFire,
  */
 void AIGroup::groupHunt( CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2538,7 +2607,7 @@ void AIGroup::groupHunt( CommandSourceType cmdSource )
  */
 void AIGroup::groupRepair( Object *obj, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2554,7 +2623,7 @@ void AIGroup::groupRepair( Object *obj, CommandSourceType cmdSource )
 	*/
 void AIGroup::groupResumeConstruction( Object *obj, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2570,7 +2639,7 @@ void AIGroup::groupResumeConstruction( Object *obj, CommandSourceType cmdSource 
  */
 void AIGroup::groupGetHealed( Object *healDepot, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2586,7 +2655,7 @@ void AIGroup::groupGetHealed( Object *healDepot, CommandSourceType cmdSource )
  */
 void AIGroup::groupGetRepaired( Object *repairDepot, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2602,7 +2671,7 @@ void AIGroup::groupGetRepaired( Object *repairDepot, CommandSourceType cmdSource
  */
 void AIGroup::groupEnter( Object *obj, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2618,7 +2687,7 @@ void AIGroup::groupEnter( Object *obj, CommandSourceType cmdSource )
  */
 void AIGroup::groupDock( Object *obj, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2634,7 +2703,7 @@ void AIGroup::groupDock( Object *obj, CommandSourceType cmdSource )
  */
 void AIGroup::groupExit( Object *objectToExit,  CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2650,7 +2719,7 @@ void AIGroup::groupExit( Object *objectToExit,  CommandSourceType cmdSource )
  */
 void AIGroup::groupEvacuate( CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2688,7 +2757,7 @@ void AIGroup::groupEvacuate( CommandSourceType cmdSource )
 	*/
 void AIGroup::groupExecuteRailedTransport( CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
@@ -2704,7 +2773,7 @@ void AIGroup::groupExecuteRailedTransport( CommandSourceType cmdSource )
 ///< life altering state change, if this AI can do it
 void AIGroup::groupGoProne( const DamageInfo *damageInfo, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2724,7 +2793,7 @@ void AIGroup::groupGuardPosition( const Coord3D *pos, GuardMode guardMode, Comma
 		return;
 	}
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2744,7 +2813,7 @@ void AIGroup::groupGuardObject( Object *objToGuard, GuardMode guardMode, Command
 		return;
 	}
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2764,7 +2833,7 @@ void AIGroup::groupGuardArea( const PolygonTrigger *areaToGuard, GuardMode guard
 		return;
 	}
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2784,7 +2853,7 @@ void AIGroup::groupAttackArea( const PolygonTrigger *areaToGuard, CommandSourceT
 		return;
 	}
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2797,7 +2866,7 @@ void AIGroup::groupAttackArea( const PolygonTrigger *areaToGuard, CommandSourceT
 
 void AIGroup::groupHackInternet( CommandSourceType cmdSource )				///< Begin hacking the internet for free cash from the heavens.
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2815,7 +2884,7 @@ void AIGroup::groupCreateFormation( CommandSourceType cmdSource )				///< Create
 	Coord2D min;
 	Coord2D max;
 	Bool isFormation = getMinMaxAndCenter( &min, &max, &center );
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	FormationID id = TheAI->getNextFormationID();
 
 	Int count = 0;
@@ -2857,7 +2926,7 @@ void AIGroup::groupCreateFormation( CommandSourceType cmdSource )				///< Create
 void AIGroup::groupDoSpecialPower( UnsignedInt specialPowerID, UnsignedInt commandOptions )
 {
 	//This is the no target, no position version.
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		//Special powers do a lot of different things, but the top level stuff doesn't use
@@ -2897,7 +2966,7 @@ void AIGroup::groupDoSpecialPowerAtLocation( UnsignedInt specialPowerID, const C
 
 
 	//This one requires a position
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); )
 	{
 		//Special powers do a lot of different things, but the top level stuff doesn't use
@@ -2944,7 +3013,7 @@ void AIGroup::groupDoSpecialPowerAtLocation( UnsignedInt specialPowerID, const C
 void AIGroup::groupDoSpecialPowerAtObject( UnsignedInt specialPowerID, Object *target, UnsignedInt commandOptions )
 {
 	//This one requires a target
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		//Special powers do a lot of different things, but the top level stuff doesn't use
@@ -2979,7 +3048,7 @@ void AIGroup::groupDoSpecialPowerAtObject( UnsignedInt specialPowerID, Object *t
 void AIGroup::groupSurrender( const Object *objWeSurrenderedTo, Bool surrender, CommandSourceType cmdSource )
 {
 	//This is currently only activated via test key
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -2994,7 +3063,7 @@ void AIGroup::groupSurrender( const Object *objWeSurrenderedTo, Bool surrender, 
 void AIGroup::groupCheer( CommandSourceType cmdSource )
 {
 	//This is currently only activated via test key
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *object = (*i);
@@ -3014,7 +3083,7 @@ void AIGroup::groupSell( CommandSourceType cmdSource )
 	AIGroupPtr refThis = AIGroupPtr::Create_AddRef(this);
 #endif
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	std::vector<Object *> groupObjectsCopy;
 	groupObjectsCopy.reserve(m_memberListSize);
 
@@ -3037,7 +3106,7 @@ void AIGroup::groupSell( CommandSourceType cmdSource )
 	*/
 void AIGroup::groupToggleOvercharge( CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	Object *obj;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
@@ -3066,7 +3135,7 @@ void AIGroup::groupToggleOvercharge( CommandSourceType cmdSource )
 	*/
 void AIGroup::groupPickUpPrisoner( Object *prisoner, enum CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	Object *obj;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
@@ -3090,7 +3159,7 @@ void AIGroup::groupPickUpPrisoner( Object *prisoner, enum CommandSourceType cmdS
 	*/
 void AIGroup::groupReturnToPrison( Object *prison, enum CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	Object *obj;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
@@ -3112,7 +3181,7 @@ void AIGroup::groupReturnToPrison( Object *prison, enum CommandSourceType cmdSou
 	*/
 void AIGroup::groupCombatDrop( Object *target, const Coord3D &pos, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	Object *obj;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
@@ -3136,7 +3205,7 @@ void AIGroup::groupCombatDrop( Object *target, const Coord3D &pos, CommandSource
 //-------------------------------------------------------------------------------------
 void AIGroup::groupDoCommandButton( const CommandButton *commandButton, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	Object *source;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
@@ -3156,7 +3225,7 @@ void AIGroup::groupDoCommandButton( const CommandButton *commandButton, CommandS
 //-------------------------------------------------------------------------------------
 void AIGroup::groupDoCommandButtonAtPosition( const CommandButton *commandButton, const Coord3D *pos, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	Object *source;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
@@ -3175,7 +3244,7 @@ void AIGroup::groupDoCommandButtonAtPosition( const CommandButton *commandButton
 //-------------------------------------------------------------------------------------
 void AIGroup::groupDoCommandButtonUsingWaypoints( const CommandButton *commandButton, const Waypoint *way, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	Object *source;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
@@ -3194,7 +3263,7 @@ void AIGroup::groupDoCommandButtonUsingWaypoints( const CommandButton *commandBu
 //-------------------------------------------------------------------------------------
 void AIGroup::groupDoCommandButtonAtObject( const CommandButton *commandButton, Object *obj, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	Object *source;
 
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
@@ -3213,7 +3282,7 @@ void AIGroup::groupDoCommandButtonAtObject( const CommandButton *commandButton, 
  */
 void AIGroup::setAttitude( AttitudeType tude )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
@@ -3234,7 +3303,7 @@ AttitudeType AIGroup::getAttitude() const
 
 void AIGroup::setMineClearingDetail( Bool set )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		if (set)
@@ -3247,7 +3316,7 @@ void AIGroup::setMineClearingDetail( Bool set )
 Bool AIGroup::setWeaponLockForGroup( WeaponSlotType weaponSlot, WeaponLockType lockType )
 {
 	Bool any = false;
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		if ((*i)->setWeaponLock( weaponSlot, lockType ))
@@ -3258,7 +3327,7 @@ Bool AIGroup::setWeaponLockForGroup( WeaponSlotType weaponSlot, WeaponLockType l
 
 void AIGroup::releaseWeaponLockForGroup(WeaponLockType lockType)
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		(*i)->releaseWeaponLock(lockType);
@@ -3270,7 +3339,7 @@ void AIGroup::releaseWeaponLockForGroup(WeaponLockType lockType)
 //that unit.
 void AIGroup::setWeaponSetFlag( WeaponSetType wst )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *obj = (*i);
@@ -3292,7 +3361,7 @@ void AIGroup::queueUpgrade( const UpgradeTemplate *upgrade )
 	if (!upgrade)
 		return;
 
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *thisMember = (*i);
@@ -3332,7 +3401,7 @@ void AIGroup::queueUpgrade( const UpgradeTemplate *upgrade )
 Bool AIGroup::isIdle() const
 {
 	Bool isIdle = true;
-	std::list<Object *>::const_iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *obj = *i;
@@ -3363,7 +3432,7 @@ Bool AIGroup::isIdle() const
 Bool AIGroup::isBusy() const
 {
 	Bool isBusy = true;
-	std::list<Object *>::const_iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *obj = *i;
@@ -3397,7 +3466,7 @@ Bool AIGroup::isBusy() const
 Bool AIGroup::isGroupAiDead() const
 {
 	Bool isDead = true;
-	std::list<Object *>::const_iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *obj = *i;
@@ -3415,7 +3484,7 @@ Bool AIGroup::isGroupAiDead() const
 //------------------------------------------------------------------------------------------------------------
 Object *AIGroup::getSpecialPowerSourceObject( UnsignedInt specialPowerID )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	const SpecialPowerTemplate *spTemplate = TheSpecialPowerStore->findSpecialPowerTemplateByID( specialPowerID );
 	if( spTemplate )
 	{
@@ -3434,7 +3503,7 @@ Object *AIGroup::getSpecialPowerSourceObject( UnsignedInt specialPowerID )
 //------------------------------------------------------------------------------------------------------------
 Object *AIGroup::getCommandButtonSourceObject( GUICommandType type )
 {
-	std::list<Object *>::iterator it;
+	GxMemberList::iterator it;
 
 	for( it = m_memberList.begin(); it != m_memberList.end(); ++it )
 	{
@@ -3464,7 +3533,7 @@ Object *AIGroup::getCommandButtonSourceObject( GUICommandType type )
 //------------------------------------------------------------------------------------------------------------
 void AIGroup::groupSetEmoticon( const AsciiString &name, Int duration )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *object = (*i);
@@ -3479,7 +3548,7 @@ void AIGroup::groupSetEmoticon( const AsciiString &name, Int duration )
 //-----------------------------------------------------------------------------
 void AIGroup::groupOverrideSpecialPowerDestination( SpecialPowerType spType, const Coord3D *loc, CommandSourceType cmdSource )
 {
-	std::list<Object *>::iterator i;
+	GxMemberList::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
 		Object *object = (*i);
@@ -3498,7 +3567,7 @@ void AIGroup::groupOverrideSpecialPowerDestination( SpecialPowerType spType, con
 void AIGroup::crc( Xfer *xfer )
 {
 	ObjectID id = INVALID_ID;
-	for (std::list<Object *>::iterator it = m_memberList.begin(); it != m_memberList.end(); ++it)
+	for (GxMemberList::iterator it = m_memberList.begin(); it != m_memberList.end(); ++it)
 	{
 		if (*it)
 			id = (*it)->getID();

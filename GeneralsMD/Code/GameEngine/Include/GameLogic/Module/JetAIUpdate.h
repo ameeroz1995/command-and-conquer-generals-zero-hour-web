@@ -28,6 +28,7 @@
 #pragma once
 
 #include "Common/GxComponentPool.h"
+#include "Common/GxAiLists.h"
 #include "Common/STLTypedefs.h"
 #include "Common/GameMemory.h"
 #include "GameLogic/AIStateMachine.h"
@@ -159,6 +160,8 @@ private:
 	};
 
 	std::list<ObjectID>			m_targetedBy;					///< object(s) currently targeting us, if any
+	GxSmallVec<ObjectID, 4>	m_gxTargetedBy;				///< web port (jetTargeters, ninth word bit 19): the same list inline, same order
+	Bool										m_gxTbVec = false;		///< jetTargeters, read when this AI is made
 
 	void getProducerLocation();
 	void buildLockonDrawableIfNecessary();
