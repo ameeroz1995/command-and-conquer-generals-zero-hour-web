@@ -5505,3 +5505,7 @@ Level within noise. batchScan on is timed once query's pass lands.
   combat-ss1.rep (new: recorded with snapshot + splashSnap, Twilight Flame 7 AIs, 12003 frames; in
   AI_SCRIPT_REPLAYS) matches on mt. Timing (snapshot on in both arms) off 73.4, 69.1 / on 71.7, 69.7: no gain alone;
   it lets the splash search run beside the systems that write positions.
+- Snapshot default back to OFF here too (collide df7c876: the automatic default crashed the battle with storePairs +
+  physBulk + physSimd). df7c876 itself was not picked: it builds on collide's pairJobs / physJobs, which this branch
+  does not have; only its gles3_wrapper / web_shell default lines were taken. Referee (mt) matches on combat-p11d; a
+  battle runs to the end with snapshot off. splashSnap tests turn the snapshot on explicitly.
