@@ -5426,3 +5426,10 @@ Level within noise. batchScan on is timed once query's pass lands.
   the jobs are shorter than a futex wake; real kernels are bigger. Max dispatch up to 1.3 ms seen once: watch it.
 - Exact (mt): referee 9000 and merge8-ai7 36004 match, GXVERIFY 0 mismatches. GXJOBS line is printed with GXTIMEEND
   (in the lane's edge log; the bench result doesn't pick it up yet).
+
+## snapshot default back OFF (2026-11-29, collide): crash with storePairs + physBulk + physSimd
+- Battle (bench_run, tickTiming) with snapshot + storePairs + physBulk + physSimd: the game thread dies in the strikes
+  phase with "RuntimeError: null function" (soa-45, soa-46, soa-47, soa-49 alike); the bench then waits forever. The
+  same with snapshot off is clean (soa-49), as are storePairs alone and physBulk + physSimd alone. The job switches
+  (pairJobs / physJobs) were not the cause: the crash shows with them off and with jobSystem off.
+- The automatic default (on when cross-origin isolated, 4+ cores) is withdrawn: snapshot is off until the crash is found.

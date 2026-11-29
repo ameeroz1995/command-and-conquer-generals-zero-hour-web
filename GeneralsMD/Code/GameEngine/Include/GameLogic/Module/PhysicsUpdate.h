@@ -304,6 +304,7 @@ private:
 	/// the current velocity, in the unit store (web port, round 4)
 	GxVec3Ref gxVel() const;
 	GxVec3Ref gxAccel() const;
+	static void gxIntegrateJob(void *due, int begin, int end, int chunkIndex);	///< physJobs: gxParallelFor kernel
 	static void gxIntegrateColumns(const UnsignedInt *due, Int begin, Int end);	///< kernel (thread-safe over disjoint ranges)	///< web port (round 5): the acceleration lives in the store's ax/ay/az columns
 
 	void setFlag(PhysicsFlagsType f, Bool set) { if (set) m_gxPhysicsBehavior->m_flags |= f; else m_gxPhysicsBehavior->m_flags &= ~f; }

@@ -4006,7 +4006,11 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 		for (Int c = 0; c < nChunks; ++c)
 			if (s_outs[c].v.size() < 1024) s_outs[c].v.resize(1024);
 		if (GLES3_Page_Switches10() & 4)	// pairJobs: the chunks on the job system (workers + this thread)
+		{
+			static Bool s_gxSaid = FALSE;
+			if (!s_gxSaid && nChunks > 1) { s_gxSaid = TRUE; printf("GXJOBS pairJobs first parallel call: %d seekers, %d workers, frame %u\n", (int)in.n, gxJobWorkers(), TheGameLogic->getFrame()); }
 			gxParallelFor(gxPairJob, &in, in.n, GX_PAIR_CHUNK);
+		}
 		else
 			for (Int c = 0; c < nChunks; ++c)
 				gxPairJob(&in, c * GX_PAIR_CHUNK, min(in.n, (c + 1) * GX_PAIR_CHUNK), c);
