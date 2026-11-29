@@ -173,6 +173,7 @@ public:
 	// a unit made during this tick has none (its readers use the live columns). Declared readers
 	// (GxSnapshot.h) read these instead of the live columns, so they can run while the live ones change.
 	GxCol<float>						sx, sy, sz, sradius;
+	GxCol<float>						ssphere;	///< combat: the bounding sphere one tick behind (splash reader, GXSNAP_COMBAT_SPLASH)
 	GxCol<int>							scell;
 	int snapCount() const { return m_snapN; }
 	void snapshotTake();								///< tick end: live -> snapshot, every slot
@@ -181,6 +182,7 @@ public:
 	float snapY(int s) const { return s < m_snapN ? sy[s] : y[s]; }
 	float snapZ(int s) const { return s < m_snapN ? sz[s] : z[s]; }
 	float snapRadius(int s) const { return s < m_snapN ? sradius[s] : radius[s]; }
+	float snapSphere(int s) const { return s < m_snapN ? ssphere[s] : sphere[s]; }
 	int snapCell(int s) const { return s < m_snapN ? scell[s] : cell[s]; }
 	void gxXfSync(int s) { if (!gxXfColumnsOn()) return; const Matrix3D &m = xf[s]; for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) xfm[r * 4 + c][s] = m[r][c]; }
 

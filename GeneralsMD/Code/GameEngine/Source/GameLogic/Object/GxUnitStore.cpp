@@ -212,13 +212,14 @@ void GxUnitStore::snapshotTake()
 	if ((int)sx.size() < n)
 	{
 		sx.resize(x.capacity() > (size_t)n ? x.capacity() : n); sy.resize(sx.size()); sz.resize(sx.size());
-		sradius.resize(sx.size()); scell.resize(sx.size());
+		sradius.resize(sx.size()); scell.resize(sx.size()); ssphere.resize(sx.size());
 	}
 	if (n > 0)
 	{
 		memcpy(sx.data(), x.data(), n * sizeof(float)); memcpy(sy.data(), y.data(), n * sizeof(float));
 		memcpy(sz.data(), z.data(), n * sizeof(float)); memcpy(sradius.data(), radius.data(), n * sizeof(float));
 		memcpy(scell.data(), cell.data(), n * sizeof(int));
+		memcpy(ssphere.data(), sphere.data(), n * sizeof(float));
 	}
 	m_snapN = n;
 }
@@ -262,7 +263,7 @@ void GxUnitStore::compact()
 			while (n < (int)order.size() && order[n] < m_snapN)
 			{
 				const int f = order[n];
-				if (f != n) { sx[n] = sx[f]; sy[n] = sy[f]; sz[n] = sz[f]; sradius[n] = sradius[f]; scell[n] = scell[f]; }
+				if (f != n) { sx[n] = sx[f]; sy[n] = sy[f]; sz[n] = sz[f]; sradius[n] = sradius[f]; scell[n] = scell[f]; ssphere[n] = ssphere[f]; }
 				++n;
 			}
 			m_snapN = n;

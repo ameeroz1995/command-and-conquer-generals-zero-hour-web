@@ -49,6 +49,7 @@ enum GxMatchRule2
 	GXRULE2_SNAPSHOT      = 8,	///< snapshot (collide, phase 11): declared readers see the unit store's geometry one tick behind (Common/GxSnapshot.h)
 	GXRULE2_MISSILE_ROWS  = 512,	///< missileRows (combat): plain missiles (MissileAIUpdate templates) fly as rows, not objects: no object ID, update, physics or drawable; one pass a tick after the update queue; collision by bounding sphere + geometry test; PDL, splash and jamming reach the rows; a hidden stand-in object per template and player is the detonation source (GxMissileRows.cpp)
 	GXRULE2_EFFECT_ROWS   = 1024,	///< effectRows (combat): damage fields (poison / radiation / fire) and countermeasure flares are rows, not objects; fields fire from a hidden stand-in per template and player, splash and cleanup scans reach them; flares get IDs no object uses and still decoy missiles (GxEffectRows.cpp)
+	GXRULE2_SPLASH_SNAP   = 2048,	///< splashSnap (combat, phase 11; with snapshot): the splash victim search reads the snapshot (other units one tick behind) and takes victims in object-ID order (PartitionManager.cpp gxSplashSearch)
 };
 
 unsigned int gxLocalMatchRules();		///< the rules the local Settings switches ask for

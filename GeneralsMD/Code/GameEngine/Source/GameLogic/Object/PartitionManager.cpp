@@ -6331,6 +6331,49 @@ SimpleObjectIterator *PartitionManager::gxSplashSearch(const Coord3D *pos, Real 
 	near.clear();
 	const float px = pos->x, py = pos->y, reach = maxDist + 2.0f;
 	Int s = 0;
+
+	// match rule splashSnap (rule word 2 bit 11, with snapshot; reader GXSNAP_COMBAT_SPLASH): the other units as they
+	// were at the end of the last tick. Cull on the snapshot x / y / sphere (units made this tick: live), measure
+	// from the snapshot position, take the hits in slot (= object-ID) order: no cell walk, no sort.
+	//   reads: store obj, sx / sy / sz / ssphere [0, snapCount), x / y / z / sphere above it, each hit's geometry
+	//   writes: near / hits (this call's scratch) and the iterator it returns
+	if (gxSnapReads(GXSNAP_COMBAT_SPLASH) && gxMatchRule2(GXRULE2_SPLASH_SNAP))
+	{
+		const Int sn = minInt(S.snapCount(), n);
+		near.resize(n + 8);
+		Int c = gxSplashNearFlat(S.sx.data(), S.sy.data(), S.ssphere.data(), sn, px, py, reach, near.data());
+		if (sn < n)
+		{
+			const Int c2 = gxSplashNearFlat(S.x.data() + sn, S.y.data() + sn, S.sphere.data() + sn, n - sn, px, py, reach, near.data() + c);
+			for (Int i = c; i < c + c2; ++i)
+				near[i] += sn;
+			c += c2;
+		}
+		near.resize(c);
+		gxCount(GXC_SPLASH_SCANNED, n);	// tickTiming
+		gxCount(GXC_SPLASH_NEAR, near.size());
+		DistCalcProc distProc = theDistCalcProcs[dc];
+		const Real maxDistSqr = maxDist * maxDist;
+		MemoryPoolObjectHolder iterHolder;
+		SimpleObjectIterator *iter = SimpleObjectIterator::gxNew();
+		iterHolder.hold(iter);
+		for (size_t i = 0; i < near.size(); ++i)
+		{
+			const Int k = near[i];
+			Object *o = S.obj[k];
+			if (!o || !o->friend_getPartitionData())
+				continue;
+			const Coord3D at = { S.snapX(k), S.snapY(k), S.snapZ(k) };
+			Real d2;
+			Coord3D v;
+			if (!(*distProc)(pos, nullptr, &at, o, d2, v, maxDistSqr))
+				continue;
+			iter->insert(o, d2);
+		}
+		iter->sort(ITER_FASTEST);
+		iterHolder.release();
+		return iter;
+	}
 	if (GLES3_Page_Switches7() & 256)
 	{	// splashFlat (seventh word bit 8): the same tests as below, as one straight-line function
 		near.resize(n + 8);

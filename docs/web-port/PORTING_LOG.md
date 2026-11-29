@@ -5490,3 +5490,18 @@ Level within noise. batchScan on is timed once query's pass lands.
   so these differences are the game's, not the copy's. Frames over 100 ms 5/4 -> 6/1, 3/1 vs 5/2.
 - Default as specified: on when crossOriginIsolated and hardwareConcurrency >= 4 (Settings def and the page word
   when the key is unset). Parallel gain: to measure once query's job-system core lands.
+
+## Phase 11 (combat): 6-core re-timing, splash snapshot reader
+- Exclusive timing (all 3 slots, 6 cores; jobSystem on in both arms; off/on/on/off; load 2.6-13.7), work-ms sums:
+  jobWeaponStatus off 86.8, 69.0 / on 87.4, 81.8; jobReload (with weaponReload) off 68.7, 61.9 / on 63.7, 65.5.
+  No gain that stands out of the load swings for either (both kernels are small: a few thousand rows a tick).
+  Defaults kept: jobWeaponStatus ON (the 2-core pairs were -4.3% / -6.2%), jobReload OFF.
+- Collide's snapshot (96a533b, a9dbeb9) cherry-picked here (main's call; merge10 reconciles). Combat adds a snapshot
+  sphere column (GxUnitStore ssphere / snapSphere, copied in snapshotTake, moved by compact) and reader
+  GXSNAP_COMBAT_SPLASH (GxSnapshot.h; X | Y | Z | SPHERE). Agreed with collide by message + shared notes.
+- splashSnap (tenth word bit 14 -> rule word 2 bit 11, OFF, match rule, with snapshot): gxSplashSearch culls and
+  measures the other units on the snapshot (units made this tick: live) and takes the hits in slot (object-ID)
+  order, without the cell walk or the sort. Gates p11c mt: referee.rep, merge8-ai7.rep, combat-er1.rep match;
+  combat-ss1.rep (new: recorded with snapshot + splashSnap, Twilight Flame 7 AIs, 12003 frames; in
+  AI_SCRIPT_REPLAYS) matches on mt. Timing (snapshot on in both arms) off 73.4, 69.1 / on 71.7, 69.7: no gain alone;
+  it lets the splash search run beside the systems that write positions.
