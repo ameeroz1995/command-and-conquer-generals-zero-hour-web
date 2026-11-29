@@ -468,7 +468,7 @@ void GLES3_Begin_Scene() {
         double sc = EM_ASM_DOUBLE({ Module.gxFps = $0; Module.gxWorkMs = $1; Module.gxGCHits = $2; Module.gxGCCaptures = $3; Module.gxGCPlain = $4; Module.gxGCSlides = $5; Module.gxGCWhy = $6; return Module.gxRenderScale || 1; }, fps, gx_work_ms_1s, gx_gc_hits, gx_gc_captures, gx_gc_plain, gx_gc_slides, gx_gc_why);
         g_PageSwitches2 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
-                 | (o.sleepyKeys === false ? 0 : 2)   // bit 1: update queue keeps each wake-up time next to its entry (GameLogic.cpp)
+                 return 0 | (o.sleepyKeys === false ? 0 : 2)   // bit 1: update queue keeps each wake-up time next to its entry (GameLogic.cpp)
                  | (o.openHeap === false ? 0 : 4)   // bit 2: route search candidates in a heap instead of a sorted list (AIPathfind.cpp)
                  | (o.cellBits === false ? 0 : 32)   // bit 5: route searches read a bitmap of occupied cells (AIPathfind.cpp; same game)
                  | (o.lazyFields === false ? 0 : 64)   // bit 6: flow fields computed only as far as the units asking (AIPathfind.cpp; same routes)
