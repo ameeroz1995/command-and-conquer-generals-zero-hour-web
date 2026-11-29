@@ -82,9 +82,9 @@ void gxWeaponStatusPass()
 	// Apply (main thread, list order = object-ID order): the second quiet test (it stores the signature and asks the
 	// weapons' status, both writes) and the update. An apply touches only its own object, so what a later entry's
 	// kernel test read is still what the serial loop would read.
-	static std::vector<GxCombatOut<int> > outs;
-	const int chunks = gxCombatChunks<int>((int)list.size(), outs, [&](int b, int e, int c) {
-		std::vector<int> &out = outs[c].v;
+	static GxChunkOut<int> outs;
+	auto fn = [&](int b, int e, int c) {
+		std::vector<int> &out = outs[c];
 		for (int i = b; i < e; ++i)
 		{
 			const int s = list[i];
@@ -98,19 +98,15 @@ void gxWeaponStatusPass()
 				continue;
 			out.push_back(s);
 		}
+	};
+	// on the job system with jobWeaponStatus (tenth word bit 13)
+	gxCombatFor<int>((GLES3_Page_Switches10() & 8192) != 0, (int)list.size(), outs, fn);
+	outs.apply([&](int s) {
+		Object* obj = st.obj[s];
+		if (skip && obj->gxWeaponStatusQuiet(st.target[s], st.weaponReady[s], st.weaponSig[s]))
+			return;
+		obj->adjustModelConditionForWeaponStatus();
 	});
-	for (int c = 0; c < chunks; ++c)
-	{
-		const std::vector<int> &out = outs[c].v;
-		for (size_t i = 0; i < out.size(); ++i)
-		{
-			const int s = out[i];
-			Object* obj = st.obj[s];
-			if (skip && obj->gxWeaponStatusQuiet(st.target[s], st.weaponReady[s], st.weaponSig[s]))
-				continue;
-			obj->adjustModelConditionForWeaponStatus();
-		}
-	}
 }
 
 // ------------------------------------------------------------------------------------------------

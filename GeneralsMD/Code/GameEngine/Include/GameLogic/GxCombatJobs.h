@@ -1,16 +1,15 @@
-// GxCombatJobs.h: web port, phase 11 groundwork (combat). What the combat kernels need to run on the shared job
-// system once it lands (query lane's core), without it yet:
-// - GxAlign64Alloc: columns a kernel writes start on a 64-byte boundary, so chunks of GX_COMBAT_CHUNK slots (a
+// GxCombatJobs.h: web port, phase 11 (combat). The combat kernels on the shared job system (query lane's core):
+// - GxAlign64Alloc: columns a kernel writes start on a 64-byte boundary, so chunks of GX_JOB_CHUNK (256) slots (a
 //   multiple of 16) of 4-byte columns never share a cache line;
-// - GxCombatOut: a per-chunk output list, alignas(64) so two workers never write the same line;
-// - gxCombatChunks: the fork / join point. Today it runs the chunks in order on the calling thread; with the core
-//   each chunk is one job. Outputs are applied by the caller in chunk order, which is slot order (= the serial
-//   order), so the game is the same either way.
+// - gxCombatFor: the fork / join point over the shared core (gxParallelFor, GxChunkOut buckets on their own cache
+//   lines). Outputs are applied by the caller in chunk order, which is slot order (= the serial order), so the game
+//   is the same on one thread or many.
 #pragma once
 
 #include <cstddef>
 #include <new>
 #include <vector>
+#include "Common/GxJobs.h"
 
 template <class T>
 struct GxAlign64Alloc
@@ -28,29 +27,25 @@ template <class T, class U> inline bool operator!=(const GxAlign64Alloc<T> &, co
 /// a column a kernel writes: 64-byte aligned storage
 template <class T> using GxCol64 = std::vector<T, GxAlign64Alloc<T> >;
 
-enum { GX_COMBAT_CHUNK = 256 };	///< slots per job: a multiple of 16 (16 x 4 bytes = one cache line)
+/// combat systems on the shared job system (Common/GxJobs.h): fn(begin, end, chunk) over [0, n) in chunks of
+/// GX_JOB_CHUNK (256) rows; out gets one bucket per chunk, applied afterwards on the calling thread in chunk order
+/// (= row order). parallel: through gxParallelFor (workers take chunks when jobSystem is on); otherwise the caller
+/// runs the chunks in order. Same outputs either way.
+template <class Fn>
+static void gxCombatTramp(void *ctx, int b, int e, int c) { (*static_cast<Fn *>(ctx))(b, e, c); }
 
-/// one chunk's output (its own cache lines); kept between ticks, never shrunk
-template <class T>
-struct alignas(64) GxCombatOut
-{
-	std::vector<T> v;
-};
-
-/// run fn(begin, end, chunk) over [0, n) in chunks of GX_COMBAT_CHUNK; outs gets one entry per chunk.
-/// Serial today (the hook for the job system's fork / join).
 template <class T, class Fn>
-inline int gxCombatChunks(int n, std::vector<GxCombatOut<T> > &outs, Fn fn)
+inline int gxCombatFor(bool parallel, int n, GxChunkOut<T> &out, Fn &fn)
 {
-	const int chunks = (n + GX_COMBAT_CHUNK - 1) / GX_COMBAT_CHUNK;
-	if ((int)outs.size() < chunks)
-		outs.resize(chunks);
-	for (int c = 0; c < chunks; ++c)
-	{
-		outs[c].v.clear();
-		const int b = c * GX_COMBAT_CHUNK;
-		const int e = b + GX_COMBAT_CHUNK < n ? b + GX_COMBAT_CHUNK : n;
-		fn(b, e, c);
-	}
+	const int chunks = gxJobChunks(n);
+	out.prepare(chunks);
+	if (parallel)
+		gxParallelFor(&gxCombatTramp<Fn>, &fn, n);
+	else
+		for (int c = 0; c < chunks; ++c)
+		{
+			const int b = c * GX_JOB_CHUNK;
+			fn(b, b + GX_JOB_CHUNK < n ? b + GX_JOB_CHUNK : n, c);
+		}
 	return chunks;
 }

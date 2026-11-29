@@ -5438,3 +5438,19 @@ Level within noise. batchScan on is timed once query's pass lands.
   - Not kernels: missile / effect rows passes, damage queue (create objects, deal damage: main thread).
 - Gates combat-p11a mt: referee.rep, merge8-ai7.rep (36004), combat-er1.rep (18003), combat-mr1.rep (12003) match.
   Verify battle: kindKernels fireWeapon checked 146000, mismatches 0; no other GXVERIFY mismatch.
+
+## Phase 11 (combat): kernels on the job system (tenth word bits 12-13, same game)
+- gxCombatFor (GxCombatJobs.h) runs a combat kernel through gxParallelFor (Common/GxJobs.h) with GxChunkOut buckets,
+  applied on the game thread in chunk order (= row / object-ID order); with its switch off the caller runs the
+  chunks itself.
+- jobReload (tenth word bit 12, OFF): the weapon reload kernel (only with weaponReload, itself off by default).
+  Timing with weaponReload on in both arms, off/on/on/off, work-ms sums: off 74.5, 81.1; on 85.6, 80.9 (load 5.7-9.3):
+  no gain (a tiny pass; one worker on a timing lane).
+- jobWeaponStatus (tenth word bit 13, ON): the weapon-status pass's kernel (disabled check + cooldown skip test).
+  Off/on/on/off: off 79.8, 92.2; on 76.4, 86.5 (-4.3%, -6.2%; load 5.5-8.9).
+- Gates combat-p11b mt (jobSystem on): referee.rep, merge8-ai7.rep (36004), combat-er1.rep (18003) match;
+  referee.rep with weaponReload + jobReload on matches.
+- Splash victim search as a snapshot reader: waits for collide's snapshot on merge9 (needs a snapshot sphere column;
+  ask in the shared notes, combat-phase11.md).
+- FireWeaponUpdate / HeightDieUpdate kind kernels are safe for workers (own aligned rows only); their threading is
+  the kind-kernel framework's (GameLogic, ai lane).

@@ -2276,7 +2276,7 @@ Weapon::~Weapon() { TheGxWeapons.release(m_row); }
 //
 // Kernel over weapon rows [b, e)
 //   reads:  live, preAttack, whenFire, ammo, status, owner (rows b..e-1); now
-//   writes: status of rows b..e-1 only (64-byte aligned column, chunks of GX_COMBAT_CHUNK rows: no shared line);
+//   writes: status of rows b..e-1 only (64-byte aligned column, chunks of GX_JOB_CHUNK rows: no shared line);
 //           appends to out (its chunk's own list) the owners whose weapon changed
 //   no allocation beyond out's kept capacity, no events, RNG, globals or other rows.
 static void gxWeaponReloadKernel(GxWeaponRows &w, Int b, Int e, UnsignedInt now, std::vector<ObjectID> &out) {
@@ -2292,25 +2292,20 @@ static void gxWeaponReloadKernel(GxWeaponRows &w, Int b, Int e, UnsignedInt now,
   }
 }
 
-// Fork / join over the weapon rows (gxCombatChunks: serial until the job system lands), then the apply on the
-// main thread in chunk order = row order: the units whose weapons changed go back into the weapon-status pass.
+// Fork / join over the weapon rows (gxCombatFor; on the job system with jobReload, tenth word bit 12), then the
+// apply on the main thread in chunk order = row order: the units whose weapons changed go back into the
+// weapon-status pass.
 void gxWeaponReloadSystem() {
   if (!(GLES3_Page_Switches4() & 16777216) || !gxMatchRule(131072))
     return;
-  static std::vector<GxCombatOut<ObjectID> > outs;
+  static GxChunkOut<ObjectID> out;
   const Int rows = (Int)TheGxWeapons.live.size();
   GxTimeScope gxT(GXT_RELOAD);	// tickTiming
   const UnsignedInt now = TheGameLogic->getFrame();
-  const Int chunks = gxCombatChunks<ObjectID>(rows, outs, [now](int b, int e, int c) {
-    gxWeaponReloadKernel(TheGxWeapons, b, e, now, outs[c].v);
-  });
+  auto fn = [now](int b, int e, int c) { gxWeaponReloadKernel(TheGxWeapons, b, e, now, out[c]); };
+  gxCombatFor<ObjectID>((GLES3_Page_Switches10() & 4096) != 0, rows, out, fn);
   Int n = 0;
-  for (Int c = 0; c < chunks; ++c) {
-    const std::vector<ObjectID> &o = outs[c].v;
-    for (size_t i = 0; i < o.size(); ++i)
-      TheGxUnitStore.weaponTouch((int)o[i]);
-    n += (Int)o.size();
-  }
+  out.apply([&n](ObjectID id) { TheGxUnitStore.weaponTouch((int)id); ++n; });
   gxCount(GXC_RELOAD_ROWS, rows);
   gxCount(GXC_RELOAD_CHANGED, n);
 }

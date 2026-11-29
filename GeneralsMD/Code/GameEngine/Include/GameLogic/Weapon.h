@@ -583,7 +583,7 @@ private:
 // (gxWeaponReloadSystem, fourth switch word bit 24) walks them directly.
 struct GxWeaponRows
 {
-	// phase 11 groundwork: every column 64-byte aligned (GxCombatJobs.h), so kernel chunks of GX_COMBAT_CHUNK rows
+	// phase 11 groundwork: every column 64-byte aligned (GxCombatJobs.h), so kernel chunks of GX_JOB_CHUNK rows
 	// never share a cache line
 	GxCol64<const WeaponTemplate*> tmpl;
 	GxCol64<WeaponSlotType> wslot;
