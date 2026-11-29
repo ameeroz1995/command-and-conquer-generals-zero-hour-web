@@ -50,6 +50,21 @@
 #include "WW3D2/segline.h"
 #include "WWMath/vector3.h"
 #include "WW3D2/assetmgr.h"
+#include <unordered_map>
+#include <vector>
+extern int GLES3_Page_Switches10();	// laserPool (gles3_wrapper.cpp)
+
+// Phase 13 D (collide, switch laserPool, tenth word bit 3; client only, same game): a destroyed beam keeps its
+// line render objects (and its texture reference) per module data, and the next beam of that module data takes
+// them instead of making new ones. The constructor's setters run on them again in the same order (texture,
+// shader, width, colour, scroll rate, mapping mode, scene add, hidden), plus Reset_Line() for the scroll state a
+// new line starts with; width, points and tile factor are set at every draw as before.
+struct GxLaserSet { SegmentedLineClass **lines; TextureClass *texture; Real aspect; };
+static std::unordered_map<const void *, std::vector<GxLaserSet>> &gxLaserPool()
+{
+	static std::unordered_map<const void *, std::vector<GxLaserSet>> p; return p;
+}
+static inline Bool gxLaserPoolOn() { return (GLES3_Page_Switches10() & 8) != 0; }
 
 
 
@@ -121,8 +136,25 @@ W3DLaserDraw::W3DLaserDraw( Thing *thing, const ModuleData* moduleData ) :
 
 	const W3DLaserDrawModuleData *data = getW3DLaserDrawModuleData();
 
-	m_texture = WW3DAssetManager::Get_Instance()->Get_Texture( data->m_textureName.str() );
-	if (m_texture)
+	// laserPool: a kept set of this module data's lines and texture
+	Bool gxReused = FALSE;
+	if (gxLaserPoolOn())
+	{
+		auto it = gxLaserPool().find(data);
+		if (it != gxLaserPool().end() && !it->second.empty())
+		{
+			const GxLaserSet &set = it->second.back();
+			m_line3D = set.lines;
+			m_texture = set.texture;
+			m_textureAspectRatio = set.aspect;
+			it->second.pop_back();
+			gxReused = TRUE;
+		}
+	}
+
+	if (!gxReused)
+		m_texture = WW3DAssetManager::Get_Instance()->Get_Texture( data->m_textureName.str() );
+	if (m_texture && !gxReused)
 	{
 		if (!m_texture->Is_Initialized())
 			m_texture->Init();	//make sure texture is actually loaded before accessing surface.
@@ -149,7 +181,8 @@ W3DLaserDraw::W3DLaserDraw( Thing *thing, const ModuleData* moduleData ) :
 #endif
 
 	//Allocate an array of lines equal to the number of beams * segments
-	m_line3D = NEW SegmentedLineClass *[ data->m_numBeams * data->m_segments ];
+	if (!gxReused)
+		m_line3D = NEW SegmentedLineClass *[ data->m_numBeams * data->m_segments ];
 
 	for( UnsignedInt segment = 0; segment < data->m_segments; segment++ )
 	{
@@ -184,11 +217,14 @@ W3DLaserDraw::W3DLaserDraw( Thing *thing, const ModuleData* moduleData ) :
 				blue		= innerBlue								+ scale * (outerBlue - innerBlue) * innerAlpha;
 			}
 
-			m_line3D[ index ] = NEW SegmentedLineClass;
+			if (!gxReused)
+				m_line3D[ index ] = NEW SegmentedLineClass;
 
 			SegmentedLineClass *line = m_line3D[ index ];
 			if( line )
 			{
+				if (gxReused)
+					line->Reset_Line();	// the scroll state of a new line
 				line->Set_Texture( m_texture );
 				line->Set_Shader( ShaderClass::_PresetAdditiveShader );	//pick the alpha blending mode you want - see shader.h for others.
 				line->Set_Width( width );
@@ -220,6 +256,23 @@ W3DLaserDraw::W3DLaserDraw( Thing *thing, const ModuleData* moduleData ) :
 W3DLaserDraw::~W3DLaserDraw()
 {
 	const W3DLaserDrawModuleData *data = getW3DLaserDrawModuleData();
+
+	// laserPool: keep the lines and the texture reference for the next beam of this module data
+	if (gxLaserPoolOn() && m_line3D)
+	{
+		std::vector<GxLaserSet> &v = gxLaserPool()[data];
+		if (v.size() < 64)
+		{
+			for( UnsignedInt i = 0; i < data->m_numBeams * data->m_segments; i++ )
+				if (W3DDisplay::m_3DScene != nullptr && m_line3D[ i ])
+					W3DDisplay::m_3DScene->Remove_Render_Object( m_line3D[ i ] );
+			GxLaserSet set = { m_line3D, m_texture, m_textureAspectRatio };
+			v.push_back(set);
+			m_line3D = nullptr;
+			m_texture = nullptr;
+			return;
+		}
+	}
 
 	for( UnsignedInt i = 0; i < data->m_numBeams * data->m_segments; i++ )
 	{
