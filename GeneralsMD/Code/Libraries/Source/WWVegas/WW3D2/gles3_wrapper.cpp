@@ -528,9 +528,13 @@ void GLES3_Begin_Scene() {
                  | (o.nameIds === false ? 0 : 65536)   // bit 16 (combat, phase 12): per-unit sound names on deaths / rapid fire kept as strings, not built per call (EjectPilotDie, FiringTracker; exact)
                  | (o.histRing === false ? 0 : 32768)   // bit 15 (combat, phase 12): historic weapon damage in a ring, not a list (Weapon.cpp; exact)
                  | (o.effectRows === true ? 131072 : 0)   // bit 17 (combat): match rule effectRows (rule word 2 bit 10): damage fields and flares are rows, not objects (GxEffectRows.cpp; changes the game, the host / replay decide)
+                 | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
+                 | (o.searchArena === false ? 0 : 33554432)   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
                  | (o.robjPool === false ? 0 : 4096)   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
-                 | (o.preloadAnims === false ? 0 : 1);   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
+                 | (o.preloadAnims === false ? 0 : 1)   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
+                 | (o.jobSystem === false ? 0 : 67108864)   // bit 26 (query): job-system workers take kernel chunks on the multithreaded build; off: the game thread runs every chunk (GxJobs.cpp; same game)
+                 | (o.jobSelfTest === true ? 134217728 : 0);   // bit 27 (query): measuring only: a synthetic job each tick, dispatch cost in the GXJOBS line (GxJobs.cpp)
         });
         g_PageSwitches8 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

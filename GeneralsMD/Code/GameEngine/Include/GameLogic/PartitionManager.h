@@ -1354,6 +1354,13 @@ private:
 
 	std::queue<SightingInfo *> m_pendingUndoShroudReveals;	///< Anything can queue up an Undo to happen later. This is a queue, because "later" is a constant
 
+	// web port (switch unlookRing, ninth word bit 24; same game): the same FIFO as a ring of entries held by
+	// value (power-of-two capacity, starts at 2048, doubles when full). Used instead of the queue above when on.
+	struct GxUnlook { Coord3D where; Real howFar; PlayerMaskType forWhom; UnsignedInt due; };
+	std::vector<GxUnlook> m_gxUnlookRing;
+	UnsignedInt m_gxUnlookHead = 0, m_gxUnlookCount = 0;
+	void gxUnlookPush(const GxUnlook &u);
+
 #ifdef FASTER_GCO
 	Int							m_maxGcoRadius;
 	RadiusVec				m_radiusVec;
