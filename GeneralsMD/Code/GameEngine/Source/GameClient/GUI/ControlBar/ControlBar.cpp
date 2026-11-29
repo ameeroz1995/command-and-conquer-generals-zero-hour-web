@@ -1535,20 +1535,8 @@ void ControlBar::update()
 	{
 		Int count;
 		const ThingTemplate *thing = TheThingFactory->findTemplate( ThePlayerList->getLocalPlayer()->getPlayerTemplate()->getBeaconTemplate() );
-		if (gxBarSwitch(GX_BAR_BEACON_COUNT))
-		{
-			count = ThePlayerList->getLocalPlayer()->gxBeaconCount();	// #57: kept as beacons come and go
-			if (GLES3_Page_Switches() & 2097152)
-			{	// verify mode: the walk over every unit must agree
-				static unsigned checked = 0, mismatches = 0;
-				Int full;
-				ThePlayerList->getLocalPlayer()->countObjectsByThingTemplate( 1, &thing, false, &full );
-				++checked; if (full != count) ++mismatches;
-				if (checked % 3000 == 0) printf("GXVERIFY beacon count: checked %u, mismatches %u\n", checked, mismatches);
-			}
-		}
-		else
-			ThePlayerList->getLocalPlayer()->countObjectsByThingTemplate( 1, &thing, false, &count );
+		(void)thing;
+		count = ThePlayerList->getLocalPlayer()->gxBeaconCount();	// #57 (beaconCount, permanent): kept as beacons come and go
 		static NameKeyType beaconPlacementButtonID = NAMEKEY("ControlBar.wnd:ButtonPlaceBeacon");
 		GameWindow *win = TheWindowManager->winGetWindowFromId(nullptr, beaconPlacementButtonID);
 		if (win)
@@ -2066,24 +2054,16 @@ CommandSet* ControlBar::findNonConstCommandSet( const AsciiString& name )
 {
 	CommandSet* set;
 
-	if (gxBarSwitch(GX_BAR_COMMANDSET_MAP))
+	// commandSetMap (permanent): a name -> set map, rebuilt when the list changes
+	if (s_gxCommandSetMapDirty)
 	{
-		if (s_gxCommandSetMapDirty)
-		{
-			s_gxCommandSetMap.clear();
-			for( set = m_commandSets; set != nullptr; set = set->friend_getNext() )
-				s_gxCommandSetMap.emplace(set->getName().str(), set);	// keeps the first of a name
-			s_gxCommandSetMapDirty = FALSE;
-		}
-		auto it = s_gxCommandSetMap.find(name.str());
-		return it == s_gxCommandSetMap.end() ? nullptr : it->second;
+		s_gxCommandSetMap.clear();
+		for( set = m_commandSets; set != nullptr; set = set->friend_getNext() )
+			s_gxCommandSetMap.emplace(set->getName().str(), set);	// keeps the first of a name
+		s_gxCommandSetMapDirty = FALSE;
 	}
-
-	for( set = m_commandSets; set != nullptr; set = set->friend_getNext() )
-		if( set->getName() == name )
-			return const_cast<CommandSet*>((const CommandSet *) set);
-
-	return nullptr;  // set not found
+	auto it = s_gxCommandSetMap.find(name.str());
+	return it == s_gxCommandSetMap.end() ? nullptr : it->second;
 
 }
 //-------------------------------------------------------------------------------------------------
@@ -3834,4 +3814,4 @@ void ControlBar::setScaledViewportHeight()
 
 //-------------------------------------------------------------------------------------------------
 // selection UI switches, fifth word bits 12-15 (ControlBar.h)
-bool gxBarSwitch(GxBarSwitch s) { return (GLES3_Page_Switches5() & (4096 << (int)s)) != 0; }
+

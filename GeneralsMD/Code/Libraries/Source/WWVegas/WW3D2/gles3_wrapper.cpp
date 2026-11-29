@@ -631,10 +631,6 @@ void GLES3_Begin_Scene() {
                  | (o.stateArray === true ? 4194304 : 0)   // bit 22: state machine states by ID in an array (StateMachine.cpp; same game)
                  | (o.disabledPop === true ? 8388608 : 0)   // bit 23: disabled list removal by stored index (GameLogic.cpp; same game)
                  | (o.heap4 === true ? 1048576 : 0)   // value 1048576: heap4, the update queue as a 4-ary heap (match rule; GameLogic.cpp; off until timed)
-                 | (o.commandSetMap === true ? 4096 : 0)   // bit 12 (combat, #58): command sets found by name in a hash map (ControlBar.cpp; same game)
-                 | (o.multiSelectEarlyOut === true ? 8192 : 0)   // bit 13 (combat, #58): multi-select command bar asks units per button until one can (ControlBarMultiSelect.cpp; client only)
-                 | (o.beaconCount === true ? 16384 : 0)   // bit 14 (combat, #57): beacon button reads a kept count, no walk over every unit (Player.cpp, ControlBar.cpp; client only)
-                 | (o.selectTypeOnePass === true ? 32768 : 0)   // bit 15 (combat, #64): select-all-of-type walks the units once for every type (InGameUI.cpp; client only)
                  | (o.tmplIndex === true ? 16777216 : 0)   // bit 24 (combat, hash-map #1): per-player template counts kept on team join / leave answer countObjectsByThingTemplate (Player.cpp; same game)
                  | (o.assistList === true ? 33554432 : 0)   // bit 25 (combat, hash-map #8): per-player list of assist-capable units in walk order answers weapon assist requests (Weapon.cpp; same game)
                  | (o.buildMoreIndex === true ? 67108864 : 0)   // bit 26 (combat, hash-map #2): per-player objects by template answer canBuildMoreOfType (Player.cpp; same game)
@@ -710,7 +706,6 @@ void GLES3_Begin_Scene() {
                  | (o.gpuSkinning === false ? 0 : 16384)  // bit 14: skinned meshes animated in the vertex shader (dx8renderer.cpp)
                  | (o.uiBatching === false ? 0 : 32768)  // bit 15: unit status bars collected into one draw (W3DDisplay.cpp)
                  | (o.sortBatching === false ? 0 : 65536)  // bit 16: see-through draws with the same state merged (sortingrenderer.cpp)
-                 | (o.uiScanCache === false ? 0 : 262144)  // bit 18: the command bar's object searches answered once per logic frame (Player.cpp)
                  | (o.freeTextureCopies === false ? 0 : 524288)  // bit 19: texture copies the graphics chip already has are dropped (d3d8.h)
                  | (o.fastDestroy === false ? 0 : 1048576)  // bit 20: destroyed objects' updates found from the object (GameLogic.cpp)
                  | (Module.gxVerify === 1 ? 2097152 : 0)  // bit 21: test only: run old and new code side by side and count differences
