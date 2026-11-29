@@ -5829,3 +5829,23 @@ Level within noise. batchScan on is timed once query's pass lands.
   two new [] arrays and the pool step only. soa-58 gates match (referee, collide-hulks, merge8-ai7). moduleCost: allocs
   1340.9 -> 1330.4 / tick, object 39.7 -> 38.4 allocs and 40.7 -> 39.9 us per creation; pairs: work 24.0/27.8/18.4 ->
   24.2/28.0/18.7 and on 24.6/27.6/19.0 vs off 24.4/27.4/18.9 (level). ON (allocations, as phase 12).
+
+## Phase 18 (combat): 17 list-A switches permanent
+- Merged perf/low-end (4e77742, merge11) first.
+- Batch 1 (logic, 42825c7): ddiWheel (the delayed-damage list and its walk are gone), histRing (the retail list path
+  is gone; the list stays only for the non-retail code), nameIds, bonusRows (the bonus walk and damageTable's
+  bonus-table half after it are gone: damageTable now only affects its damage table), chooseRows, splashSimd (the
+  verify comparison with the plain walk is gone; the plain walk stays as the fallback when gxSplashSearch declines),
+  jobWeaponStatus (still under the jobSystem master switch).
+- Batch 2 (UI, 8377171): commandSetMap, multiSelectEarlyOut, beaconCount (its verify count gone), selectTypeOnePass
+  (gxBarSwitch gone), uiScanCache.
+- Batch 3 (drawing, 7d5c5c6): robjPool, boneCache, lightCache (gxBoneVerify gone), clipSkip, fireFXQueue (the
+  direct bone-FX path is gone; hidden units with an object still use their logic position).
+- Each: Settings entry, EM_ASM line and key-list entries removed (page JS checked with node --check); bits unused.
+- Gates mt after each batch (combat-p18a / b / c): referee.rep (9000) and merge8-ai7.rep (36004) match.
+  bench_visual combat-p18b vs combat-p18c (referee frames 600 / 1800 / 3600 / 5400): 4 of 1773615 pixels differ in
+  every shot (the same small spot each time; both replays match).
+- 6-core timing (exclusive, tickTiming off), work-ms sums armies + strikes + aftermath, base main-m11a (merge11) vs
+  combat-p18c: m11a 68.4 (load 6.2), p18c 77.4 (load 12.9, skewed), p18c failed run (redone), m11a 71.1 (7.3),
+  p18c 68.8 (4.3), m11a 65.7 (3.1), p18c 63.7 (3.4). Neighbouring pairs at similar load: 71.1 -> 68.8, 65.7 -> 63.7
+  (-3% each): level or better.
