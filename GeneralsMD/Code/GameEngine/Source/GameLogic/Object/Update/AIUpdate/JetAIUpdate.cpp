@@ -1977,12 +1977,13 @@ JetAIUpdate::JetAIUpdate( Thing *thing, const ModuleData* moduleData ) : AIUpdat
 //-------------------------------------------------------------------------------------------------
 JetAIUpdate::~JetAIUpdate()
 {
-	GxComponentPool<GxState>::the().release(m_gxRow);
 	if (R().lockonDrawable)
 	{
 		TheGameClient->destroyDrawable(R().lockonDrawable);
 		R().lockonDrawable = nullptr;
 	}
+	// web port: release the row last (the body above still reads it; releasing first read a freed row)
+	GxComponentPool<GxState>::the().release(m_gxRow);
 }
 
 //-------------------------------------------------------------------------------------------------

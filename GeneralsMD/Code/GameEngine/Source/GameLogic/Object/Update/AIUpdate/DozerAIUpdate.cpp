@@ -1556,7 +1556,6 @@ DozerAIUpdate::DozerAIUpdate( Thing *thing, const ModuleData* moduleData ) :
 //-------------------------------------------------------------------------------------------------
 DozerAIUpdate::~DozerAIUpdate()
 {
-	GxComponentPool<GxState>::the().release(m_gxRow);
 
 	// delete our behavior state machine
 	deleteInstance(R().dozerMachine);
@@ -1569,7 +1568,8 @@ DozerAIUpdate::~DozerAIUpdate()
 		m_task[ i ].m_taskOrderFrame = 0;
 
 	}
-
+	// web port: release the row last (the body above still reads it; releasing first read a freed row)
+	GxComponentPool<GxState>::the().release(m_gxRow);
 }
 
 // ------------------------------------------------------------------------------------------------
