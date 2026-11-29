@@ -5439,3 +5439,14 @@ Level within noise. batchScan on is timed once query's pass lands.
   (release last). soa-50: the crash setup (tickTiming + storePairs + physBulk + physSimd + snapshot) runs the whole
   battle, no errors; referee, collide-snap, collide-hulks and merge8-ai7 (36004, mt) match. A scan of all 43
   destructors that release a row finds no other case. Snapshot stays off until main decides.
+
+## Phase 11 job switches (collide, 2026-11-29): physJobs ON, pairJobs OFF
+- pairJobs (tenth bit 2): the broad phase's pair kernel chunks on gxParallelFor. physJobs (tenth bit 4): physics
+  integration chunks on gxParallelFor. Both exact: collide-g11 (storePairs + physBulk + physSimd), collide-snap,
+  referee, merge8-ai7 (36004) match on soa-47 with both on.
+- Timing, soa-50, battle draw:false, exclusive (6 cores), jobSystem on in both arms, swapped pairs, work ms
+  armies / strikes / aftermath: pairJobs (storePairs on) off->on 24.2/31.6/21.9 -> 26.4/31.9/21.8, on 24.8/30.8/23.2
+  vs off 25.2/32.9/22.3: no gain. physJobs (physBulk + physSimd on) 26.0/33.5/23.5 -> 26.0/29.8/21.1, on
+  24.8/29.1/20.5 vs off 24.2/28.8/22.2: on faster overall (-6.9 ms summed over the six phases).
+- Defaults: physJobs ON (rides on physSimd / physBulk, both off by default), pairJobs OFF. The earlier "hang" was the
+  destructor bug fixed in 48c38be, not the job switches.
