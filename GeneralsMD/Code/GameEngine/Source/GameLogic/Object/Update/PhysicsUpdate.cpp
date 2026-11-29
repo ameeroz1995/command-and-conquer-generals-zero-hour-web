@@ -898,9 +898,8 @@ UpdateSleepTime PhysicsBehavior::gxStep()
 	if (!gxPreIntegrated)
 		m_gxPhysicsBehavior->m_prevAccel = gxAccel();
 
-	// web port (switch physReuse, second word bit 26; same game): reuse this step's ground height
-	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
-	const Bool physReuse = (GLES3_Page_Switches2() & 67108864) != 0;
+	// web port (physReuse, permanent since phase 18; same game): reuse this step's ground height
+	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;	// physKernel's verify mode (paths)
 
 	if (!obj->isDisabledByType(DISABLED_HELD))
 	{
@@ -1087,19 +1086,8 @@ UpdateSleepTime PhysicsBehavior::gxStep()
 		gxT2 = gxPhysNow();
 		// physReuse: the airborne check below would look up the same ground height again
 		const Coord3D *p = obj->getPosition();
-		if (physReuse && p->x == mtx.Get_X_Translation() && p->y == mtx.Get_Y_Translation())
-		{
-			const Real h = p->z - layerZ;
-			if (gxVerify)
-			{
-				static Int s_checked = 0, s_bad = 0;
-				++gx_verify_checked;
-				if (h != p->z - TheTerrainLogic->getLayerHeight(p->x, p->y, obj->getLayer())) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY physReuse height mismatch: object %u\n", obj->getID()); }
-				if (++s_checked % 20000 == 0) printf("GXVERIFY physReuse checked %d, mismatches %d\n", s_checked, s_bad);
-			}
-			else
-				obj->gxSetHeightAboveTerrain(h);
-		}
+		if (p->x == mtx.Get_X_Translation() && p->y == mtx.Get_Y_Translation())
+			obj->gxSetHeightAboveTerrain(p->z - layerZ);
 	}
 
 	// reset the acceleration for accumulation next frame (physSimd: zeroed by the column pass; forces

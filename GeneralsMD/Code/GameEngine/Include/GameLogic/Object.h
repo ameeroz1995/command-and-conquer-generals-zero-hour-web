@@ -868,7 +868,6 @@ private:
 	const GeometryInfo &gxGeom() const { return m_gxHotInStore ? TheGxUnitStore.geom[gxStoreSlot()] : m_gxObj->m_geometryInfo; }
 public:
 	void gxSetHotInStore(Bool on);	///< GxUnitStore only: moves the hot fields into / out of the store
-	Bool gxHotRowsMarked() const;		///< verify: the rows still hold the marks left when moved in
 private:
 
 	/// @todo srj -- convert to non-DLINK list, after it is once again possible to test the change

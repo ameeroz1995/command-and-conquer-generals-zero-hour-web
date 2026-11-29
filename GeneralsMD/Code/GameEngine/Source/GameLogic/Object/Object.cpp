@@ -6889,9 +6889,3 @@ void Object::gxSetHotInStore(Bool on)
 	gxSetThingHotInStore(on);	// angle and transform; sets m_gxHotInStore
 }
 
-Bool Object::gxHotRowsMarked() const
-{
-	const ObjectRow &row = *m_gxObj;
-	return row.m_status.test(OBJECT_STATUS_DESTROYED) && row.m_disabledMask == DisabledMaskType(DisabledMaskType::kInitSetAll)
-		&& row.m_layer == LAYER_INVALID && row.m_geometryInfo.getMajorRadius() == -12345.0f && gxThingRowMarked();
-}

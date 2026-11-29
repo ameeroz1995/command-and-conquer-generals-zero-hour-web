@@ -77,10 +77,10 @@ static inline int GLES3_Page_Switches10() { return 0; }
 #endif
 /// switch geomColumns (round 5, fifth word bit 4, value 16; with hotInStore): geometry and transform also
 /// as plain columns (gType .. gHeight, xfm[12]), read by the hot readers instead of the structs
-inline bool gxGeomColumnsOn() { return (GLES3_Page_Switches5() & 16) != 0; }	// complete wherever geom is used (Common/Geometry.h)
+// geomColumns (permanent since phase 18): geometry and transform are also kept as plain columns (gType .. gHeight, xfm[12])
 /// switch xfNoColumns (eighth word bit 11, paths, phase 13 e): the transform columns xfm[12] are not kept;
 /// their one reader (the 3D direction) reads the stored matrix itself (the same floats)
-inline bool gxXfColumnsOn() { return gxGeomColumnsOn() && (GLES3_Page_Switches8() & 2048) == 0; }
+inline bool gxXfColumnsOn() { return (GLES3_Page_Switches8() & 2048) == 0; }
 
 /// A Coord3D-shaped view of one row of three float columns: `velRef(s).x += a` writes the column.
 /// Use it right away (the columns can reallocate when objects are created).
@@ -246,7 +246,6 @@ public:
 	int kindCount(int playerIndex, GxKind k) const { return (playerIndex >= 0 && playerIndex < 32) ? m_kindCount[playerIndex][k] : 0; }
 	/// walking such a list like the object list: element i, or null past the end
 	static Object *gxListAtImpl(const std::vector<Object*> &v, size_t i) { return i < v.size() ? v[i] : nullptr; }
-	void gxVerifyHot(unsigned int frame);				///< verify mode: stored objects' rows untouched (hotInStore)
 	void compact();									///< close holes (pass() calls it once per frame)
 	void bumpEpoch() { ++m_epoch; }
 

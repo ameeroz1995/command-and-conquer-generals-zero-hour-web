@@ -94,12 +94,9 @@ void GxUnitStore::add(Object *o)
 		m_slotById.resize(std::max<size_t>(oid + 1, m_slotById.size() * 2), -1);
 	m_slotById[oid] = (int)obj.size() - 1;
 	o->gxSetStoreSlot((int)obj.size() - 1);
-	// switch hotInStore (round 5, one data switch): the store holds every hot field, position included;
-	// positionInStore alone moves only the position (kept for comparison)
-	if ((GLES3_Page_Switches3() & 128) || (GLES3_Page_Switches4() & 4))
-		o->gxSetPosInStore(true);
-	if (GLES3_Page_Switches4() & 4)
-		o->gxSetHotInStore(true);	// status, disabled, layer, geometry, angle, transform in the columns
+	// hotInStore (permanent since phase 18): the store holds every hot field, position included
+	o->gxSetPosInStore(true);
+	o->gxSetHotInStore(true);	// status, disabled, layer, geometry, angle, transform in the columns
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -160,7 +157,7 @@ void GxUnitStore::setCell(const Object *o, int cellIndex)
 
 void GxUnitStore::gxGeomSync(int s)
 {
-	if (!gxGeomColumnsOn() || s < 0) return;
+	if (s < 0) return;
 	const GeometryInfo &g = geom[s];
 	gType[s] = (unsigned char)g.getGeomType(); gSmall[s] = g.getIsSmall() ? 1 : 0;
 	gMajor[s] = g.getMajorRadius(); gMinor[s] = g.getMinorRadius();
@@ -289,44 +286,6 @@ void GxUnitStore::compact()
 	m_dirty = ~0ull;
 }
 
-//-------------------------------------------------------------------------------------------------
-// verify mode (hotInStore): a stored object's own rows keep the marks gxSetHotInStore left there, so
-// nothing read or wrote them around the columns
-void GxUnitStore::gxVerifyHot(unsigned int frame)
-{
-	static int checked = 0, bad = 0;
-	int badNow = 0;
-	for (int s = 0; s < size(); ++s)
-	{
-		const Object *o = obj[s];
-		if (!o || !o->gxPosInStore())
-			continue;
-		const Matrix3D *m = o->getTransformMatrix();	// once placed, the translation must equal the x/y/z columns
-		if (o->isPositioned() && (m->Get_X_Translation() != x[s] || m->Get_Y_Translation() != y[s] || m->Get_Z_Translation() != z[s]))
-			++badNow;
-		++checked;
-		if (!o->gxHotInStore())
-			continue;
-		if (!o->gxHotRowsMarked())
-			++badNow;
-		++checked;
-		if (gxGeomColumnsOn())	// geomColumns: the plain columns equal the structs
-		{
-			const GeometryInfo &g = geom[s];
-			if (gType[s] != (unsigned char)g.getGeomType() || gSmall[s] != (g.getIsSmall() ? 1 : 0) || gMajor[s] != g.getMajorRadius()
-					|| gMinor[s] != g.getMinorRadius() || gHeight[s] != (g.getGeomType() == GEOMETRY_SPHERE ? 0.0f : g.getMaxHeightAbovePosition()))
-				++badNow;
-			for (int r = 0; r < 3 && gxXfColumnsOn(); ++r)
-				for (int c = 0; c < 4; ++c)
-					if (xfm[r * 4 + c][s] != xf[s][r][c])
-						++badNow;
-			++checked;
-		}
-	}
-	bad += badNow;
-	if (badNow || frame % 300 == 0)
-		printf("GXVERIFY store hot fields (rows untouched while stored, translation = x/y/z, plain columns = structs): checked %d, mismatches %d\n", checked, bad);
-}
 
 const std::vector<int> &GxUnitStore::pass(int bit)
 {
@@ -334,8 +293,6 @@ const std::vector<int> &GxUnitStore::pass(int bit)
 	if (frame != m_compactFrame)
 	{
 		m_compactFrame = frame;	// slots stay put for the rest of this frame
-		if (GLES3_Page_Switches() & 2097152)
-			gxVerifyHot(frame);
 		compact();
 	}
 	std::vector<int> &list = m_pass[bit];

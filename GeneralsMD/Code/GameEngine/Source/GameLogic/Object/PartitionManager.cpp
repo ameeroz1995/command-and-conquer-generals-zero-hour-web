@@ -2468,7 +2468,7 @@ Bool PartitionData::collidesWith(const PartitionData *that, CollideLocAndNormal 
 
 	// web port (geomColumns): the z test and the shape pick from the store's plain columns, so a pair
 	// apart in height never builds its CollideInfos (same test, same floats)
-	if (thisObj->gxHotInStore() && thatObj->gxHotInStore() && gxGeomColumnsOn())
+	if (thisObj->gxHotInStore() && thatObj->gxHotInStore())	// geomColumns: permanent
 	{
 		const GxUnitStore &st = TheGxUnitStore;
 		const int a = thisObj->gxStoreSlot(), b = thatObj->gxStoreSlot();
@@ -2556,7 +2556,7 @@ void PartitionData::updateCellsTouched()
 
 	Object *obj = getObject();
 
-	if (obj && obj->gxHotInStore() && gxGeomColumnsOn())
+	if (obj && obj->gxHotInStore())	// geomColumns: permanent
 	{
 		// web port (geomColumns): the same values from the store's plain columns
 		const GxUnitStore &st = TheGxUnitStore;
