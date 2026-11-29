@@ -167,6 +167,21 @@ public:
 	GxCol<float>						gMajor, gMinor, gHeight;
 	GxCol<float>						xfm[12];		///< transform rows: xfm[r * 4 + c] = xf[s][r][c]
 	void gxGeomSync(int s);							///< geom[s] -> gType .. gHeight (geomColumns)
+	// ---- snapshot (phase 11, collide; match rule snapshot, rule word 2 bit 3): the same geometry one tick
+	// behind, copied from x / y / z / radius / cell at the end of every logic tick while the rule is on
+	// (snapshotTake) and moved with the live columns by compact(). Only slots below snapCount() have one:
+	// a unit made during this tick has none (its readers use the live columns). Declared readers
+	// (GxSnapshot.h) read these instead of the live columns, so they can run while the live ones change.
+	GxCol<float>						sx, sy, sz, sradius;
+	GxCol<int>							scell;
+	int snapCount() const { return m_snapN; }
+	void snapshotTake();								///< tick end: live -> snapshot, every slot
+	void snapshotDrop() { m_snapN = 0; }			///< rule off / new game / load: nobody has a snapshot
+	float snapX(int s) const { return s < m_snapN ? sx[s] : x[s]; }
+	float snapY(int s) const { return s < m_snapN ? sy[s] : y[s]; }
+	float snapZ(int s) const { return s < m_snapN ? sz[s] : z[s]; }
+	float snapRadius(int s) const { return s < m_snapN ? sradius[s] : radius[s]; }
+	int snapCell(int s) const { return s < m_snapN ? scell[s] : cell[s]; }
 	void gxXfSync(int s) { if (!gxXfColumnsOn()) return; const Matrix3D &m = xf[s]; for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) xfm[r * 4 + c][s] = m[r][c]; }
 
 	// ---- combat block (round 4, combat agent): weapons ----
@@ -246,6 +261,7 @@ private:
 	unsigned int									m_compactFrame = ~0u;
 	int														m_lastId = 0;
 	unsigned int									m_epoch = 1;
+	int														m_snapN = 0;	///< slots [0, m_snapN) have a snapshot
 };
 
 extern GxUnitStore TheGxUnitStore;
