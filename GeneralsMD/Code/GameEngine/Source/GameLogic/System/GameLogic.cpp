@@ -1270,6 +1270,7 @@ void GameLogic::startNewGame( Bool loadingSaveGame )
   }
 
 	gxStartMatchRules();	// web port: network games and replays use the host's match rules
+	TheGxUnitStore.snapshotDrop();	// phase 11: no snapshot from an earlier game
 	if (m_gxHeap4 && !gxMatchRule(GXRULE_HEAP4))
 	{
 		// heap4: an update() before this game's rules were known (between the last game's reset and here) can
@@ -4685,9 +4686,15 @@ void GameLogic::update()
 
 	gxCheckDisabledObjects();
 
-
-
-
+	// phase 11 (collide, match rule snapshot): the one-tick-behind copy of the store's geometry for the
+	// snapshot readers of the next tick (Common/GxSnapshot.h)
+	if (gxMatchRule2(GXRULE2_SNAPSHOT))
+	{
+		GxTimeScope gxTS(GXT_SNAPSHOT);	// tickTiming: the copy cost
+		TheGxUnitStore.snapshotTake();
+	}
+	else
+		TheGxUnitStore.snapshotDrop();
 
 	// increment world time
 	if (!m_startNewGame)

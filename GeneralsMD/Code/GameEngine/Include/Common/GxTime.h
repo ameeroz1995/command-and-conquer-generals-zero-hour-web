@@ -37,6 +37,7 @@ enum GxTimeId { GXT_LOGIC, GXT_FRAME, GXT_SEARCH, GXT_FOG_REVEAL, GXT_MOVE, GXT_
 	GXT_CLIENT, GXT_CONTROLBAR,	// combat: GameClient::update, ControlBar::update (selection UI)
 	GXT_PATHFIND, GXT_LOCO, GXT_SNAP, GXT_PATCH, GXT_PART_UPDATE, GXT_CELLS, GXT_PAIRS,	// paths / ai / query
 	GXT_BATCH_CULL,	// query: batchScan's store cull
+	GXT_SNAPSHOT,	// collide: the snapshot copy at tick end (phase 11)
 	GXT_TIME_COUNT };
 enum GxCountId
 {
@@ -211,7 +212,7 @@ inline void gxTimePrint(const char *tag)
 {
 	GxTimeState &s = gxTime();
 	if (!s.ticks) return;
-	static const char *tn[GXT_TIME_COUNT] = { "logic", "frame", "search", "fogReveal", "move", "moveKernel", "aiLoop", "aiKernels", "splash", "estimate", "reload", "physics", "collideBuild", "collideProcess", "client", "controlBar", "pathfind", "loco", "snapBuild", "snapPatch", "partUpdate", "cellsTouched", "pairOffers", "bsCull" };
+	static const char *tn[GXT_TIME_COUNT] = { "logic", "frame", "search", "fogReveal", "move", "moveKernel", "aiLoop", "aiKernels", "splash", "estimate", "reload", "physics", "collideBuild", "collideProcess", "client", "controlBar", "pathfind", "loco", "snapBuild", "snapPatch", "partUpdate", "cellsTouched", "pairOffers", "bsCull", "snapshot" };
 	static const char *cn[GXC_COUNT] = { "searches", "searchCells", "searchEntries", "searchUnits", "simdCulled", "fogCircles", "fogCells", "fogStatusCalls",
 		"fogRecomputes", "fogKept", "moveUnits", "moveKernelPoints", "moveKernelTaken", "moveApplyPoints", "hordeSearches", "aiModuleCalls",
 		"aiKernelSlots", "splashes", "splashVictims", "splashScanned", "splashNear", "estimates", "tableHits", "tableMisses",
