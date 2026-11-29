@@ -85,6 +85,7 @@ public:
 		this will throw an exception on failure; it will never return null.
 	*/
 	Object *newObject( const ThingTemplate *tmplate, Team *team, ObjectStatusMaskType statusMask = OBJECT_STATUS_MASK_NONE );
+	Object *gxNewObject( const ThingTemplate *tmplate, Team *team, ObjectStatusMaskType statusBits, Bool gxPh );	///< newObject's body (moduleCost phase split)
 
 	/** request a new drawable using the given template.
 		this will throw an exception on failure; it will never return null.

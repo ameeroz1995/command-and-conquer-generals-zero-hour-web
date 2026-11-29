@@ -488,7 +488,9 @@ Object::Object( const ThingTemplate *tt, const ObjectStatusMaskType &objectStatu
 	// This predominantly occurs with the veterancy create module when the chemical suits upgrade is unlocked as it tries to set the terrain decal.
 
 	// emit message announcing object's creation
+	{ extern unsigned long long g_gxSpawnClientAllocs; const unsigned long long gxA0 = g_gxAllocs;	// moduleCost: phase D split
 	TheGameLogic->sendObjectCreated( this );
+	g_gxSpawnClientAllocs += g_gxAllocs - gxA0; }
 
 }
 
