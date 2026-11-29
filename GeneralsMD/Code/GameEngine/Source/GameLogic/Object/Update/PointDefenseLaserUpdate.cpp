@@ -33,6 +33,7 @@
 #include <emscripten.h>
 #endif
 
+#include <typeinfo>
 #include "Common/BitFlagsIO.h"
 #include "Common/RandomValue.h"
 #include "Common/ThingTemplate.h"
@@ -48,6 +49,8 @@
 #include "GameLogic/Module/PointDefenseLaserUpdate.h"
 #include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Weapon.h"
+#include "GameLogic/GxMissileRows.h"	// web port: match rule missileRows
+#include "GameLogic/TerrainLogic.h"
 
 
 
@@ -63,15 +66,24 @@ PointDefenseLaserUpdateModuleData::PointDefenseLaserUpdateModuleData()
 }
 
 //-------------------------------------------------------------------------------------------------
-/*static*/ void PointDefenseLaserUpdateModuleData::buildFieldParse(MultiIniFieldParse& p)
+/*static*/ // Web port (switch laserCells, eighth word bit 5): every laser's target kinds, gathered into one
+// union as the INI is read (PartitionManager.cpp counts the objects of those kinds per cell)
+extern KindOfMaskType g_gxLaserKinds;
+static void gxParseLaserKinds(INI *ini, void *instance, void *store, const void *userData)
+{
+	KindOfMaskType::parseFromINI(ini, instance, store, userData);
+	g_gxLaserKinds.set(*(const KindOfMaskType *)store);
+}
+
+void PointDefenseLaserUpdateModuleData::buildFieldParse(MultiIniFieldParse& p)
 {
 	ModuleData::buildFieldParse(p);
 
 	static const FieldParse dataFieldParse[] =
 	{
 		{ "WeaponTemplate",				INI::parseWeaponTemplate,				nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_weaponTemplate ) },
-		{ "PrimaryTargetTypes",		KindOfMaskType::parseFromINI,								nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_primaryTargetKindOf ) },
-		{ "SecondaryTargetTypes",	KindOfMaskType::parseFromINI,								nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_secondaryTargetKindOf ) },
+		{ "PrimaryTargetTypes",		gxParseLaserKinds,								nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_primaryTargetKindOf ) },
+		{ "SecondaryTargetTypes",	gxParseLaserKinds,								nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_secondaryTargetKindOf ) },
 		{ "ScanRate",							INI::parseDurationUnsignedInt,	nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_scanFrames ) },
 		{ "ScanRange",						INI::parseReal,									nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_scanRange ) },
 		{ "PredictTargetVelocityFactor", INI::parseReal,					nullptr, offsetof( PointDefenseLaserUpdateModuleData, m_velocityFactor ) },
@@ -89,6 +101,7 @@ PointDefenseLaserUpdate::PointDefenseLaserUpdate( Thing *thing, const ModuleData
 	R().m_gxReload = getPointDefenseLaserUpdateModuleData()->m_scanFrames;
 	R().m_nextShotAvailableInFrames = 0;
 	R().m_inRange  					= false;
+	R().m_gxRowTarget = 0;
 	setWakeFrame(getObject(), UPDATE_SLEEP_NONE);// No starting sleep, but we want to sleep later.
 }
 
@@ -152,7 +165,7 @@ UpdateSleepTime PointDefenseLaserUpdate::update()
 	}
 
 	//Periodic scanning (expensive)
-	if( scanClosestTarget() )
+	if( scanClosestTarget() || R().m_gxRowTarget )
 	{
 		//1 frame can make a big difference so fire ASAP!
 		fireWhenReady();
@@ -163,6 +176,11 @@ UpdateSleepTime PointDefenseLaserUpdate::update()
 //-------------------------------------------------------------------------------------------------
 void PointDefenseLaserUpdate::fireWhenReady()
 {
+	if( R().m_gxRowTarget )
+	{
+		gxFireAtRow();	// web port (missileRows): the tracked target is a missile row
+		return;
+	}
 	const PointDefenseLaserUpdateModuleData *data = getPointDefenseLaserUpdateModuleData();
 
 	//Track our target
@@ -270,6 +288,8 @@ public:
 	virtual const char* debugGetName() { return "PartitionFilterPointDefenseTarget"; }
 #endif
 };
+extern const std::type_info *g_gxLaserFilterType;
+static const bool s_gxLaserFilterReg = (g_gxLaserFilterType = &typeid(PartitionFilterPointDefenseTarget), true);
 
 #ifdef __EMSCRIPTEN__
 extern int GLES3_Page_Switches();
@@ -397,6 +417,9 @@ Object* PointDefenseLaserUpdate::gxScan(Bool filtered)
 			continue;
 		}
 
+		if( other->testStatus( OBJECT_STATUS_MASKED ) && gxMissileRowIsProxy( other ) )
+			continue;	// web port (missileRows): a hidden stand-in, not a missile
+
 		// Since we don't have an actual weapon or a weapon set, we lose all of the automatic checks.
 		// "Borrow" the check for being an AA only laser to stop from shooting planes on airports.
 		if( !other->isAirborneTarget() && !(data->m_weaponTemplate->getAntiMask() & WEAPON_ANTI_GROUND) )
@@ -455,36 +478,68 @@ Object* PointDefenseLaserUpdate::gxScan(Bool filtered)
 		}
 	}
 
-	if( bestTargetInRange[ 0 ] )
+	// web port (match rule missileRows): missile rows are point-defense targets too, by the same tests
+	UnsignedInt rowIn[2] = { 0, 0 }, rowOut[2] = { 0, 0 };
+	Real rowInDist[2] = { 0, 0 }, rowOutDist[2] = { 0, 0 };
+	const Int rows = gxMissileRowsCount();
+	for( Int i = 0; i < rows; ++i )
 	{
-		//This is the best primary target in range.
-		R().m_bestTargetID = bestTargetInRange[ 0 ]->getID();
-		R().m_inRange = true;
-		return bestTargetInRange[ 0 ];
+		UnsignedInt key;
+		Coord3D pos;
+		const ThingTemplate *tmpl;
+		if( !gxMissileRowGet( i, &key, &pos, &tmpl, nullptr, nullptr ) )
+			continue;
+		if( tmpl->isAnyKindOf( data->m_primaryTargetKindOf ) )
+			index = 0;
+		else if( tmpl->isAnyKindOf( data->m_secondaryTargetKindOf ) )
+			index = 1;
+		else
+			continue;
+		const Bool airborne = pos.z - TheTerrainLogic->getGroundHeight( pos.x, pos.y ) > -(3*3)*TheGlobalData->m_gravity;
+		if( !airborne && !(data->m_weaponTemplate->getAntiMask() & WEAPON_ANTI_GROUND) )
+			continue;
+		const Real fDist = sqrt( sqr( pos.x - me->getPosition()->x ) + sqr( pos.y - me->getPosition()->y ) );
+		if( fDist > data->m_scanRange || !gxMissileRowIsEnemyOf( i, me ) )
+			continue;
+		if( fDist <= fireRange )
+		{
+			if( !rowIn[index] || fDist < rowInDist[index] )
+			{
+				rowInDist[index] = fDist;
+				rowIn[index] = key;
+			}
+		}
+		else if( !rowOut[index] || fDist < rowOutDist[index] )
+		{
+			rowOutDist[index] = fDist;
+			rowOut[index] = key;
+		}
 	}
 
-	if( bestTargetInRange[ 1 ] )
+	// order: primary in range, secondary in range, primary out of range, secondary out of range; at each
+	// step the closer of the best object and the best row (rows only while the match rule has made any)
+	R().m_gxRowTarget = 0;
+	for( Int step = 0; step < 4; ++step )
 	{
-		//This is the best secondary target in range.
-		R().m_bestTargetID = bestTargetInRange[ 1 ]->getID();
-		R().m_inRange = true;
-		return bestTargetInRange[ 1 ];
-	}
-
-	if( bestTargetOutOfRange[ 0 ] )
-	{
-		//This is the best primary target out of range.
-		R().m_bestTargetID = bestTargetOutOfRange[ 0 ]->getID();
-		R().m_inRange = false;
-		return bestTargetOutOfRange[ 0 ];
-	}
-
-	if( bestTargetOutOfRange[ 1 ] )
-	{
-		//This is the best secondary target out of range.
-		R().m_bestTargetID = bestTargetOutOfRange[ 1 ]->getID();
-		R().m_inRange = false;
-		return bestTargetOutOfRange[ 1 ];
+		const Int k = step & 1;
+		const Bool in = step < 2;
+		Object *obj = in ? bestTargetInRange[k] : (bestTargetInRange[k] ? nullptr : bestTargetOutOfRange[k]);
+		const Real objDist = obj ? (in ? closestDist[k] : closestOutsideRange[k]) : 0.0f;
+		const UnsignedInt row = in ? rowIn[k] : (rowIn[k] ? 0 : rowOut[k]);
+		const Real rowDist = in ? rowInDist[k] : rowOutDist[k];
+		if( row && (!obj || rowDist < objDist) )
+		{
+			R().m_bestTargetID = INVALID_ID;
+			R().m_gxRowTarget = row;
+			R().m_inRange = in;
+			return nullptr;
+		}
+		if( obj )
+		{
+			R().m_bestTargetID = obj->getID();
+			R().m_inRange = in;
+			return obj;
+		}
 	}
 
 	//Utter failure -- nothing on the scope.
@@ -492,6 +547,66 @@ Object* PointDefenseLaserUpdate::gxScan(Bool filtered)
 	R().m_inRange = false;
 	return nullptr;
 }
+
+// web port (match rule missileRows): fireWhenReady with a missile row as the tracked target
+void PointDefenseLaserUpdate::gxFireAtRow()
+{
+	const PointDefenseLaserUpdateModuleData *data = getPointDefenseLaserUpdateModuleData();
+	Object *me = getObject();
+	const UnsignedInt key = R().m_gxRowTarget;
+	Coord3D pos;
+	Bool have = gxMissileRowFind( key, &pos, nullptr );
+	if( have )
+	{
+		WeaponBonus bonus;
+		bonus.clear();
+		const Real fireRange = data->m_weaponTemplate->getAttackRange( bonus );
+		const Real fDist = sqrt( sqr( pos.x - me->getPosition()->x ) + sqr( pos.y - me->getPosition()->y ) );
+		if( fDist < fireRange )
+			R().m_inRange = true;
+		else if( R().m_inRange )
+		{
+			R().m_nextScanFrames = GameLogicRandomValue( 0, 3 );
+			R().m_gxRowTarget = 0;
+			if( !R().m_nextScanFrames )
+			{
+				scanClosestTarget();
+				R().m_nextScanFrames = data->m_scanFrames;
+				have = false;
+			}
+		}
+		else
+			R().m_inRange = false;
+	}
+	if( R().m_nextShotAvailableInFrames > 0 )
+	{
+		R().m_nextShotAvailableInFrames--;
+		return;
+	}
+	WeaponTemplate *wt = data->m_weaponTemplate;
+	if( wt && have && R().m_inRange && R().m_gxRowTarget == key )
+	{
+		WeaponBonus bonus;
+		bonus.clear();
+		Weapon* w = TheWeaponStore->allocateNewWeapon( wt, TERTIARY_WEAPON );
+		w->loadAmmoNow( me );
+		w->fireWeapon( me, &pos );	// the beam and fire FX; its damage at a point hits nothing
+		deleteInstance(w);
+		gxMissileRowDamage( key, wt->getPrimaryDamage( bonus ), wt->getDamageType(), wt->getDeathType(), me->getID() );
+		R().m_nextShotAvailableInFrames = wt->getDelayBetweenShots( bonus );
+		if( !gxMissileRowFind( key, nullptr, nullptr ) )
+		{
+			R().m_nextScanFrames = GameLogicRandomValue( 0, 3 );
+			R().m_gxRowTarget = 0;
+			if( !R().m_nextScanFrames )
+			{
+				scanClosestTarget();
+				R().m_nextScanFrames = data->m_scanFrames;
+			}
+		}
+	}
+}
+
 
 // ------------------------------------------------------------------------------------------------
 /** CRC */

@@ -49,6 +49,7 @@
 #include "Common/Xfer.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/FXList.h"
+#include "GameClient/GameClient.h"	// TheGameClient (fireFXQueue drain)
 #include "GameClient/Shadow.h"
 #include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"		// for real-time frame
@@ -85,6 +86,8 @@ static inline Bool isValidTimeToCalcLogicStuff()
 
 #if defined(DEBUG_CRC) && defined(RTS_DEBUG)
 #include <cstdarg>
+#include <unordered_map>	// robjPool
+#include <string>
 class LogClass
 {
 public:
@@ -393,6 +396,21 @@ void ModelConditionInfo::preloadAssets( TimeOfDay timeOfDay, Real scale )
 	if( m_modelName.isEmpty() == FALSE )
 	{
 		TheDisplay->preloadModelAssets( m_modelName );
+	}
+
+	// web port: preloadAnims (ninth word bit 0, collide): the state's animations load here too, so a
+	// unit's first walk / death / attack animation doesn't stop the game for a synchronous file read
+	// (~20 ms a file). Drawing only (the asset manager keeps them): same game.
+	extern int GLES3_Page_Switches9();
+	if( GLES3_Page_Switches9() & 1 )
+	{
+		for( W3DAnimationVector::const_iterator it = m_animations.begin(); it != m_animations.end(); ++it )
+		{
+			if( it->getName().isEmpty() )
+				continue;
+			HAnimClass *anim = it->getAnimHandle();
+			REF_PTR_RELEASE( anim );
+		}
 	}
 
 	// this can be called from the client, which is problematic
@@ -1136,6 +1154,15 @@ void W3DModelDrawModuleData::preloadAssets( TimeOfDay timeOfDay, Real scale ) co
 
 	}
 
+	// web port: preloadAnims (ninth word bit 0): transitions between states (e.g. a building's damage
+	// steps) have their own models and animations
+	extern int GLES3_Page_Switches9();
+	if( GLES3_Page_Switches9() & 1 )
+	{
+		for( TransitionMap::iterator it = m_transitionMap.begin(); it != m_transitionMap.end(); ++it )
+			it->second.preloadAssets( timeOfDay, scale );
+	}
+
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1722,6 +1749,128 @@ const ModelConditionInfo* W3DModelDrawModuleData::findBestInfo(const ModelCondit
 //-------------------------------------------------------------------------------------------------
 
 //-------------------------------------------------------------------------------------------------
+#include "Common/GxTime.h"
+// moduleCost (measuring only): model draw creation split by name in the module table
+#define GX_MCOST(name) static int gxMk_ = -1; \
+	GxCostScope gxMCost_(&GxTimeState::mod, gxCostOn() ? (gxMk_ < 0 ? (gxMk_ = (int)NAMEKEY(name)) : gxMk_) : -1)
+// Phase 13 C (ninth word bit 12, robjPool; same game, client only): render objects of destroyed model
+// draws are kept per (model, scale, house color) and handed to the next draw of that model instead of
+// cloning the prototype again (Create_Render_Obj: ~50 us per unit / missile / debris piece). On take the
+// object is put back to what a fresh clone has: transform, hidden flags (own and per sub-object, as the
+// first clone of that key had them), animation, captured bones, object scale, collision type, user data.
+// Objects someone else still holds (refs > 1) and models with particle emitters are not pooled.
+// Shadows / decals / tracks are not part of the pool (their owners add and remove their own).
+// ponytail: up to 32 per key, cleared on GameClient::reset; raise the cap if misses stay high.
+struct GxRobjPoolKey
+{
+	AsciiString model; UnsignedInt scaleBits; Int color;
+	bool operator==(const GxRobjPoolKey &o) const { return scaleBits == o.scaleBits && color == o.color && model == o.model; }
+};
+struct GxRobjPoolHash { size_t operator()(const GxRobjPoolKey &k) const { return std::hash<std::string>()(k.model.str()) ^ (k.scaleBits * 2654435761u) ^ (UnsignedInt)k.color; } };
+struct GxRobjPoolEntry { std::vector<RenderObjClass *> free; std::vector<char> subHidden; Int collision = 0; Bool poolable = true; Bool seen = false; };
+static std::unordered_map<GxRobjPoolKey, GxRobjPoolEntry, GxRobjPoolHash> &gxRobjPool()
+{
+	static std::unordered_map<GxRobjPoolKey, GxRobjPoolEntry, GxRobjPoolHash> p; return p;
+}
+static GxRobjPoolKey gxRobjKey(const char *model, Real scale, Int hexColor)
+{
+	GxRobjPoolKey k; k.model = model; memcpy(&k.scaleBits, &scale, sizeof(k.scaleBits)); k.color = hexColor; return k;
+}
+static void gxRobjPoolClear()
+{
+	for (auto &kv : gxRobjPool())
+		for (RenderObjClass *r : kv.second.free) REF_PTR_RELEASE(r);
+	gxRobjPool().clear();
+}
+extern void (*g_gxRobjPoolClear)();	// GameClient.cpp: called from GameClient::reset
+
+/// web port (combat, missileRows): the model a template's W3DModelDraw shows in its default state, for
+/// things drawn as rows (GxMissileRows.cpp -> gxRowSpawn); null if it has none. Cached per template.
+const char *gxDefaultModelName(const ThingTemplate *tmpl)
+{
+	static std::unordered_map<const ThingTemplate *, AsciiString> s_names;
+	auto it = s_names.find(tmpl);
+	if (it == s_names.end())
+	{
+		AsciiString name;
+		const ModuleInfo &mi = tmpl->getDrawModuleInfo();
+		for (Int i = 0; i < mi.getCount() && name.isEmpty(); ++i)
+		{
+			if (mi.getNthName(i) != "W3DModelDraw")
+				continue;
+			const W3DModelDrawModuleData *d = (const W3DModelDrawModuleData *)mi.getNthData(i);
+			const ModelConditionInfo *info = d ? d->findBestInfo(ModelConditionFlags()) : nullptr;
+			if (info)
+				name = info->m_modelName;
+		}
+		it = s_names.emplace(tmpl, name).first;
+	}
+	return it->second.isEmpty() ? nullptr : it->second.str();
+}
+
+/// A render object for (model, scale, house color): a pooled one reset to fresh-clone state, else a new clone.
+RenderObjClass *gxRobjTake(const char *model, Real scale, Int hexColor)
+{
+	if (!(GLES3_Page_Switches9() & 4096))
+		return W3DDisplay::m_assetManager->Create_Render_Obj(model, scale, hexColor);
+	g_gxRobjPoolClear = &gxRobjPoolClear;
+	GxRobjPoolEntry &e = gxRobjPool()[gxRobjKey(model, scale, hexColor)];
+	if (!e.free.empty())
+	{
+		RenderObjClass *r = e.free.back(); e.free.pop_back();
+		r->Set_Transform(Matrix3D(true));
+		r->Set_Hidden(FALSE);
+		r->Set_Animation_Hidden(FALSE);
+		r->Set_Animation();
+		const Int nb = r->Get_Num_Bones();
+		for (Int b = 0; b < nb; ++b)
+			if (r->Is_Bone_Captured(b)) r->Release_Bone(b);
+		r->Set_ObjectScale(1.0f);
+		r->Set_Collision_Type(e.collision);
+		r->Set_User_Data(nullptr);
+		const Int ns = r->Get_Num_Sub_Objects();
+		for (Int i = 0; i < ns && i < (Int)e.subHidden.size(); ++i)
+		{
+			RenderObjClass *sub = r->Get_Sub_Object(i);
+			if (sub) { sub->Set_Hidden(e.subHidden[i] != 0); sub->Release_Ref(); }
+		}
+		return r;
+	}
+	RenderObjClass *r = W3DDisplay::m_assetManager->Create_Render_Obj(model, scale, hexColor);
+	if (r && !e.seen)
+	{
+		e.seen = true;
+		e.collision = r->Get_Collision_Type();
+		const Int ns = r->Get_Num_Sub_Objects();
+		e.subHidden.resize(ns);
+		for (Int i = 0; i < ns; ++i)
+		{
+			RenderObjClass *sub = r->Get_Sub_Object(i);
+			e.subHidden[i] = sub && sub->Is_Hidden() ? 1 : 0;
+			if (sub && (sub->Class_ID() == RenderObjClass::CLASSID_PARTICLEEMITTER || sub->Get_Num_Sub_Objects() > 0))
+				e.poolable = false;	// emitters keep emitting state; nested aggregates: not reset here
+			if (sub) sub->Release_Ref();
+		}
+	}
+	return r;
+}
+
+/// Hand back a render object taken with gxRobjTake (already out of the scene); released if it can't be kept.
+void gxRobjGive(RenderObjClass *r, const char *model, Real scale, Int hexColor)
+{
+	if (!r) return;
+	if (GLES3_Page_Switches9() & 4096)
+	{
+		auto it = gxRobjPool().find(gxRobjKey(model, scale, hexColor));
+		if (it != gxRobjPool().end() && it->second.poolable && it->second.free.size() < 32 && r->Num_Refs() == 1)
+		{
+			it->second.free.push_back(r);
+			return;
+		}
+	}
+	REF_PTR_RELEASE(r);
+}
+
 //-------------------------------------------------------------------------------------------------
 W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawModule(thing, moduleData)
 {
@@ -1748,9 +1897,10 @@ W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawMod
 	gxForgetSubObjIndices();
 
 	// only validate the current time-of-day and weather conditions by default.
+	{ GX_MCOST("ModelCtorTimeWeather");	// moduleCost
 	getW3DModelDrawModuleData()->validateStuffForTimeAndWeather(getDrawable(),
 											TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT,
-											TheGlobalData->m_weather == WEATHER_SNOWY);
+											TheGlobalData->m_weather == WEATHER_SNOWY); }
 
 	ModelConditionFlags emptyFlags;
 	const ModelConditionInfo* info = findBestInfo(emptyFlags);
@@ -1781,7 +1931,7 @@ W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawMod
     }
   }
 
-	setModelState(info);
+	{ GX_MCOST("ModelCtorSetState"); setModelState(info); }	// moduleCost
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2846,7 +2996,13 @@ void W3DModelDraw::nukeCurrentRender(Matrix3D* xform)
 			*xform = m_renderObject->Get_Transform();
 		if (W3DDisplay::m_3DScene != nullptr)
 			W3DDisplay::m_3DScene->Remove_Render_Object(m_renderObject);
-		REF_PTR_RELEASE(m_renderObject);
+		if (m_gxRobjModel.isNotEmpty())
+		{
+			gxRobjGive(m_renderObject, m_gxRobjModel.str(), m_gxRobjScale, m_gxRobjColor);	// robjPool
+			m_gxRobjModel.clear();
+		}
+		else
+			REF_PTR_RELEASE(m_renderObject);
 		m_renderObject = nullptr;
 	}
 	else
@@ -3113,7 +3269,8 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 		}
 		else
 		{
-			m_renderObject = W3DDisplay::m_assetManager->Create_Render_Obj(newState->m_modelName.str(), draw->getScale(), m_hexColor);
+			{ GX_MCOST("ModelCreateRobj"); m_renderObject = gxRobjTake(newState->m_modelName.str(), draw->getScale(), m_hexColor);
+			  m_gxRobjModel = newState->m_modelName; m_gxRobjScale = draw->getScale(); m_gxRobjColor = m_hexColor; }	// moduleCost
 			DEBUG_ASSERTCRASH(m_renderObject, ("*** ASSET ERROR: Model %s not found!",newState->m_modelName.str()));
 			// store's ANIM bit (combat): the bone workers take their units from the store's ANIM list
 			if (m_renderObject && m_renderObject->Class_ID() == RenderObjClass::CLASSID_HLOD && draw->getObject())
@@ -3123,11 +3280,11 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 		//BONEPOS_LOG(("validateStuff() from within W3DModelDraw::setModelState()"));
 		//BONEPOS_DUMPREAL(draw->getScale());
 
-		newState->validateStuff(m_renderObject, draw->getScale(), getW3DModelDrawModuleData()->m_extraPublicBones);
+		{ GX_MCOST("ModelValidate"); newState->validateStuff(m_renderObject, draw->getScale(), getW3DModelDrawModuleData()->m_extraPublicBones); }	// moduleCost
 		// ensure that any muzzle flashes from the *new* state, start out hidden...
 //		hideAllMuzzleFlashes(newState, m_renderObject);//moved to above
-		rebuildWeaponRecoilInfo(newState);
-		doHideShowSubObjs(&newState->m_hideShowVec);
+		{ GX_MCOST("ModelRecoilInfo"); rebuildWeaponRecoilInfo(newState); }	// moduleCost
+		{ GX_MCOST("ModelHideShow"); doHideShowSubObjs(&newState->m_hideShowVec); }	// moduleCost
 
 #if defined(RTS_DEBUG)	//art wants to see buildings without flags as a test.
 		if (TheGlobalData->m_hideGarrisonFlags && draw->isKindOf(KINDOF_STRUCTURE))
@@ -3143,6 +3300,7 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 				TheTerrainTracksRenderObjClassSystem != nullptr &&
 				!getW3DModelDrawModuleData()->m_trackFile.isEmpty())
 		{
+			GX_MCOST("ModelTrack");	// moduleCost
 			m_trackRenderObject = TheTerrainTracksRenderObjClassSystem->bindTrack(m_renderObject, 1.0f*MAP_XY_FACTOR, getW3DModelDrawModuleData()->m_trackFile.str());
 			if (draw && m_trackRenderObject)
 				m_trackRenderObject->setOwnerDrawable(draw);
@@ -3163,7 +3321,7 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 			shadowInfo.m_offsetY				= tmplate->getShadowOffsetY();
 
 			DEBUG_ASSERTCRASH(m_shadow == nullptr, ("m_shadow is not null"));
-			m_shadow = TheW3DShadowManager->addShadow(m_renderObject, &shadowInfo, draw);
+			{ GX_MCOST("ModelShadow"); m_shadow = TheW3DShadowManager->addShadow(m_renderObject, &shadowInfo, draw); }	// moduleCost
 			if (m_shadow)
 			{	m_shadow->enableShadowInvisible(m_fullyObscuredByShroud);
 				m_shadow->enableShadowRender(m_shadowEnabled);
@@ -3219,7 +3377,7 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 
 			// add render object to our scene
 			if (W3DDisplay::m_3DScene != nullptr)
-				W3DDisplay::m_3DScene->Add_Render_Object(m_renderObject);
+				{ GX_MCOST("ModelSceneAdd"); W3DDisplay::m_3DScene->Add_Render_Object(m_renderObject); }	// moduleCost
 
 			// tie in our drawable as the user data pointer in the render object
 			m_renderObject->Set_User_Data(draw->getDrawableInfo());
@@ -3240,7 +3398,7 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 			// as the previous one
 			//
 			m_renderObject->Set_Transform(transform);
-			onRenderObjRecreated();
+			{ GX_MCOST("ModelRecreated"); onRenderObjRecreated(); }	// moduleCost
 		}
 	}
 	else
@@ -3799,6 +3957,57 @@ Int W3DModelDraw::getBarrelCount(WeaponSlotType wslot) const
 		m_curState->m_weaponBarrelInfoVec[wslot].size() : 0;
 }
 
+// Phase 13 (eighth word bit 14, fireBoneCache; same game): fire-bone transforms kept for the frame per
+// render object and bone, so several shots from one model in a frame ask the hierarchy once. Client only.
+// The key includes the model's own transform, so a move / turn between shots re-asks. (ponytail: a
+// turret pose change with the same root transform in one frame still hits; visual only, switch OFF
+// unless it gains.)
+static Matrix3D gxBoneTransform(RenderObjClass *robj, Int bone)
+{
+	if (!(GLES3_Page_Switches8() & 16384))
+		return robj->Get_Bone_Transform(bone);
+	struct Slot { RenderObjClass *r; Int b; UnsignedInt f; Matrix3D t, m; };
+	static Slot slots[64];
+	const UnsignedInt f = TheGameLogic->getFrame();
+	Slot &s = slots[(((uintptr_t)robj >> 4) ^ (UnsignedInt)bone * 31u) & 63];
+	const Matrix3D &t = robj->Get_Transform();
+	if (s.r != robj || s.b != bone || s.f != f || memcmp(&s.t, &t, sizeof(Matrix3D)) != 0)
+	{ s.r = robj; s.b = bone; s.f = f; s.t = t; s.m = robj->Get_Bone_Transform(bone); }
+	return s.m;
+}
+
+struct GxFireFX
+{
+	DrawableID id; const W3DModelDraw *draw; const ModelConditionInfo *state; RenderObjClass *robj;
+	Int bone; const FXList *fxl; Real speed, radius; Bool hasVictim; Coord3D victim;
+};
+static std::vector<GxFireFX> &gxFireFXQueue() { static std::vector<GxFireFX> q; return q; }
+
+void W3DModelDraw::gxDrainFireFX(Bool play)
+{
+	std::vector<GxFireFX> &q = gxFireFXQueue();
+	if (q.empty()) return;
+	if (!play) { q.clear(); return; }	// GameClient::reset: drawables are going away
+	for (size_t i = 0; i < q.size(); ++i)
+	{
+		const GxFireFX &e = q[i];
+		Drawable *d = TheGameClient->findDrawableByID(e.id);
+		if (d == nullptr) continue;	// gone before the client ran: its FX would have been under way
+		const W3DModelDraw *md = nullptr;
+		for (DrawModule **dm = d->getDrawModules(); *dm; ++dm)
+			if (*dm == static_cast<const DrawModule *>(e.draw)) { md = e.draw; break; }
+		Matrix3D mtx;
+		if (md && md->m_renderObject == e.robj && md->m_curState == e.state)
+			mtx = gxBoneTransform(e.robj, e.bone);
+		else
+			mtx = *d->getTransformMatrix();	// model changed since the shot: fire from the drawable
+		Coord3D pos;
+		pos.x = mtx.Get_X_Translation(); pos.y = mtx.Get_Y_Translation(); pos.z = mtx.Get_Z_Translation();
+		FXList::doFXPos(e.fxl, &pos, &mtx, e.speed, e.hasVictim ? &e.victim : nullptr, e.radius);
+	}
+	q.clear();
+}
+
 //-------------------------------------------------------------------------------------------------
 Bool W3DModelDraw::handleWeaponFireFX(WeaponSlotType wslot, Int specificBarrelToUse, const FXList* fxl, Real weaponSpeed, const Coord3D* victimPos, Real damageRadius)
 {
@@ -3828,10 +4037,25 @@ Bool W3DModelDraw::handleWeaponFireFX(WeaponSlotType wslot, Int specificBarrelTo
 		if (info.m_fxBone && m_renderObject)
 		{
 			const Object *logicObject = getDrawable()->getObject();// This is slow, so store it
+			// Phase 13 (eighth word bit 15, fireFXQueue; same game): FXList uses only the client random
+			// stream and makes only drawables / particles, so the FX is queued here and played by
+			// GameClient::update after the logic tick, where the bone transform is current anyway.
+			// Recoil / muzzle flash state below still changes now; `handled` is the same either way.
+			if ((GLES3_Page_Switches8() & 32768) && (!m_renderObject->Is_Hidden() || logicObject == nullptr))
+			{
+				GxFireFX q;
+				q.id = getDrawable()->getID(); q.draw = this; q.state = m_curState; q.robj = m_renderObject;
+				q.bone = info.m_fxBone; q.fxl = fxl; q.speed = weaponSpeed; q.radius = damageRadius;
+				q.hasVictim = victimPos != nullptr; if (victimPos) q.victim = *victimPos;
+				extern void (*g_gxDrainFireFX)(Bool);	// GameClient.cpp: drained at the start of the client update
+				g_gxDrainFireFX = &W3DModelDraw::gxDrainFireFX;
+				gxFireFXQueue().push_back(q);
+			}
+			else
 			if( ! m_renderObject->Is_Hidden() || (logicObject == nullptr) )
 			{
 				// I can ask the drawable's bone position if I am not hidden (if I have no object I have no choice)
-				Matrix3D mtx = m_renderObject->Get_Bone_Transform(info.m_fxBone);
+				Matrix3D mtx = gxBoneTransform(m_renderObject, info.m_fxBone);
 				Coord3D pos;
 				pos.x = mtx.Get_X_Translation();
 				pos.y = mtx.Get_Y_Translation();

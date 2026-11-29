@@ -70,6 +70,7 @@ struct PointDefenseLaserUpdateRow
 	Bool m_inRange;
 	Int m_nextScanFrames;
 	Int m_nextShotAvailableInFrames;
+	UnsignedInt m_gxRowTarget;	///< web port (missileRows): key of the missile row tracked instead of an object, 0 none
 };
 
 class PointDefenseLaserUpdate : public UpdateModule
@@ -88,6 +89,7 @@ public:
 
 	Object* scanClosestTarget();
 	Object* gxScan(Bool filtered);	///< web port: scanClosestTarget, with or without the search filters (switch laserFilters)
+	void gxFireAtRow();	///< web port (missileRows): fireWhenReady for a missile-row target
 	void fireWhenReady();
 
 protected:

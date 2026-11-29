@@ -71,5 +71,6 @@ public:
 
 	// DieModuleInterface
 	virtual void onDie( const DamageInfo *damageInfo );
+	void gxRowDeath( const DamageInfo *damageInfo );	///< web port (missileRows): onDie's effects at the object, which stays (a row stand-in)
 
 };

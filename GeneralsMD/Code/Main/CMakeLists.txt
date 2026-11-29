@@ -174,9 +174,9 @@ if(EMSCRIPTEN)
     if(GX_WEB_WORKER)
         # Fixed heap for the worker build: with shared memory, ALLOW_MEMORY_GROWTH makes the
         # JS glue re-check the heap views on every access (growMemViews in profiles).
-        # 1 GB: peak use measured at ~310 MB in a LAN game and ~410 MB in a 13-minute 3v3 replay
-        # at Very High (GXMEM log); 2 GB could fail to allocate on low-memory machines.
-        list(APPEND EMSCRIPTEN_ASYNC_FLAGS "-sALLOW_MEMORY_GROWTH=0" "-sINITIAL_MEMORY=1073741824")
+        # 2 GB since 2026-11-28 (user's call): with mimalloc and preloadAssets the old 1 GB ran out
+        # (Aborted(OOM) in merge8-ai7). Cost: low-memory machines may fail to reserve 2 GB.
+        list(APPEND EMSCRIPTEN_ASYNC_FLAGS "-sALLOW_MEMORY_GROWTH=0" "-sINITIAL_MEMORY=2147483648")
     endif()
     target_link_options(z_generals PRIVATE ${EMSCRIPTEN_ASYNC_FLAGS})
     target_compile_options(z_generals PRIVATE "-sUSE_SDL=2")

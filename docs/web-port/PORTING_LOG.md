@@ -5017,6 +5017,69 @@ Level within noise. batchScan on is timed once query's pass lands.
   (new units 50-110 ms each, about 300-750 allocations); script conditions 0.48 ms/tick
   (SKIRMISH_SPECIAL_POWER_READY 0.26).
 
+## 2026-11-28 (query): phase 13 parts B and E (powerRows bit 25 ON, areaRows bit 26 OFF)
+- powerRows (eighth word bit 25, default on): every SpecialPowerModule lists itself under its power's template ID
+  (SpecialPowerModule::gxPowerRows; swap-remove on destruction). evaluateSkirmishSpecialPowerIsReady reads that list
+  with the same filters as the walk (controlling player, not under construction / disabled, the object's module for the
+  power, canUseSpecialPower). The ready frame must be read through the const interface: the non-const
+  getReadyFrame() overload returns the raw frame and skips the shared-sync / pause handling. With verify (first word
+  bit 21) the walk also runs and is compared ("GXVERIFY nameMaps ... powerRows").
+  Battle: SKIRMISH_SPECIAL_POWER_READY 0.28 -> 0.008 ms/tick; work ms/tick inside noise (off 31.19/30.49, on
+  30.79/30.77; p99 and over-100 ms frames unchanged). ai7 verify 12000 frames 0 mismatches of 333,824; ai7 36004 and
+  referee match.
+- areaRows (eighth word bit 26, default off): PLAYER_HAS_UNIT_TYPE_IN_AREA, PLAYER_HAS_UNIT_KIND_IN_AREA and
+  SKIRMISH_VALUE_IN_AREA summed per template from Player::m_gxByTmpl. Exact, but slower (0.07 -> 0.8-1.0 ms/tick for
+  SKIRMISH_VALUE_IN_AREA) since that index is rebuilt on every team membership change. Off.
+- tmplRowsIncr (eighth word bit 27, default on; set OFF in query-79, see below): Player::m_gxByTmpl (#2) takes each team join / leave
+  (Player::becomingTeamMember: push, or swap-remove) instead of a full rebuild on next use. The producer list is redone
+  from those lists only when asked (gxRefreshProducers): a new object joins its team (Object.cpp setTeam) before its
+  modules exist, so the producer check can't be made at join time (first try: 96 verify mismatches). Verify compares the
+  kept index with a fresh walk. With areaRows on, SKIRMISH_VALUE_IN_AREA 0.79 -> 0.14 ms/tick. ai7 logic
+  9.80 vs 9.83 ms/tick (default vs tmplRowsIncr + liveCountRows off). Exact: ai7 verify over 12000 frames 0 of 374,784; ai7 36004 frames (areaRows on) and referee
+  match.
+- areaRows stays off: even with incremental rows, 0.137 vs 0.068 ms/tick for the walk. That check rules out only inert
+  objects, so it visits the same objects as the walk. A real gain needs a spatial query of the trigger area.
+- liveCountRows (eighth word bit 28, default off): live counts (countObjectsByThingTemplate with ignoreDead) from the
+  per-template lists. Exact, but no gain (PLAYER_LOST_OBJECT_TYPE 0.032 vs 0.034 ms/tick): those checks cost the
+  name -> template lookups and ObjectTypes copy, not the walk.
+
+## 2026-11-28 (query-79): areaRows ON (trigger-area unit lists), typeCache ON (bit 29), tmplRowsIncr OFF
+- areaRows (eighth word bit 26) now reads a per-trigger list of the objects inside it instead of m_gxByTmpl.
+  Object keeps the triggers its isInside flags name (m_gxTrigIdx/m_gxTrigPos, at most MAX_TRIGGER_AREA_INFOS);
+  Object::gxTrigSync updates s_gxTrigRows (push / swap-remove) at the end of updateTriggerAreaFlags,
+  setTriggerAreaFlagsForChangeInPosition, after xfer load and in the destructor. The check then filters by
+  controlling player and template exactly like the walk, so it reads the same isInside flags the walk reads.
+  SKIRMISH_VALUE_IN_AREA 0.077 -> 0.036/0.040 ms/tick (battle); ai7 IN_TRIGGER_AREA 0.030 -> 0.017. ON.
+- typeCache (eighth word bit 29, new): BUILT_BY_PLAYER, PLAYER_HAS_OBJECT_COMPARISON (evaluatePlayerUnitCondition) and
+  PLAYER_LOST_OBJECT_TYPE keep the resolved template list on the condition's Parameter until g_gxTypeContentGen
+  changes (bumped with every s_gxTypesEpoch bump, after doObjectTypeListMaintenance add/remove and at
+  ScriptEngine::reset). Verify re-resolves and compares ("typeCache"). BUILT_BY_PLAYER 0.060/0.054 -> 0.045 ms/tick;
+  GXCOND total 0.304/0.279 (both off) -> 0.242 (typeCache) -> 0.191/0.203 (both). ON.
+- tmplRowsIncr (bit 27) -> OFF. Nothing on the default path reads m_gxByTmpl: buildMoreIndex (fifth word bit 26),
+  tmplIndex (fifth bit 24), liveCountRows (bit 28) are off and areaRows no longer uses it. The 9.80 vs 9.83 ai7 logic
+  was noise, so it is off by the gain rule. Correction to the entry above / PHASE13_MEASURE: BUILT_BY_PLAYER,
+  OBJECT_COMPARISON and LOST_OBJECT_TYPE do not count from tmplIndex by default; they walk the player's units.
+- Exact: ai7 verify over 12000 frames 0 mismatches of 646,144 (areaRows + typeCache on); ai7 36004 frames and referee match.
+- Work pairs (battle, tickTiming off): off 32.33/34.65, on 33.64/32.49 ms/tick; p99 [144-152 / 141-164]; over 100 ms
+  off 17/20, on 15/9. Inside noise. ai7 logic 11.98 (on) vs 10.93 (off), but every unrelated timer (search, move,
+  physics, aiLoop) was ~8-10% higher in that run too: machine load, not this change. GXCOND in the same runs 0.160 vs 0.184.
+
+## Phase 13 query: laserCells / stealthCells (eighth word bits 5 / 31, both OFF: no real gain)
+- Each partition cell keeps a count per object class (1 = a kind some PointDefenseLaser targets, 2 = stealthed or
+  a garrisonable contain); the scan-manager snapshot keeps the OR per cell. A search whose filter list holds
+  PartitionFilterPointDefenseTarget (laserCells) or PartitionFilterStealthedOrStealthGarrisoned (stealthCells)
+  skips cells with no object of that class. Class is refreshed on STEALTHED changes (setStatus, xfer load).
+- Exact (mt): ai7 verify 12000 frames on and off: every GXVERIFY check 0 mismatches; scan-manager drift
+  22722 in both arms (same answers); the 8 failCache lines (AIPathfind) appear in both arms, not from this change.
+  Referee and ai7 36004 match the recording.
+- Work pairs (battle, mt, tickTiming off): off 36.08/36.77, on 37.54/36.09 ms/tick; p99 [192-199 / 226-240];
+  over 100 ms off 15/19, on 17/16. No gain.
+- moduleCost (ranking only, inflated ~2x): PointDefenseLaserUpdate 1.87 -> 1.40, StealthDetectorUpdate 0.84 -> 0.63
+  ms/tick; cells per call 16.7 -> 10.2 (laser), 16.9 -> 9.5 (stealth). ~0.35 ms/tick real at best, below the noise.
+- Re-time at low load (query-87, 2026-11-28/29, query-84 build, mt, draw off, tickTiming off; arm starts at load < 6, counts
+  only if load < 8 at its end). Strikes work ms/tick: off 38.7 / 39.4, on 35.4 / 35.9; armies off 32.4 / 28.8, on 28.3 / 28.4;
+  frames > 100 ms (strikes) off 6 / 9, on 3 / 3. But the rejected off arm (end load 10.7) read 34.0 strikes / 28.4 armies,
+  faster than both on arms, and moduleCost caps the real saving at ~0.35 ms/tick. Read as noise: both stay OFF.
 ## 2026-11-28 — paths, phase 13 part B: physics step, drawable sync (drawSync, physKernel: both OFF)
 - Measured (battle, GXPHYSK / GXXFK, timers inflate, shares only): PhysicsBehavior's step is 1.15 ms/tick
   before setTransformMatrix (integration, rotation, ground, bounce), 2.81 in it, 0.89 after. Inside every
@@ -5080,6 +5143,194 @@ Level within noise. batchScan on is timed once query's pass lands.
   measured gain. Stays OFF.
 - JetAIUpdate (GXJET, measuring only): its own work is ~0.17 ms/tick with timers on (~0.08 real); 77% of the
   module's time is the AIUpdateInterface base update (ai's state machines). No jet kernel (main agreed).
+## 2026-11-28 (ai): phase 13 part B, filterOrder guard half ON (eighth word bit 19)
+- filterOrder now only reorders the guard search's filters (AIGuard.cpp: weapon test after side, map status,
+  area and flying). The findClosestEnemy half is removed (no gain). Default ON.
+- Gates on ai-p13g (mt): referee matches; merge8-ai7 36004 frames matches (937 s).
+- merge8-ai7 timing, 18000 frames, swapped pairs: logic off 4.958 / 4.797, on 4.711 / 4.680 ms/tick (-3.7%);
+  search 0.642 / 0.626 -> 0.495 / 0.489.
+- Battle, draw off, tickTiming off (off, on, on, off), strikes work 37.9 / 34.4 off vs 34.5 / 40.2 on ms
+  (the second "on" ran at load 12): level, as expected (guard search is ~0.02 ms/tick in the battle).
+- Measuring scopes added (tickTiming only): ~sm.tests / ~sm.enter / ~sm.exit, ~fce, ~cond.viewBlocked /
+  ~cond.inRange / ~cond.canAttack, ~attackMove.stopMoving / ~attackMove.repath. Battle ranking (timers on,
+  inflated): AIAttackMoveToState self 1.40 ms (507 calls), ~sm.transitions 1.31 (1542), ~sm.tests 0.61 (283),
+  ~sm.enter 0.49, canAttack 0.33, viewBlocked 0.14, inRange 0.12, stopMoving 0.13. No single big item: the
+  per-frame attack cost is many ~1 us calls.
+
+## 2026-11-29 (ai): phase 13 part B, attackTests ON (eighth word bit 20, exact): attack-state transition tests
+- The attack machines' per-frame transition tests (outOfWeaponRangeObject / Position, wantToSquishTarget; also
+  the turret aim state's range test) run cheap tests first: weapon range before the line-of-sight walk (which
+  only runs when in range, and only for units that need sight), the rule-wide and player crush tests before
+  the container, turret and crush tests. All tests only read, so the answer is the same; the old bodies are
+  kept as the reference and compared in verify mode (GXVERIFY attackTests, no mismatch lines).
+- Gates on ai-p13h (mt): referee matches (verify on); merge8-ai7 6000 frames with verify matches; merge8-ai7
+  36004 frames matches (520 s).
+- Battle, draw off, tickTiming off (off, on, on, off): strikes work 41.1 / 42.6 off vs 39.7 / 39.5 on ms
+  (-6%), armies 32.4 / 36.1 vs 31.3 / 30.4, aftermath 25.7 / 25.3 vs 24.2 / 22.4; load 7.5-10.
+- merge8-ai7 18000 timing: logic 5.978 / 5.233 off vs 5.515 / 5.830 on ms/tick (level, load 8-10).
+## 2026-11-28 (collide): phase 13 part D, creation spikes: preloadAssets (eighth word bit 0, ON)
+- Part A numbers (soa-26, moduleCost): creation 1.83 ms/tick in the battle, units 40-110 ms each with 290-755
+  allocations; in merge8-ai7.rep buildings are the spikes (GLAScudStorm 186 ms / 35583 allocations, AmericaWarFactory
+  175, ChinaInternetCenter 170). The max per template is far above its average: the first one of a kind pays.
+- Cause: the first drawable of each template loads its models and textures (W3D asset manager). The game already has
+  a fix, GameClient::preloadAssets (map drawables, every KINDOF_PRELOAD template, particles, control bar), run at
+  game start only with the -preload command line (m_preloadAssets). The switch runs it too (GameLogic.cpp).
+  Drawing side only: merge8-ai7.rep (36004 frames) and referee.rep match with it on.
+- soa-27, moduleCost on: battle creation 1.83 -> 0.77 ms/tick, no unit row over 25 ms left (the slowest are
+  missiles); merge8-ai7.rep creation 0.185 -> 0.073 ms/tick, no building spike left.
+- Timing, battle draw:false, tickTiming off, order off/on/on/off, work ms (armies / strikes / aftermath):
+  off 28.0 / 37.5 / 21.3 and 31.2 / 39.0 / 23.6; on 24.9 / 35.2 / 23.9 and 24.0 / 33.2 / 20.0. Frames over 100 ms
+  11 and 12 off, 8 and 9 on. merge8-ai7.rep timing (unpinned): logic 35.80 -> 35.05 ms/tick, over 100 ms
+  4853 -> 4826. ON.
+- Cost: memory. Heap at battle end 658 -> 910 MB (map loaded 279 -> 629 MB): every faction's buildable things are
+  loaded for every game. Flagged to main for the low-end target.
+- Also tried "preloadAll" (every template): slower (logic 45.7 ms/tick with moduleCost), 1366 MB, and referee.rep
+  did not load with it. Removed.
+- Part B (containers): the containers already step in a kernel (containKernels); their steady cost is 1-2 us a call
+  (0.34 ms/tick together in the battle). TransportContain's 70.8 ms max is createPayload, i.e. creation: covered by
+  preloadAssets. TransportAIUpdate has no update of its own (it is AIUpdateInterface on transports: ai's family).
+- soa-28 (preloadAssets on by default): referee.rep and merge8-ai7.rep (36004 frames) match.
+
+## 2026-11-28 (collide): phase 13 part C, clientDebris (eighth word bit 2 -> match rule word 2 bit 1, OFF for now)
+- Generic debris (OCL CreateDebris with model names, template GenericDebris) are full game objects: object ID,
+  physics, lifetime, slow death. In the battle they are half the physics units (physUnits 1770 -> 900 a tick).
+- Rule clientDebris: the OCL no longer creates them (ObjectCreationList.cpp, next to the game's own LOD debris skip).
+  Changes the game (IDs, random numbers), so it is a match rule (GX2 bit 1, value 2); old recordings play without it.
+- soa-28, battle draw:false with tickTiming, order off/on/on/off: logic 42.68 / 40.59 off vs 37.67 / 35.35 on;
+  physics 4.82 / 4.46 vs 2.89 / 2.73; work ms strikes 57.0 / 55.7 vs 46.5 / 44.4, armies 36.0 / 30.2 vs 34.1 / 30.2;
+  frames over 100 ms 41 / 21 off vs 16 / 9 on.
+- OFF until the drawing side lands: with it on the pieces are not drawn at all. The drawing side (rendering chat)
+  gets the pieces as client-only effects.
+
+## Phase 13 C (combat): dumb projectile rows skipped (2026-11-28)
+- In the battle the only dumb projectiles are Toxin truck streams (0.64/tick) and Dragon tank flame (0.13/tick).
+- Their weapons use ProjectileStreamName. The stream is drawn through the live projectile objects' ids (Weapon::newProjectileFired -> ProjectileStreamUpdate), so they must stay objects.
+- What could become rows is about 0.01 projectiles/tick (mob rocks), so dumb rows are skipped (main's call).
+- Instead:
+  - a per-model render-object recycle pool (ninth word bit 12, exact), which helps every spawn;
+  - missile rows as a match rule (rule word 2 bit 9), with homing, fuel and PDL / countermeasure / flare search over rows. Drawing goes through the rendering chat's shared row-draw path.
+
+## Phase 13 C (combat): missileRows, match rule (ninth word bit 13 -> rule word 2 bit 9), OFF until the drawing side (2026-11-29)
+- Plain missiles fly as rows, not objects (GxMissileRows.cpp): templates whose behaviour modules are only
+  MissileAIUpdate, PhysicsBehavior, ActiveBody, InstantDeathBehavior, WeaponBonusUpgrade (no DetonateCallsKill, no
+  garrison clearing; weapons without ProjectileStreamName; callers that want no projectile ID). In the battle: Stinger,
+  TankHunter, TunnelDefender, MissileDefender, ComancheAntiTank, Patriot, RaptorJet. RocketBuggyMissile (death weapon),
+  neutron / special-power missiles stay objects.
+- One pass a tick after the update queue (after gxWeaponStatusPass): missile states, Locomotor's THRUST steering math,
+  gravity, fuel, lock / dive, decoys, ground and object collision (bounding-sphere search + geomCollidesWithGeom +
+  shouldProjectileCollideWith), detonation.
+- A hidden stand-in object per (template, player) (masked, unselectable, no collisions, indestructible, its
+  MissileAIUpdate never updates) is moved to the row and is the source for handleProjectileDetonation, the death
+  effects (InstantDeathBehavior::gxRowDeath: onDie's FX / OCL / weapon without destroying), flares
+  (calculateCountermeasureToDivertTo, reportMissileForCountermeasures forwarded to the row). So damage rules are the
+  original ones.
+- Point-defense lasers scan rows by the same tests and shoot them (beam at the row, damage to the row); splash damage
+  reaches rows with dealDamageInternal's filters; DAMAGE_SUBDUAL_MISSILE jams them. Only PDLs have AntiSmallMissile
+  weapons (Weapon.ini), so nothing else needs to target rows.
+- Drawing: GXRowDraw.h copied verbatim from perf/webgpu; gxRowSpawn / Move / Flags / End and gxDefaultModelName
+  (W3DModelDraw.cpp) are weak: on this branch alone rows are not drawn, so the switch stays OFF until merged with
+  rowDraw.
+- Not saved in save games.
+- Battle with the rule (p13s, temporary counters, 1800 ticks): 1966 launched; 1335 reached the target, 89 hit
+  another object, 113 hit the ground, 180 shot down by lasers, 42 jammed, ~227 ended when their target went.
+  moduleCost (rank only): MissileAIUpdate calls 65 -> 31 a tick, WeaponProjectileNew 0.37 -> 0.18 ms/tick
+  (WeaponProjectileRow 0.03).
+- Gates: rule off, p13r: merge8-ai7.rep 36004 frames mt and referee.rep match. Rule on: combat-mr1.rep (new,
+  recorded on p13s with the rule, Twilight Flame 7 AIs, 12003 frames; in AI_SCRIPT_REPLAYS) matches on p13t mt.
+  bench_record's default map fails on lane 7 ("battle map not found"; the file it leaves is a stale replay);
+  recordMap works.
+- Timing, battle draw:false tickTiming off, mt, p13t, order off/on/on/off/on/off (load 4.7-6.3), work ms
+  armies / strikes / aftermath: off 25.8/33.8/20.2, 32.6/38.8/21.6, 28.4/36.5/20.9; on 22.4/34.0/22.5,
+  25.4/37.5/25.1, 23.8/36.1/24.5. Sum off 86.2 vs on 83.8 (-2.8%). The rule plays a different game, so the per-phase
+  swings (armies -17%, aftermath +15%) are mostly a different battle, not cost. Frames over 100 ms 10/10/10 off vs
+  8/11/9 on.
+- Hook for the drawing side: with the rule on, each piece is sent as a GXClientDebris record (GameClient/
+  GXClientDebris.h, the rendering chat's header) to a weak gxClientDebris(), before the logic random pick, so no
+  logic random numbers are drawn; the model pick uses client random. Without the drawing side linked, pieces are
+  skipped as before. Rule off: the loop is unchanged. Drawing side: perf/webgpu 4f24854 (shared row-draw path).
+- Measured with the drawing side (main: OFF on this branch, which can't draw the pieces alone; main turns it ON at
+  merge9 together with perf/webgpu 4f24854): rendering's scratch merge 4f24854 + c6a9cc5, mt WebGPU battle: strikes client work
+  78.4 -> 66.2 ms/frame, frames over 100 ms 148 -> 56, armies and aftermath lower; pieces fly and land correctly.
+  Known limit: rows sink instead of fading.
+
+## 2026-11-28 (collide): phase 13 part D, lazyStates (eighth word bit 3) and lazyCaption (bit 4), both OFF (no measured gain)
+- Creation cost: AIStateMachine and its states were ~39% of the allocations made inside ThingFactory::newObject in the
+  battle (allocation sampler, 55.7k samples); W3DDisplayStringManager::newDisplayString (build-percent caption) 873.
+- lazyStates: StateMachine::gxDefineStates takes a table of (id, make, success, failure, eager). With the switch on,
+  a state is built the first time internalGetState asks for it, not at creation (needs the stateNoMap array path).
+  AIStateMachine's 41 defineState calls are that table. Built eagerly, in their original order: the three states whose
+  constructors build an AIAttackMoveStateMachine (AI_ATTACK_MOVE_TO, AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM / _AS_
+  INDIVIDUALS), since its initDefaultState draws GameLogicRandomValue. Unknown IDs fall back to the default state as before.
+- lazyCaption: Drawable's construction-percent display string is made at its first construction-percent draw.
+- Gates (soa-32, mt): referee matches with each on; merge8-ai7 with both on matches (timing run; the gate run hit the
+  3600 s limit on a loaded machine).
+- Timing (soa-32 mt, battle draw:false tickTiming:false, off/on/on/off, work ms armies / strikes / aftermath):
+  lazyStates off 31.1/47.0/26.0 and 36.4/59.4/32.2, on 33.0/44.8/29.8 and 30.1/63.5/27.2; over 100 ms 16/41 off vs
+  13/18 on; heap 5 MB lower. lazyCaption off 31.9/47.3/30.1 and 29.9/45.2/29.2, on 30.6/47.8/31.1 and 31.8/44.6/28.4;
+  heap 3 MB lower. merge8-ai7 mt timing, both off then both on (one pair): logic 37.20 vs 40.90 ms/tick,
+  p99 257 vs 321 ms, over 100 ms 4846 vs 4880.
+- moduleCost (ranking only, inflates ~2x): battle creation 0.97 -> 0.80 ms/tick with lazyStates.
+- Both OFF: no gain above noise. Exact and kept for merging with later creation work.
+
+## 2026-11-28 (collide): lazyStates ON (eighth word bit 3), lazyCaption stays OFF: concurrent swapped A/B
+- The earlier one-lane pairs could not settle these switches: load rose mid-run. This time both arms ran at once
+  (bench_ab, lanes 4 and 8, soa-32 mt, draw:false, tickTiming:false), in swapped order, so both arms saw the same load.
+  Load during the runs was 15-29, the same for both arms.
+- lazyStates, work ms armies / strikes / aftermath: pair 1 (off A, on B) 30.8/40.3/24.2 -> 30.2/39.3/23.4; pair 2 (on A,
+  off B) on 29.1/39.0/24.1 vs off 29.5/38.8/23.8. On was faster in 5 of 6 phase pairs, including pair 1, where on ran in
+  lane B (the slower lane). Frames over 100 ms level (25 off, 25 on over both pairs). Heap 4-9 MB lower. ON.
+- lazyCaption: pair 1 (on B) 29.3/42.3/26.5 -> 28.7/42.2/26.7; pair 2 (on A) on 30.3/41.4/24.9 vs off 31.1/41.6/24.9.
+  Armies 2-3% lower in both orders, strikes and aftermath level. Within noise: stays OFF.
+- Gate: merge8-ai7.rep (36004 frames, mt) with both on matches the recording (593 s). referee.rep matched earlier with each on.
+
+## 2026-11-28 (collide): phase 13 part D, where a slow creation's time goes (diag soa-33d, not committed)
+- Scratch build: each ThingFactory::newObject over 5 ms prints its phases (GXSLOW): Object ctor (behaviour modules,
+  slowest module, ExperienceTracker..sendObjectCreated, sendObjectCreated), onCreate, partition register, initObject.
+  Battle, opt, draw:false, preloadAssets on.
+- In every slow creation the time is in sendObjectCreated (the client drawable): modules 0-1.5 ms, onCreate, register
+  and init 0-0.7 ms. Map objects at frame 0: AmericaCommandCenter 472 ms, ChinaCommandCenter 294, SupplyDock 136,
+  civilian buildings 64-129. Battle spawns at frame 4, all preloaded templates: Tank_ChinaInfantryTankHunter,
+  Slth_GLAInfantryAngryMob*, GC_Slth_GLAInfantryHijacker, Slth_GLAInfantryTerrorist, CINE_GLAInfantryRebel_SUR
+  ~20-23 ms each. Later: StingerMissile 20.9 (f9), SupW_AuroraFuelAirBomb 32.7, GLAAngryMobRockProjectileObject 22.1.
+- So the first drawable of a template still costs ~20 ms after preloadAssets has loaded its models. A whole-Object
+  pool or lazy logic modules can't remove this. The next cut is inside the drawable's creation (draw modules /
+  render-object instancing on first use), which is drawing-side code.
+- The slowest battle frame (531 ms at f123) has no slow creation in it: something else.
+
+## 2026-11-29 (collide): phase 13 part D, the first-drawable cost: synchronous file reads; spawnWarm built and dropped
+- Diag builds soa-34d / soa-35d (not committed), battle, opt, draw:false, preloadAssets on. Every slow creation's
+  time is in the W3D draw module: an on-demand .w3d load (Load_3D_Assets), and in it the file Open, a synchronous
+  range request of ~18-27 ms whatever the size (586 bytes to 290 KB); parsing is < 1 ms. 375 such opens in one battle.
+- At game start (map objects, loading screen) these are models and their textures. In the battle, frames 3-9 load
+  ~20 files (~450 ms, the 360-411 ms frame 5 with "files 17-19"): mostly idle / walk / death animations
+  (uimob*_da2, uitunf_wkc, uihjck_ida ...) of units the benchmark spawns from every general (Slth_, Tank_, CINE_,
+  WebBenchmark.cpp picks every side's infantry / vehicles / aircraft). Those templates are not KINDOF_PRELOAD, so
+  preloadAssets skips them, and preloadAssets loads only models, never animations.
+- The shipped battle read-ahead list (gx_battle_files.inc, warmBattleFiles) lacks 9 of the 12 files checked.
+- spawnWarm (eighth word bit 1, tried): at game start, background exact-range reads (Warm_Queue_JS) of every
+  model / animation file named by the draw modules of every template of the players' sides. Battle: 1494 templates,
+  5350 files, 4433 queued = 156 MB, more than the 128 MB read-ahead cap, and it queued ahead of the battle list.
+  Frame 5 unchanged (360 ms, 17 files). Swapped A/B (soa-36 mt, lanes 4+8, load 4-7): armies +11% then -20%,
+  aftermath -12% then +9%: noise. Gates matched (referee, merge8-ai7 36004). Dropped; patch kept at
+  ~/generals-bench/collide-spawnWarm-dropped.patch.
+
+## 2026-11-29 (collide): phase 13 part D, preloadAnims (eighth word bit 5, ON)
+- With preloadAssets, ModelConditionInfo::preloadAssets also loads each state's animations (getAnimHandle, then
+  released: the asset manager keeps them), and W3DModelDrawModuleData::preloadAssets also walks the transition states
+  (models + animations). Drawing only. Fixes the real-game case found above: a buildable unit's first walk / death /
+  attack animation was a ~20 ms synchronous read mid-game.
+- soa-37 mt, battle draw:false tickTiming:false, swapped bench_ab on lanes 4+8 (load 14-18, same for both arms):
+  pair 1 (on B) work ms 30.7/42.2/26.0 -> 29.7/41.2/25.3; pair 2 (on A) on 30.3/41.9/25.3 vs off 30.4/42.0/25.4.
+  Frames over 100 ms off 12 and 11, on 13 and 10.
+- Single runs, concurrently on lanes 4 and 8: frame 5 (first wave) 513 ms with 18 file reads off -> 306 ms with 2 on;
+  read-ahead list 425 -> 383 files still to read. Heap: map loaded 644 -> 671 MB, battle end 917 -> 934 MB (file cache
+  210 -> 223 MB). Load: no change at the job log's 10 s resolution (not timed finer).
+- merge8-ai7.rep mt timing, off/on/on/off (load 16 -> 9): logic 11.25 / 11.57 / 11.97 / 12.18 ms/tick (drifts with the
+  load, no switch effect), p99 74.3 / 77.4 / 78.3 / 80.4 ms, over 100 ms 119 / 144 / 122 / 148: level.
+- Gates: merge8-ai7 (36004 frames, mt) matches in all four timing runs, referee matches, with it on.
+- ON: the first-wave spike drops 40% for +17-27 MB. Off on its own gives the old behaviour.
+- (2026-11-29, main's ask) Moved to the ninth word, bit 0 (GLES3_Page_Switches9, cherry-picked 09cc68f): eighth-word
+  bit 5 is query's laserCells. Still ON.
 
 ## 2026-11-29 — paths, phase 12 ring #6: routeRing ON (route waiting lists without reshuffling)
 - routeRing (ninth word bit 6, ON, same game): the coarse-waiting list and the overflow list are read from a
