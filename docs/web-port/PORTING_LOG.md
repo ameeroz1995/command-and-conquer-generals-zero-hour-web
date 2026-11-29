@@ -5137,3 +5137,16 @@ Level within noise. batchScan on is timed once query's pass lands.
 - ON: the first-wave spike drops 40% for +17-27 MB. Off on its own gives the old behaviour.
 - (2026-11-29, main's ask) Moved to the ninth word, bit 0 (GLES3_Page_Switches9, cherry-picked 09cc68f): eighth-word
   bit 5 is query's laserCells. Still ON.
+
+## Phase 13 C: clientHulks match rule (rule word 2 bit 2; Settings ninth word bit 3) — OFF (2026-11-29, collide)
+- With the rule on, an object creation list's CreateObject of a KINDOF_HULK template (not into a container) makes no
+  game object; it fills a GXClientHulk record (placement as for debris, plus the template's LifetimeUpdate /
+  PhysicsBehavior / SlowDeathBehavior data) and calls the weak gxClientHulk(). No definition linked yet: husks are
+  not drawn with it on. Draw needs: side-session note collide-clientHulks-draw.md (main builds the drawing side).
+- soa-40 gates: collide-hulks.rep (18003 frames recorded with the rule on) replays matching on mt (aiScripts on);
+  referee and merge8-ai7 (36004 frames, mt) match with the switch on.
+- Battle, draw:false, lanes 4+8, swapped: pair 1 (on in B) work ms 29.9/44.4/25.8 -> 28.7/42.1/23.8; pair 2 (on in A)
+  on 29.2/39.8/24.3 vs off 26.3/39.3/22.9. The B lane won both: no switch effect. Frames over 100 ms 6/6 -> 7/7, 7/8 -> 5/5.
+- Live cost isolated (pair 3, tickTiming): physics 4.58 -> 4.56 ms/tick, logic 40.4 -> 41.9 (lane noise). About 0.04
+  husks are made per tick (~72 a battle), creation 0.009 ms/tick (soa-38 moduleCost): the husks cost close to nothing.
+- OFF: no measured gain (and nothing draws the husks until the drawing side lands).
