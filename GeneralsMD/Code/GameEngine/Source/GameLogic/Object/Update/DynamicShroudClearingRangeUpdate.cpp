@@ -204,7 +204,7 @@ void DynamicShroudClearingRangeUpdate::killGridDecals()
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
-// Round 5 (rowKernels, fourth word bit 12): the state machine is a kernel, update() its apply step.
+// Round 5 (rowKernels, permanent in phase 18): the state machine is a kernel, update() its apply step.
 // Kernel. Reads: the row's state, stateCountDown, changeIntervalCountdown, currentClearingRange,
 // nativeClearingRange, deadlines, doneForeverFrame and the copied module data. Writes: next only.
 // No allocation, events, RNG or globals (the frame is an argument). The same arithmetic, with the same
@@ -299,7 +299,7 @@ UpdateSleepTime DynamicShroudClearingRangeUpdate::update()
 	// inputs changed since
 	DynamicShroudClearingRangeUpdateRow &r = R();
 	GxDscruNext &n = r.m_gxNext;
-	if ((GLES3_Page_Switches4() & 4096) && n.stamp != currentFrame + 1)
+	if (n.stamp != currentFrame + 1)
 	{
 		GxComponentPool<DynamicShroudClearingRangeUpdateRow> &t = GxComponentPool<DynamicShroudClearingRangeUpdateRow>::the();
 		gxDscruKernel(t, 0, t.size(), currentFrame);

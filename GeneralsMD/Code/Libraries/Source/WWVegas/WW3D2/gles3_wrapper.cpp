@@ -68,9 +68,9 @@ static int g_PageSwitches8 = (int)0x2600B20Fu;	// merge10: default-on bits of ev
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches9 = (int)0x0701F0D3u;	// merge10: default-on bits of every lane, computed from the Settings defaults (phase 18: ai bits 18-22 permanent, unused)
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches10 = (int)0x00102019u;	// merge10 defaults + collide laserPool (bit 3)
+static int g_PageSwitches10 = (int)0x00002019u;	// merge10 defaults + collide laserPool (bit 3)
 int GLES3_Page_Switches10() { return g_PageSwitches10; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
+static int g_PageSwitches4 = (int)0xC206C186u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
 static int g_PageSwitches5 = (int)0x303FFFF3u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches5() { return g_PageSwitches5; }
@@ -505,12 +505,9 @@ void GLES3_Begin_Scene() {
                  | (o.damageTable === true ? 67108864 : 0)   // bit 26: damageTable, per-frame table of weapon bonuses for target evaluation (Weapon.cpp; same game)
                  | (o.splashIlp === true ? 134217728 : 0)   // bit 27: splashIlp, with splashSimd: the splash pass does 8 slots per step as two independent chains (PartitionManager.cpp; same game)
                  | (o.iterReuse === true ? 268435456 : 0)   // bit 28: iterReuse, search result lists reuse their entries instead of allocating one per object (SimpleObjectIterator.cpp; same game)
-                 | (o.dataBehaviors === false ? 0 : 64)   // bit 6: behaviours as data: lookups made per frame by name done once (Behavior/*.cpp; same game)
-                 | (o.kernelSimd === false ? 0 : 512)   // bit 9: the slow-death kernel steps 4 dying units per wasm SIMD instruction (SlowDeathBehavior.cpp; same game)
                  | (o.containKernels === false ? 0 : 256)   // bit 8: containers / rebuild holes step their own countdowns in a kernel ahead of the turns (OpenContain.cpp, RebuildHoleBehavior.cpp; under updatePasses; off = match rule containKernelsOff, the host / replay decide)
                  | (o.kindKernels === false ? 0 : 128)   // bit 7: per-kind kernels under updatePasses; off = match rule kindKernelsOff, the host / replay decide (GameLogic.cpp)
                  | (o.hotInStore === false ? 0 : 4)   // bit 2: objects' position, status, disabled mask, layer, geometry, angle and transform live in the unit store's columns (GxUnitStore.h, Object.h, Thing.h; same game)
-                 | (o.rowKernels === false ? 0 : 4096)   // bit 12: scan countdowns of EnemyNear/AutoFindHealing/PointDefenseLaser run as one kernel per table (GxComponentTable.h; same game)
                  | (o.simdSearch === true ? 8192 : 0)   // bit 13: store-list range searches cull 4 units at a time with wasm SIMD (PartitionManager.cpp; same game; off: 0.2 ms/tick slower on pinned no-draw)
                  | (o.fogStamps === false ? 0 : 16384)   // bit 14: sight circles from precomputed stamps, 8 cells at a time with wasm SIMD over dense shroud counters (PartitionManager.cpp; same game)   // bit 13: store-list range searches cull 4 units at a time with wasm SIMD (PartitionManager.cpp; same game)
                  | (o.fogKeep === false ? 0 : 32768)   // bit 15: a unit that moves within the same cells keeps fog statuses decided by the cells alone (PartitionManager.cpp; same game)
@@ -527,7 +524,6 @@ void GLES3_Begin_Scene() {
             return 0   // tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
                  | (o.jobContain === true ? 262144 : 0)   // bit 18 (ai, phase 11): container door countdowns as job chunks (OpenContain.cpp; same game)
                  | (o.jobRebuildHole === true ? 524288 : 0)   // bit 19 (ai, phase 11): rebuild-hole wait counters as job chunks (RebuildHoleBehavior.cpp; same game)
-                 | (o.jobSlowDeath === false ? 0 : 1048576)   // bit 20 (ai, on, phase 11): slow-death steps as job chunks (SlowDeathBehavior.cpp; same game)
                  | (o.jobSpawn === true ? 2097152 : 0)   // bit 21 (ai, phase 11): spawn wait counters as job chunks (SpawnBehavior.cpp; same game)
                  | (o.jobMinefield === true ? 4194304 : 0)   // bit 22 (ai, phase 11): minefield upgrade test as job chunks (GenerateMinefieldBehavior.cpp; same game)
                  | (o.jobMoodScan === true ? 8388608 : 0)   // bit 23 (ai, phase 11): batchScan's mood-scan collection as job chunks, contained units on the game thread (AIUpdate.cpp; same game)

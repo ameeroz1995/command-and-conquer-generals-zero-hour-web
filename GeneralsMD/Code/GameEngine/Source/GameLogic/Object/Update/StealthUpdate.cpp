@@ -601,7 +601,7 @@ UpdateSleepTime StealthUpdate::calcSleepTime() const
 //-------------------------------------------------------------------------------------------------
 /** The update callback. */
 //-------------------------------------------------------------------------------------------------
-// Round 5 (rowKernels, fourth word bit 12): the pure per-frame math of the update as a kernel.
+// Round 5 (rowKernels, permanent in phase 18): the pure per-frame math of the update as a kernel.
 // Kernel. Reads: the row's pulse phase and rate, disguise transition frames and direction, granted
 // frames, the copied module data. Writes: next only. No allocation, events, RNG or globals (Sin is a
 // pure function). The apply step (update) uses a piece only when its inputs are unchanged.
@@ -683,7 +683,7 @@ UpdateSleepTime StealthUpdate::update()
 	}
 
 	// apply step: the kernel's output for this row (run over the pool at the first apply of the frame)
-	if ((GLES3_Page_Switches4() & 4096) && R().m_gxNext.stamp != now + 1)
+	if (R().m_gxNext.stamp != now + 1)
 	{
 		GxComponentPool<StealthUpdateRow> &t = GxComponentPool<StealthUpdateRow>::the();
 		gxStealthKernel(t, 0, t.size(), now);
