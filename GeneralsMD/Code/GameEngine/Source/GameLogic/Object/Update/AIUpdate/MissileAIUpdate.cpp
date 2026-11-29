@@ -677,6 +677,8 @@ void MissileAIUpdate::gxKernelStep(UnsignedInt now)
 
 UpdateSleepTime MissileAIUpdate::update()
 {
+	if (m_gxProxy)
+		return UPDATE_SLEEP_FOREVER;	// web port: missileRows stand-in, never flies
 	GX_PK_JOIN(MissileAIUpdate)
 	Coord3D newPos = *getObject()->getPosition();
 	//If this missile has been marked to divert to countermeasures, check when
@@ -814,6 +816,12 @@ void MissileAIUpdate::airborneTargetGone()
 //-------------------------------------------------------------------------------------------------
 void MissileAIUpdate::setFramesTillCountermeasureDiversionOccurs( UnsignedInt frames )
 {
+	if (m_gxProxy)
+	{
+		extern void gxMissileRowForwardDecoy(UnsignedInt frames);
+		gxMissileRowForwardDecoy(frames);	// web port: the row being launched is the missile
+		return;
+	}
 	UnsignedInt now = TheGameLogic->getFrame();
 	R().framesTillDecoyed = now + frames;
 }

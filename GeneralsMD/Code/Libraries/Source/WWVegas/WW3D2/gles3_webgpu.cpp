@@ -1053,6 +1053,7 @@ void GXW_Draw_Indexed(unsigned prim, unsigned prim_count, unsigned fvf, unsigned
         if (sk.skin) b.idx[2] = bone0 + (uint32_t)(i * rows);
         else if (g_InstMats) GLES3_Helpers::Matrix4x4_To_GL(g_InstMats + (size_t)i * 16, b.world);
         if (g_InstUV && !sk.skin) { b.misc[2] = g_InstUV[i * 2]; b.misc[3] = g_InstUV[i * 2 + 1]; }
+        if (gx_instance_alpha && !sk.skin) b.diffuse[3] *= gx_instance_alpha[i]; // rowAlpha: fading rows in one batch
         out[i] = b;
     }
     const uint32_t bg = Bind_Group();

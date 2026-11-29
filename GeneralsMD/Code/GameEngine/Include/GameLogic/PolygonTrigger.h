@@ -105,6 +105,9 @@ public:
 
 public:
 	static PolygonTrigger *getFirstPolygonTrigger() {return ThePolygonTriggerListPtr;}
+	/// web port (switch triggerMask, eighth word bit 10): the triggers whose bounds touch p's 64-unit cell,
+	/// as bits (in list order) over list; false when the grid can't be used (over 64 triggers, huge bounds)
+	static Bool gxTriggersAt(const ICoord3D &p, const PolygonTrigger *const *&list, UnsignedInt64 &mask);
 	static PolygonTrigger *getPolygonTriggerByID(Int triggerID);
 	static Bool ParsePolygonTriggersDataChunk(DataChunkInput &file, DataChunkInfo *info, void *userData);
 	/// Writes Triggers Info
