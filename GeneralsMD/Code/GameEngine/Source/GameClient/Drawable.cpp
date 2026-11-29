@@ -352,7 +352,40 @@ void Drawable::saturateRGB(RGBColor& color, Real factor)
 #include "Common/GxTime.h"
 // moduleCost (measuring only): drawable creation split by name in the module table
 #define GX_DCOST(name) static int gxDk_ = -1; \
-	GxCostScope gxDCost_(&GxTimeState::mod, gxCostOn() ? (gxDk_ < 0 ? (gxDk_ = (int)NAMEKEY(name)) : gxDk_) : -1)
+	GxCostScope gxDCost_(&GxTimeState::mod, gxCostOn() ? (gxDk_ < 0 ? (gxDk_ = (int)NAMEKEY(name)) : gxDk_) : -1); \
+	GxDrawPhase gxDPh_(name, nullptr)
+// phase 13 D (collide, measuring only, moduleCost): drawable creation split by phase and module name, counted at
+// every nesting level (the module table above keeps only outermost scopes); GXDRAWPH every 300 frames
+struct GxDrawPhRow { char key[64]; double ms; unsigned long long allocs, n; };
+static GxDrawPhRow s_gxDph[64];
+static int s_gxDphN = 0;
+static UnsignedInt s_gxDphPrinted = 0;
+struct GxDrawPhase
+{
+	int row; double t0; unsigned long long a0;
+	GxDrawPhase(const char *phase, const char *mod) : row(-1), t0(0.0), a0(0)
+	{
+		if (!gxCostOn()) return;
+		char k[64]; snprintf(k, sizeof(k), "%s%s%s", phase, mod ? ":" : "", mod ? mod : "");
+		for (int i = 0; i < s_gxDphN; ++i) if (strcmp(s_gxDph[i].key, k) == 0) { row = i; break; }
+		if (row < 0 && s_gxDphN < 64) { row = s_gxDphN++; strcpy(s_gxDph[row].key, k); }
+		t0 = emscripten_get_now(); a0 = g_gxAllocs;
+	}
+	~GxDrawPhase()
+	{
+		if (row < 0) return;
+		GxDrawPhRow &r = s_gxDph[row]; r.ms += emscripten_get_now() - t0; r.allocs += g_gxAllocs - a0; ++r.n;
+		const UnsignedInt f = TheGameLogic ? TheGameLogic->getFrame() : 0;
+		if (f >= s_gxDphPrinted + 300)
+		{
+			s_gxDphPrinted = f;
+			char buf[4096]; int w = snprintf(buf, sizeof(buf), "GXDRAWPH frame %u", f);
+			for (int i = 0; i < s_gxDphN && w < (int)sizeof(buf) - 100; ++i)
+				w += snprintf(buf + w, sizeof(buf) - w, "; %s %.1f us x%llu %.1f allocs", s_gxDph[i].key, 1000.0 * s_gxDph[i].ms / (s_gxDph[i].n ? s_gxDph[i].n : 1), s_gxDph[i].n, (double)s_gxDph[i].allocs / (s_gxDph[i].n ? s_gxDph[i].n : 1));
+			printf("%s\n", buf);
+		}
+	}
+};
 //-------------------------------------------------------------------------------------------------
 Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statusBits )
 				: Thing( thingTemplate )
@@ -475,7 +508,7 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 		if (TheGlobalData->m_useDrawModuleLOD &&
 				newModData->getMinimumRequiredGameLOD() > TheGameLODManager->getStaticLODLevel())
 			continue;
-		{ GX_DCOST("DrawNewDrawModule"); *m++ = TheModuleFactory->newModule(this, drawMI.getNthName(modIdx), newModData, MODULETYPE_DRAW); }	// moduleCost
+		{ GxDrawPhase gxDm_("newDraw", drawMI.getNthName(modIdx).str()); GX_DCOST("DrawNewDrawModule"); *m++ = TheModuleFactory->newModule(this, drawMI.getNthName(modIdx), newModData, MODULETYPE_DRAW); }	// moduleCost
 	}
 	*m = nullptr;
 
@@ -495,7 +528,7 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 					cuMI.getNthName(modIdx).compareNoCase("SwayClientUpdate") == 0)
 				continue;
 
-			{ GX_DCOST("DrawNewClientUpdate"); *m++ = TheModuleFactory->newModule(this, cuMI.getNthName(modIdx), newModData, MODULETYPE_CLIENT_UPDATE); }	// moduleCost
+			{ GxDrawPhase gxDm_("newClientUpdate", cuMI.getNthName(modIdx).str()); GX_DCOST("DrawNewClientUpdate"); *m++ = TheModuleFactory->newModule(this, cuMI.getNthName(modIdx), newModData, MODULETYPE_CLIENT_UPDATE); }	// moduleCost
 		}
 		*m = nullptr;
 	}
@@ -4250,6 +4283,7 @@ DrawableID Drawable::getID() const
 //-------------------------------------------------------------------------------------------------
 void Drawable::friend_bindToObject( Object *obj ) ///< bind this drawable to an object ID
 {
+	GxDrawPhase gxDb_("bindToObject", nullptr);	// moduleCost (phase 13 D split)
 	m_object = obj;
 	if (getObject())
 	{
