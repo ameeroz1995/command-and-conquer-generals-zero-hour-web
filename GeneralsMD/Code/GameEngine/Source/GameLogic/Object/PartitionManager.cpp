@@ -2120,21 +2120,6 @@ ObjectShroudStatus PartitionData::getShroudedStatus(Int playerIndex)
 			const Int gs = gxSlot();	// ghost-only: nothing kept
 			GxUnitStore &S = TheGxUnitStore;
 			if (gs >= 0) { if (fogBranch) S.fogPure[gs] &= ~bit; else S.fogPure[gs] |= bit; }
-			if (gs >= 0 && (S.fogKeptMask[gs] & bit))
-			{
-				extern int gx_verify_mismatch, gx_verify_checked;
-				S.fogKeptMask[gs] &= ~bit;
-				++gx_verify_checked;
-				const Int kept = (Int)(S.fogKept[gs] >> (4 * playerIndex) & 15);
-				if (kept != m_shroudedness[playerIndex])
-				{
-					++gx_verify_mismatch;
-					printf("GXVERIFY fogKeep mismatch: object %u player %d kept %d now %d\n", m_object ? m_object->getID() : 0, playerIndex, kept, m_shroudedness[playerIndex]);
-				}
-				static Int s_gxKeepChecks;
-				if (++s_gxKeepChecks % 20000 == 0)
-					printf("GXVERIFY fogKeep checked %d (mismatches so far: all checks %d)\n", s_gxKeepChecks, gx_verify_mismatch);
-			}
 		}
 #ifndef DISABLE_INVALID_PREVENTION
  		if (m_coiInUseCount && updateShroudednessPrevious)
@@ -2816,9 +2801,9 @@ void PartitionData::updateCellsTouched()
 
 	// if we have moved, our shroudedness status might be different for all players,
 	// so it must all be invalidated.
-	if (gxSameCells && (GLES3_Page_Switches4() & 32768))
+	if (gxSameCells)
 	{
-		// switch fogKeep: same cells, so a status decided by the cells' shroud alone still holds (a cell's
+		// fogKeep (permanent since phase 18): same cells, so a status decided by the cells' shroud alone still holds (a cell's
 		// shroud change invalidates its objects itself); the rest are invalidated as before
 		const Int gs = gxSlot();
 		GxUnitStore &S = TheGxUnitStore;
@@ -2828,13 +2813,6 @@ void PartitionData::updateCellsTouched()
 			if ((gxPure >> i & 1) && m_shroudedness[i] != OBJECTSHROUD_INVALID)
 			{
 				gxCount(GXC_FOG_KEPT);	// tickTiming
-				if (!gxVerify)
-					continue;
-				const ObjectShroudStatus kept = m_shroudedness[i];
-				invalidateShroudedStatusForPlayer(i);
-				// verify: recompute and compare (unless a real invalidation comes first)
-				S.fogKept[gs] = (S.fogKept[gs] & ~(15ull << (4 * i))) | ((unsigned long long)kept << (4 * i));
-				S.fogKeptMask[gs] |= (UnsignedShort)(1u << i);
 				continue;
 			}
 			invalidateShroudedStatusForPlayer(i);
@@ -2861,11 +2839,6 @@ void PartitionData::updateCellsTouched()
 //-----------------------------------------------------------------------------
 void PartitionData::invalidateShroudedStatusForPlayer(Int playerIndex)
 {
-	{
-		const Int gs = gxSlot();	// fogKeep verify: a real invalidation, nothing to compare
-		if (gs >= 0)
-			TheGxUnitStore.fogKeptMask[gs] &= (UnsignedShort)~(1u << playerIndex);
-	}
 #ifndef DISABLE_INVALID_PREVENTION
 	if (m_shroudedness[playerIndex] != OBJECTSHROUD_INVALID && m_shroudedness[playerIndex] != OBJECTSHROUD_INVALID_BUT_PREVIOUS_VALID)
 #endif
@@ -4886,7 +4859,7 @@ static void gxBuildStoreSnapshot(Int cellCountX, Int cellCountY)
 	std::vector<Int> &box = s_gxBaseBox;	// per slot: x0, y0, x1, y1 (x0 = -1: not in the partition)
 	box.resize(4 * n);
 	s_gxBaseId.resize(n);
-	const Bool cachedR = (GLES3_Page_Switches4() & 0x80000000u) != 0;	// loop-invariant switch read hoisted
+	const Bool cachedR = TRUE;	// snapPatch (permanent since phase 18): the per-ID cache
 	if (cachedR && gxSnapJobs())
 	{
 		// switch snapJobs (ninth word bit 28; same game): the per-ID cache is filled here on the game thread
@@ -4972,7 +4945,7 @@ static void gxBuildStoreSnapshot(Int cellCountX, Int cellCountY)
 	s_gxSnapEpoch = S.epoch();
 }
 
-/// switch snapPatch (fourth word bit 31; same game): later in the same frame, instead of the full
+/// snapPatch (permanent since phase 18; was fourth word bit 31): later in the same frame, instead of the full
 /// build, recompute every slot's box (as the full build would) and replace only the lists of cells
 /// that a slot whose box changed since the base build (moved across a cell edge, new, removed or left
 /// the partition) covered then or covers now. Each replaced list is what the full build would make:
@@ -5132,48 +5105,6 @@ static void gxSnapMarkClass(Int s, UnsignedByte cls)
 	}
 }
 
-/// verify (snapPatch): the lists a full build would make now, compared cell by cell with the ones in use
-static void gxCheckStoreSnapshot(Int cellCountX, Int cellCountY)
-{
-	const GxUnitStore &S = TheGxUnitStore;
-	const Int n = S.size(), cells = cellCountX * cellCountY;
-	std::vector<Int> start(cells + 1, 0), box(4 * n), slots;
-	const std::vector<Real> inUseR = s_gxSnapR;	// the radii in use (gxSnapBox rewrites them uncached)
-	for (Int s = 0; s < n; ++s)
-	{
-		gxSnapBox(S, s, cellCountX, cellCountY, &box[4 * s]);
-		if (box[4 * s] >= 0 && memcmp(&s_gxSnapR[s], &inUseR[s], sizeof(Real)))
-			printf("GXVERIFY snapPatch mismatch: slot %d radius %.9g, uncached %.9g\n", s, inUseR[s], s_gxSnapR[s]);
-		if (box[4 * s] >= 0)
-			for (Int y = box[4 * s + 1]; y <= box[4 * s + 3]; ++y)
-				for (Int x = box[4 * s]; x <= box[4 * s + 2]; ++x)
-					++start[y * cellCountX + x + 1];
-	}
-	for (Int c = 0; c < cells; ++c)
-		start[c + 1] += start[c];
-	slots.resize(start[cells]);
-	std::vector<Int> fill(start.begin(), start.end() - 1);
-	for (Int s = 0; s < n; ++s)
-		if (box[4 * s] >= 0)
-			for (Int y = box[4 * s + 1]; y <= box[4 * s + 3]; ++y)
-				for (Int x = box[4 * s]; x <= box[4 * s + 2]; ++x)
-					slots[fill[y * cellCountX + x]++] = s;
-	static unsigned s_checked, s_bad;
-	++s_checked;
-	for (Int c = 0; c < cells; ++c)
-	{
-		const Int len = start[c + 1] - start[c];
-		if (s_gxSnapEnd[c] - s_gxSnapBeg[c] != len || (len && memcmp(&slots[start[c]], &s_gxSnapSlots[s_gxSnapBeg[c]], len * sizeof(Int))))
-		{
-			++s_bad;
-			printf("GXVERIFY snapPatch mismatch: cell %d has %d slots, full build %d\n", c, s_gxSnapEnd[c] - s_gxSnapBeg[c], len);
-			break;
-		}
-	}
-	s_gxSnapR = inUseR;
-	if (s_checked % 500 == 0)
-		printf("GXVERIFY snapPatch snapshots checked %u, mismatches %u\n", s_checked, s_bad);
-}
 
 static unsigned long long gxSearchKey(const Object *obj, const Coord3D *pos, Real maxDist, DistanceCalculationType dc,
 	PartitionFilter **filters, Bool iter)
@@ -5365,10 +5296,8 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 	// this tick's per-cell lists (again if the store moved slots, e.g. a unit was removed)
 	if (frame != s_gxSnapFrame || TheGxUnitStore.epoch() != s_gxSnapEpoch)
 	{
-		if (frame != s_gxSnapFrame || !((UnsignedInt)GLES3_Page_Switches4() & 0x80000000u) || !gxPatchStoreSnapshot(m_cellCountX, m_cellCountY))
+		if (frame != s_gxSnapFrame || !gxPatchStoreSnapshot(m_cellCountX, m_cellCountY))	// snapPatch (permanent since phase 18)
 			gxBuildStoreSnapshot(m_cellCountX, m_cellCountY);
-		if (verify && frame == s_gxSnapFrame && ((UnsignedInt)GLES3_Page_Switches4() & 0x80000000u))
-			gxCheckStoreSnapshot(m_cellCountX, m_cellCountY);
 		s_gxSnapFrame = frame;
 	}
 	// the scan pass: every SCAN unit's plain enemy scan from last tick, in object-ID order
@@ -6986,7 +6915,7 @@ static inline DiscreteCircle &gxCircle(DiscreteCircle &scratch, Int x, Int y, In
 }
 
 //-----------------------------------------------------------------------------
-// Web port (switch fogStamps, fourth word bit 14; same game): sight circles from precomputed stamps.
+// Web port (fogStamps, permanent since phase 18; was fourth word bit 14): sight circles from precomputed stamps.
 // A stamp is DiscreteCircle's span list for one cell radius, recorded once at centre (0, 0) in
 // drawCircle's order (Bresenham offsets plus the centre, so the same spans as at any centre). A span
 // is applied to the dense shroud counters 8 cells at a time with wasm SIMD (kernel: the same
@@ -7120,24 +7049,7 @@ void PartitionManager::doShroudReveal(Real centerX, Real centerY, Real radius, P
 	if (cellRadius < 1)
 		cellRadius = 1;
 
-	if (GLES3_Page_Switches4() & 16384)
-	{
-		gxStampLook(cellCenterX, cellCenterY, cellRadius, playerMask, TRUE);	// switch fogStamps
-		return;
-	}
-
-	DiscreteCircle circle(cellCenterX, cellCenterY, cellRadius);
-
-	for( Int currentIndex = ThePlayerList->getPlayerCount() - 1; currentIndex >=0; currentIndex-- )
-	{
-		// Object's Look is the one who knows about allies.  Anyone can pask a player mask to me and all
-		// of those players will have an active looker applied to a bunch of cells
-		const Player *currentPlayer = ThePlayerList->getNthPlayer( currentIndex );
-		if( BitIsSet( playerMask, currentPlayer->getPlayerMask() ) )
-		{
-			circle.drawCircle(hLineAddLooker, (void*)currentIndex);
-		}
-	}
+	gxStampLook(cellCenterX, cellCenterY, cellRadius, playerMask, TRUE);	// fogStamps (permanent since phase 18)
 }
 
 //-----------------------------------------------------------------------------
@@ -7208,22 +7120,7 @@ void PartitionManager::undoShroudReveal(Real centerX, Real centerY, Real radius,
 	if (cellRadius < 1)
 		cellRadius = 1;
 
-	if (GLES3_Page_Switches4() & 16384)
-	{
-		gxStampLook(cellCenterX, cellCenterY, cellRadius, playerMask, FALSE);	// switch fogStamps
-		return;
-	}
-
-	DiscreteCircle circle(cellCenterX, cellCenterY, cellRadius);
-
-	for( Int currentIndex = ThePlayerList->getPlayerCount() - 1; currentIndex >=0; currentIndex-- )
-	{
-		const Player *currentPlayer = ThePlayerList->getNthPlayer( currentIndex );
-		if( BitIsSet( playerMask, currentPlayer->getPlayerMask() ) )
-		{
-			circle.drawCircle(hLineRemoveLooker, (void*)currentIndex);
-		}
-	}
+	gxStampLook(cellCenterX, cellCenterY, cellRadius, playerMask, FALSE);	// fogStamps (permanent since phase 18)
 }
 
 //-----------------------------------------------------------------------------
