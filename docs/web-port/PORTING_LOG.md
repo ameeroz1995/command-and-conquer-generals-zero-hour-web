@@ -5418,3 +5418,20 @@ Level within noise. batchScan on is timed once query's pass lands.
   write shared grid info and stay on main.
 - Gates on paths-p11a (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match. Counters still add up
   (moveKernelPoints 465.6 = moveKernelTaken 465.6 per tick).
+
+## 2026-11-29 — paths, phase 11: moveJobs ON (move-pass kernels on the job core)
+- Merged merge9 at fef7027 (query's job core). Ninth-word fallback now carries every default-on bit
+  (0x070031C1: paths 6-8, combat 12-13, collide 0, query 24-26).
+- moveJobs (ninth word bit 8, ON, same game): the move pass's route-point, heading and ground kernels each run as
+  one gxParallelFor (256-row chunks); jobSystem off, or verify mode, runs the chunks serially in row order.
+  Each kernel writes only its own rows, so chunk order changes nothing.
+- Snapshot check: the move kernels read only the unit's own position and route, its locomotor and the
+  pathfinder grid / terrain (fixed during the pass), not other units' positions: not a snapshot reader.
+- Not moved: ai's per-kind module hook (the eight paths module kernels; ~0.1 ms/tick together) is ai's
+  dispatcher; route searches write shared grid info.
+- Gates on paths-p11b (mt, moveJobs + jobSystem on): referee.rep 9000 and merge8-ai7.rep 36,004 frames match.
+  tickTiming: moveKernel 0.885 ms/tick (1.100 on paths-p11a, serial); GXJOBS workers 1, 2 calls/tick, chunks
+  caller 6.1 / worker 3.4 per tick.
+- Timing (no-draw battle, mt, jobSystem on in both arms, tickTiming off, swapped pairs, load 6-8), work ms/tick
+  armies / strikes / aftermath: off 25.5 / 26.5 / 18.5 and 24.7 / 27.2 / 19.2; on 24.5 / 26.1 / 18.0 and
+  25.0 / 27.5 / 19.4. Frames > 100 ms (armies) off 6 / 5, on 4 / 4. Small gain with one worker. ON.

@@ -66,7 +66,7 @@ static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of eve
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches8 = (int)0x2618B20Du;	// merge9: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches9 = (int)0x070030C1u;	// merge9: default-on bits of every lane, computed from the Settings defaults (+ paths routeRing 64, pathScratch 128; query unlookRing, searchArena, jobSystem bits 24-26)
+static int g_PageSwitches9 = (int)0x070031C1u;	// merge9: default-on bits of every lane, computed from the Settings defaults (+ paths routeRing 64, pathScratch 128, moveJobs 256; query unlookRing, searchArena, jobSystem bits 24-26)
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
@@ -526,6 +526,7 @@ void GLES3_Begin_Scene() {
             return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
                  | (o.routeRing === true ? 64 : 0)   // bit 6 (paths, phase 12 ring #6): route waiting lists read from a head index, "already queued?" from per-unit counts (AIPathfind.cpp; same game)
                  | (o.pathScratch === true ? 128 : 0)   // bit 7 (paths, phase 12 arena): route-search scratch lists (open heap, refine points, flow-field cells) keep their storage between searches (AIPathfind.cpp; same game)
+                 | (o.moveJobs === true ? 256 : 0)   // bit 8 (paths, phase 11): the move pass's route-point, heading and ground kernels as job-core fork/joins (AIUpdate.cpp; same game)
                  | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
                  | (o.searchArena === false ? 0 : 33554432)   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)

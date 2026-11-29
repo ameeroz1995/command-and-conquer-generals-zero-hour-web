@@ -31,6 +31,7 @@
 #include "Common/GxUnitStore.h"
 #include "Common/GxTime.h"
 #include "GameLogic/Module/GxPathsKernels.h"	// phase 11: gxPkFor, GxPkSinks
+#include "Common/GxJobs.h"	// phase 11: gxParallelFor (query's job core)
 #include "Common/GxMatchRules.h"
 #include "GameLogic/GxLocoAngle.h"
 
@@ -1365,17 +1366,23 @@ void gxRunMovementPass()
 				if (ai && ai->getPath())
 					ai->getPath()->gxPrepareSegs();
 			}
-		// kernels (one fork/join each once the job core lands; serial chunks in row order for now)
+		// kernels: switch moveJobs (ninth word bit 8; same game) runs each as one fork/join on the job core
+		// (gxParallelFor; workers when jobSystem is on); off, serial chunks in row order. Verify mode stays
+		// serial (its GXVERIFY tallies are shared). Every kernel writes only its own rows, so the order the
+		// chunks run in changes nothing.
+		extern int GLES3_Page_Switches(), GLES3_Page_Switches9();
+		const Bool gxJobs = (GLES3_Page_Switches9() & 256) != 0 && (GLES3_Page_Switches() & 2097152) == 0;
+		auto gxRun = [gxJobs](GxPkKernel k, void *c, int count) { if (gxJobs) gxParallelFor(k, c, count, GX_PK_CHUNK); else gxPkFor(k, c, count); };
 		static GxPkSinks s_sinks;
 		GxMoveCtx ctx = { s_list.data(), TheGameLogic->getFrame(), &s_sinks };
 		const int n = (int)s_list.size();
 		s_sinks.prepare(gxPkChunks(n));
-		gxPkFor(gxMoveKernel, &ctx, n);
+		gxRun(gxMoveKernel, &ctx, n);
 		if (gxMatchRule(GXRULE_LOCO_SIMD))
-			gxPkFor(gxLocoAngleKernel, &ctx, n);
+			gxRun(gxLocoAngleKernel, &ctx, n);
 		extern int GLES3_Page_Switches8();
 		if (GLES3_Page_Switches8() & 256)
-			gxPkFor(gxLocoGroundKernel, &ctx, n);
+			gxRun(gxLocoGroundKernel, &ctx, n);
 		s_sinks.merge();
 	}
 	// apply, in object-ID order: locomotion, physics forces, positions, grid marks
