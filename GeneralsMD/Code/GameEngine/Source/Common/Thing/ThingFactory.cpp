@@ -315,6 +315,8 @@ ThingTemplate *ThingFactory::findTemplateInternal( const AsciiString& name, Bool
 // construction without its drawable, the drawable (sendObjectCreated), and onCreate + register + initObject;
 // printed as GXSPAWNPH every 1800 frames: totals since the start, per creation
 unsigned long long g_gxSpawnClientAllocs = 0;
+double g_gxSpawnClientMs = 0.0;
+static double s_gxSpCtorMs = 0.0, s_gxSpClientMs = 0.0, s_gxSpAfterMs = 0.0;
 static unsigned long long s_gxSpN = 0, s_gxSpCtor = 0, s_gxSpClient = 0, s_gxSpAfter = 0, s_gxSpMods = 0;
 static UnsignedInt s_gxSpPrinted = 0;
 Object *ThingFactory::newObject( const ThingTemplate *tmplate, Team *team, ObjectStatusMaskType statusBits )
@@ -325,11 +327,12 @@ Object *ThingFactory::newObject( const ThingTemplate *tmplate, Team *team, Objec
 	if (gxPh)
 	{
 		const UnsignedInt f = TheGameLogic->getFrame();
-		if (f >= s_gxSpPrinted + 1800 && s_gxSpN)
+		if (f >= s_gxSpPrinted + 300 && s_gxSpN)
 		{
 			s_gxSpPrinted = f;
-			printf("GXSPAWNPH frame %u creations %llu: allocs/creation object %.1f drawable %.1f onCreate+register+init %.1f; modules/creation %.1f\n",
-				f, s_gxSpN, (double)s_gxSpCtor / s_gxSpN, (double)s_gxSpClient / s_gxSpN, (double)s_gxSpAfter / s_gxSpN, (double)s_gxSpMods / s_gxSpN);
+			printf("GXSPAWNPH frame %u creations %llu: allocs/creation object %.1f drawable %.1f onCreate+register+init %.1f; modules/creation %.1f; us/creation object %.1f drawable %.1f onCreate+register+init %.1f\n",
+				f, s_gxSpN, (double)s_gxSpCtor / s_gxSpN, (double)s_gxSpClient / s_gxSpN, (double)s_gxSpAfter / s_gxSpN, (double)s_gxSpMods / s_gxSpN,
+				1000.0 * s_gxSpCtorMs / s_gxSpN, 1000.0 * s_gxSpClientMs / s_gxSpN, 1000.0 * s_gxSpAfterMs / s_gxSpN);
 		}
 		(void)gxA0; (void)gxC0;
 	}
@@ -361,10 +364,14 @@ Object *ThingFactory::gxNewObject( const ThingTemplate *tmplate, Team *team, Obj
 	GxCostScope gxCost(&GxTimeState::spawn, gxCostOn() ? (int)tmplate->getTemplateID() : -1);
 	Object *obj;
 	const unsigned long long gxA0 = g_gxAllocs, gxC0 = g_gxSpawnClientAllocs;
+	const double gxT0 = gxPh ? emscripten_get_now() : 0.0, gxCm0 = g_gxSpawnClientMs;
 	{ GX_SCOST("SpawnObject"); obj = TheGameLogic->friend_createObject( tmplate, statusBits, team ); }	// moduleCost
 	const unsigned long long gxA1 = g_gxAllocs;
+	const double gxT1 = gxPh ? emscripten_get_now() : 0.0;
 	if (gxPh)
 	{
+		const double gxDc = g_gxSpawnClientMs - gxCm0;
+		s_gxSpClientMs += gxDc; s_gxSpCtorMs += (emscripten_get_now() - gxT0) - gxDc;
 		++s_gxSpN; s_gxSpClient += g_gxSpawnClientAllocs - gxC0; s_gxSpCtor += (gxA1 - gxA0) - (g_gxSpawnClientAllocs - gxC0);
 		for (BehaviorModule** m = obj->getBehaviorModules(); *m; ++m) ++s_gxSpMods;
 	}
@@ -388,7 +395,7 @@ Object *ThingFactory::gxNewObject( const ThingTemplate *tmplate, Team *team, Obj
 	{ GX_SCOST("SpawnRegister"); ThePartitionManager->registerObject( obj ); }	// moduleCost
 
 	{ GX_SCOST("SpawnInit"); obj->initObject(); }	// moduleCost
-	if (gxPh) s_gxSpAfter += g_gxAllocs - gxA1;
+	if (gxPh) { s_gxSpAfter += g_gxAllocs - gxA1; s_gxSpAfterMs += emscripten_get_now() - gxT1; }
 
 	return obj;
 
