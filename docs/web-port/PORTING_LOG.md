@@ -5813,3 +5813,19 @@ Level within noise. batchScan on is timed once query's pass lands.
 - moduleCost (same run, A off / B on): ECMDisableStream 69.6 -> 64.7 us and 27.0 -> 21.2 allocs per creation,
   AvengerLaserBeam 73.8 -> 66.1 us and 28.1 -> 21.3 allocs. Battle pairs (draw:false): work ms 30.3/46.2/22.9 ->
   29.9/45.8/22.6 and on 27.9/30.7/20.7 vs off 27.1/30.3/20.4: level.
+
+## Phase 13 D, steps 2-3 (2026-11-29, collide): validateWarm OFF, objectRows ON
+- Drawable split first (soa-54/55 moduleCost GXDRAWPH / GXMODELPH, battle to frame 1500): W3DModelDraw's constructor is
+  975.8 us / 128 allocs per creation, of which validateStuffForTimeAndWeather is 939.8 us / 125 allocs (once per module
+  data and mode: model loads, bones, barrels, turrets) and setModelState 30.6 us (render object 14.8 us; robjPool hit
+  18840 of 31715 takes). The whole-W3DModelDraw pool was dropped (main: user's choice).
+- validateWarm (tenth word bit 5): the preloaded module data (1401 in collide-hulks) are validated right after the
+  map preload with the drawables' scale (the per-instance fuzz is commented out). soa-58 gates: referee, collide-hulks
+  (verify: scale check, 0 mismatches) and merge8-ai7 (36004, mt) match. No gain: moduleCost drawable 328.5 -> 329.9 us
+  per creation, allocs 1356.1 -> 1356.2 / tick; battle pair work 27.3/27.9/18.7 -> 27.4/27.7/18.7. OFF.
+- objectRows (eighth word bit 1, B, minimal form: main): a dead object's block and behaviors / collides arrays are kept
+  per template (32 each) and the next object of that template is constructed in them (zeroed first; constructor and
+  destructor run in full). The pools already reuse the last freed block per class (LIFO + memset), so this saves the
+  two new [] arrays and the pool step only. soa-58 gates match (referee, collide-hulks, merge8-ai7). moduleCost: allocs
+  1340.9 -> 1330.4 / tick, object 39.7 -> 38.4 allocs and 40.7 -> 39.9 us per creation; pairs: work 24.0/27.8/18.4 ->
+  24.2/28.0/18.7 and on 24.6/27.6/19.0 vs off 24.4/27.4/18.9 (level). ON (allocations, as phase 12).
