@@ -5471,3 +5471,10 @@ Level within noise. batchScan on is timed once query's pass lands.
   aftermath: off 41.4 / 59.0 / 36.6 (p90 61.3 / 77.1 / 46.0) and 44.0 / 56.2 / 35.4 (60.7 / 74.7 / 42.5); on
   47.5 / 59.3 / 41.3 (67.4 / 77.9 / 51.0) and 42.5 / 60.3 / 37.0 (62.4 / 76.6 / 45.1). Frames > 100 ms off 7 / 33 / 0
   and 6 / 9 / 0, on 9 / 13 / 0 and 8 / 10 / 0. The ~0.3% pass saving is below run-to-run noise; no frame gain. OFF.
+
+## 2026-11-29 — paths: GxState rows released last in destructors (48c38be picked; Missile reordered)
+- Cherry-picked collide's 48c38be (six AI module destructors read their GxState row after releasing it).
+- Audit of every hand-written release(m_gxRow) on this branch (45 in .cpp, 7 inline in headers): no other
+  destructor reads its row after the release. MissileAIUpdate released before tossExhaust() (which does not read
+  the row); now released last too.
+- Gates on paths-dtor (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; the battle runs to the end.
