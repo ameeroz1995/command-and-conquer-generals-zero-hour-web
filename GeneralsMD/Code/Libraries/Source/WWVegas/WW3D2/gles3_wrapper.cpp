@@ -66,7 +66,7 @@ static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of eve
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches8 = (int)0x2618B20Du;	// merge9: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches9 = (int)0x070031C1u;	// merge9: default-on bits of every lane, computed from the Settings defaults (+ paths routeRing 64, pathScratch 128, moveJobs 256; query unlookRing, searchArena, jobSystem bits 24-26)
+static int g_PageSwitches9 = (int)0x070030C1u;	// merge9: default-on bits of every lane, computed from the Settings defaults (+ paths routeRing 64, pathScratch 128; query unlookRing, searchArena, jobSystem bits 24-26)
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }

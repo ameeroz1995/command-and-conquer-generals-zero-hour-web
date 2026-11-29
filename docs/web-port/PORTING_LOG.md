@@ -5441,3 +5441,8 @@ Level within noise. batchScan on is timed once query's pass lands.
   20.0 / 22.9 / 15.8, 23.8 / 26.4 / 17.9 (load 2-5). Means off 20.7 / 25.0 / 17.3, on 21.6 / 24.8 / 17.0; frames
   > 100 ms 3 / 0-1 / 0 in every run. Level: the move kernels are ~0.9 ms/tick, too little to show on 6 cores
   against run-to-run noise of ~1-3 ms. Stays ON (not slower).
+- moveJobs default OFF (main, lane rule: level on 6 cores = no gain); the code stays. Not a snapshot reader:
+  the move kernels read no other unit's position. What they read (the unit's own position and route) and
+  write (the route's point-on-path cache) is changed by the unit's own AI update earlier in the same tick,
+  which also calls computePointOnPath on that route, so the kernels cannot overlap other systems on the workers
+  even with a one-tick-behind copy (a race on Path::m_cpop*).
