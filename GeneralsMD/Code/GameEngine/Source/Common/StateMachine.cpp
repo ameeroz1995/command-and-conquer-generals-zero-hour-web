@@ -254,13 +254,12 @@ StateMachine::StateMachine( Object *owner, AsciiString name )
 }
 
 
-// web port (stateNoMap): every state this machine owns, in ascending ID order (the order the map alone gave):
-// the array's states first when they are not also in the map (IDs < 1024), then the map's.
+// web port (phase 18: stateArray + stateNoMap permanent): every state this machine owns, in ascending ID
+// order (the order the map alone gave): the array's states (IDs < 1024, not in the map), then the map's.
 template <class F> static inline void gxForEachState(GxStateMachineRow &r, F f)
 {
-	if (r.gxNoMap)
-		for (size_t k = 0; k < r.stateById.size(); ++k)
-			if (r.stateById[k]) f(r.stateById[k]);
+	for (size_t k = 0; k < r.stateById.size(); ++k)
+		if (r.stateById[k]) f(r.stateById[k]);
 	for (std::map<StateID, State *>::iterator i = r.stateMap.begin(); i != r.stateMap.end(); ++i)
 		f(i->second);
 }
@@ -501,13 +500,12 @@ void StateMachine::defineState( StateID id, State *state, StateID successID, Sta
 	if (!GXROW_STATEMACHINE.gxDefined)
 	{
 		GXROW_STATEMACHINE.gxDefined = true;
-		GXROW_STATEMACHINE.gxNoMap = gxSweepOn(GXSW_STATE_NOMAP);
-		if (GXROW_STATEMACHINE.gxNoMap) GXROW_STATEMACHINE.stateById.reserve(64);
+		GXROW_STATEMACHINE.stateById.reserve(64);
 	}
-	// map the ID to the state (stateNoMap: only an ID without an array slot)
-	if (!GXROW_STATEMACHINE.gxNoMap || (UnsignedInt)id >= 1024)
+	// map the ID to the state: only an ID without an array slot (IDs are small enums)
+	if ((UnsignedInt)id >= 1024)
 		GXROW_STATEMACHINE.stateMap.insert( std::map<StateID, State *>::value_type( id, state ) );
-	if ((UnsignedInt)id < 1024)	// stateArray: IDs are small enums; a larger one is only in the map
+	if ((UnsignedInt)id < 1024)	// the state by ID in an array; a larger ID is only in the map
 	{
 		std::vector<State *> &v = GXROW_STATEMACHINE.stateById;
 		if (v.size() <= (size_t)id) v.resize((size_t)id + 1, nullptr);
@@ -538,10 +536,9 @@ void StateMachine::gxDefineStates( const GxLazyState *defs, Int count )
 	if (!r.gxDefined)
 	{
 		r.gxDefined = true;
-		r.gxNoMap = gxSweepOn(GXSW_STATE_NOMAP);
-		if (r.gxNoMap) r.stateById.reserve(64);
+		r.stateById.reserve(64);
 	}
-	const Bool lazy = r.gxNoMap && r.gxLazy == nullptr && (GLES3_Page_Switches8() & 8) != 0;
+	const Bool lazy = r.gxLazy == nullptr && (GLES3_Page_Switches8() & 8) != 0;
 	if (lazy)
 	{
 		for (Int k = 0; k < count; ++k)
@@ -589,23 +586,20 @@ State *StateMachine::gxBuildLazyState( StateID id )
  */
 State *StateMachine::internalGetState( StateID id )
 {
-	if (GXROW_STATEMACHINE.gxNoMap || gxSweepOn(GXSW_STATE_ARRAY))
+	// the state by ID from the array; a larger ID from the map
+	const std::vector<State *> &v = GXROW_STATEMACHINE.stateById;
+	if ((UnsignedInt)id < v.size() && v[id])
+		return v[id];
+	if (GXROW_STATEMACHINE.gxLazy)	// lazyStates: a recipe not built yet
 	{
-		// stateArray: the state by ID from the array (same state as the map's); anything else as before
-		const std::vector<State *> &v = GXROW_STATEMACHINE.stateById;
-		if ((UnsignedInt)id < v.size() && v[id])
-			return v[id];
-		if (GXROW_STATEMACHINE.gxLazy)	// lazyStates: a recipe not built yet
-		{
-			if (State *st = gxBuildLazyState(id))
+		if (State *st = gxBuildLazyState(id))
+			return st;
+		if (State *st = gxBuildLazyState(GXROW_STATEMACHINE.defaultStateID))	// the recovery below lands here
+			if (GXROW_STATEMACHINE.stateMap.find(id) == GXROW_STATEMACHINE.stateMap.end())
+			{
+				DEBUG_CRASH( ("StateMachine::internalGetState(): Invalid state for object %s using state %d", GXROW_STATEMACHINE.owner->getTemplate()->getName().str(), id) );
 				return st;
-			if (State *st = gxBuildLazyState(GXROW_STATEMACHINE.defaultStateID))	// the recovery below lands here
-				if (GXROW_STATEMACHINE.stateMap.find(id) == GXROW_STATEMACHINE.stateMap.end())
-				{
-					DEBUG_CRASH( ("StateMachine::internalGetState(): Invalid state for object %s using state %d", GXROW_STATEMACHINE.owner->getTemplate()->getName().str(), id) );
-					return st;
-				}
-		}
+			}
 	}
 	// locate the actual state associated with the given ID
 	std::map<StateID, State *>::iterator i;
@@ -616,7 +610,7 @@ State *StateMachine::internalGetState( StateID id )
 		DEBUG_CRASH( ("StateMachine::internalGetState(): Invalid state for object %s using state %d", GXROW_STATEMACHINE.owner->getTemplate()->getName().str(), id) );
 		DEBUG_LOG(("Transitioning to state %d", (Int)id));
 		DEBUG_LOG(("Attempting to recover - locating default state..."));
-		if (GXROW_STATEMACHINE.gxNoMap && GXROW_STATEMACHINE.defaultStateID < GXROW_STATEMACHINE.stateById.size() && GXROW_STATEMACHINE.stateById[GXROW_STATEMACHINE.defaultStateID])
+		if (GXROW_STATEMACHINE.defaultStateID < GXROW_STATEMACHINE.stateById.size() && GXROW_STATEMACHINE.stateById[GXROW_STATEMACHINE.defaultStateID])
 			return GXROW_STATEMACHINE.stateById[GXROW_STATEMACHINE.defaultStateID];
 		i = GXROW_STATEMACHINE.stateMap.find(GXROW_STATEMACHINE.defaultStateID);
 		if (i == GXROW_STATEMACHINE.stateMap.end()) {

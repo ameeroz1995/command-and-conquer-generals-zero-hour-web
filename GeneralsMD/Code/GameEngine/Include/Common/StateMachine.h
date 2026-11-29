@@ -397,7 +397,7 @@ protected:
 struct GxStateMachineRow
 {
 	std::map<StateID, State *> stateMap;
-	std::vector<State *> stateById;	///< web port (switch stateArray): the same states by ID (null where none), for O(1) lookup
+	std::vector<State *> stateById;	///< web port: the states by ID (IDs < 1024; larger ones in stateMap) (null where none), for O(1) lookup
 	Object* owner;
 	UnsignedInt sleepTill;
 	StateID defaultStateID;
@@ -412,7 +412,6 @@ struct GxStateMachineRow
 	const char* lockedby;
 	StateID gxCurID = INVALID_STATE_ID;	///< cached currentState->getID() (switch dataBehaviors)
 	Bool gxCurIdle = true;	///< cached currentState->isIdle() (a state's isIdle() is fixed per state class)
-	Bool gxNoMap = false;	///< stateNoMap: states with an ID < 1024 are only in stateById (set at the first defineState)
 	Bool gxDefined = false;
 	const StateMachine::GxLazyState *gxLazy = nullptr;	///< lazyStates: this machine's recipes (a static table), or null
 	Int gxLazyCount = 0;
