@@ -27,6 +27,7 @@
 // Author: Michael S. Booth, November 2001
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/GxJobs.h"	// phase 11: gxParallelFor (physJobs)
 
 // please talk to MDC (x36804) before taking this out
 #define NO_DEBUG_CRC
@@ -741,8 +742,11 @@ void PhysicsBehavior::gxBulkPass(UnsignedInt now)
 		// phase 11 groundwork: the kernel over chunks of 256 rows (a multiple of 16 floats = whole 64-byte lines
 		// of every column, so chunks on different threads never write one cache line); rows are independent,
 		// so any order of chunks gives the same columns. Here they run in turn.
-		for (Int b = 0, n = S.size(); b < n; b += 256)
-			gxIntegrateColumns(s_due.data(), b, min(n, b + 256));
+		if (GLES3_Page_Switches10() & 16)	// physJobs (tenth word bit 4): the chunks on the job system
+			gxParallelFor([](void *due, int b, int e, int) { gxIntegrateColumns((const UnsignedInt *)due, b, e); }, s_due.data(), S.size(), 256);
+		else
+			for (Int b = 0, n = S.size(); b < n; b += 256)
+				gxIntegrateColumns(s_due.data(), b, min(n, b + 256));
 		// web port (switch physKernel, eighth word bit 7; rides on physSimd): the ground height under
 		// each due unit's next position, x + vx and y + vy (braking units keep x, y), for its step to
 		// take when that is where it is (a read-only terrain lookup: worker-safe over row ranges)

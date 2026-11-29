@@ -54,7 +54,8 @@
 
 #include "Common/GxUnitStore.h"
 #include "Common/GxMatchRules.h"
-#include "Common/GxSnapshot.h"	// phase 11: the snapshot readers (collide broad phase)
+#include "Common/GxSnapshot.h"
+#include "Common/GxJobs.h"	// phase 11: gxParallelFor (pairJobs)	// phase 11: the snapshot readers (collide broad phase)
 #ifdef __wasm_simd128__
 #include <wasm_simd128.h>
 #endif
@@ -3765,6 +3766,17 @@ static GxPairKernelIn s_gxPairIn;
 /// share one (round 6 rule: alignas(64) per-thread outputs)
 struct alignas(64) GxPairOut { GxCol<Int> v; Int got = 0; };
 static const Int GX_PAIR_CHUNK = 256;	///< seekers per chunk (a multiple of 16)
+static std::vector<GxPairOut> s_gxPairOuts;
+// phase 11 (switch pairJobs, tenth word bit 2): one job-system chunk = one kernel chunk. The output buffers are
+// sized on the main thread; a chunk whose buffer is too small leaves got = -1 and the main thread grows it and
+// runs that chunk again (no allocation on a worker).
+static Int gxPairKernel(const GxPairKernelIn &in, Int begin, Int end, Int *__restrict out, Int cap);
+static void gxPairJob(void *ctx, int begin, int end, int chunkIndex)
+{
+	const GxPairKernelIn &in = *(const GxPairKernelIn *)ctx;
+	GxPairOut &o = s_gxPairOuts[chunkIndex];
+	o.got = gxPairKernel(in, begin, end, o.v.data(), (Int)o.v.size());
+}
 
 // web port (round 5): the collision broad phase kernel. For seekers [begin, end): every unit in the
 // cells of its rectangle within the pairPlace distance cut (4 units per instruction), written to out
@@ -3988,17 +4000,26 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 		// (a job system runs the chunks on any threads: they read only `in` and write only their GxPairOut);
 		// here they run in turn. A full output grows on the main thread and its chunk runs again.
 		// Reads: in.* (main-thread copies and the store's x / y / radius). Writes: chunk outputs only.
-		static std::vector<GxPairOut> s_outs;
+		std::vector<GxPairOut> &s_outs = s_gxPairOuts;
 		const Int nChunks = (in.n + GX_PAIR_CHUNK - 1) / GX_PAIR_CHUNK;
 		if ((Int)s_outs.size() < nChunks) s_outs.resize(nChunks);
+		for (Int c = 0; c < nChunks; ++c)
+			if (s_outs[c].v.size() < 1024) s_outs[c].v.resize(1024);
+		if (GLES3_Page_Switches10() & 4)	// pairJobs: the chunks on the job system (workers + this thread)
+			gxParallelFor(gxPairJob, &in, in.n, GX_PAIR_CHUNK);
+		else
+			for (Int c = 0; c < nChunks; ++c)
+				gxPairJob(&in, c * GX_PAIR_CHUNK, min(in.n, (c + 1) * GX_PAIR_CHUNK), c);
 		Int got = 0;
 		for (Int c = 0; c < nChunks; ++c)
 		{
 			GxPairOut &o = s_outs[c];
-			if (o.v.size() < 1024) o.v.resize(1024);
 			const Int b = c * GX_PAIR_CHUNK, e = min(in.n, b + GX_PAIR_CHUNK);
-			while ((o.got = gxPairKernel(in, b, e, o.v.data(), (Int)o.v.size())) < 0)
+			while (o.got < 0)	// full: grow here and run this chunk again
+			{
 				o.v.resize(o.v.size() * 2);
+				o.got = gxPairKernel(in, b, e, o.v.data(), (Int)o.v.size());
+			}
 			got += o.got;
 		}
 		gxCount(GXC_PAIRS, got / 2);
