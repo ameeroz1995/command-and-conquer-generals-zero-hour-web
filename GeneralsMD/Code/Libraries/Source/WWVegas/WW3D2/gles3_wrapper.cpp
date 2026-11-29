@@ -66,9 +66,9 @@ static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of eve
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches8 = (int)0x2618B20Du;	// merge9: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches9 = (int)0x077C30C1u;	// merge9 + ai phase 12 bits 18-22: default-on bits of every lane, computed from the Settings defaults
+static int g_PageSwitches9 = (int)0x077C30D3u;	// merge9 + ai phase 12 bits 18-22: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches10 = 0;	// tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+static int g_PageSwitches10 = 17;	// tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
 int GLES3_Page_Switches10() { return g_PageSwitches10; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
@@ -535,7 +535,11 @@ void GLES3_Begin_Scene() {
                  | (o.fmaDraw === true ? 64 : 0)   // bit 6 (paths, phase 11): fused multiply-add (relaxed SIMD) for drawing-side bone, animation and skinning maths, rs/ build only (gxfmadraw.cpp; drawing only, same game)
                  | (o.jobReload === true ? 4096 : 0)   // bit 12 (combat, phase 11, off: no gain; with weaponReload): the weapon reload kernel's chunks on the job system (Weapon.cpp; same game)
                  | (o.jobWeaponStatus === false ? 0 : 8192)
-                 | (o.splashSnap === true ? 16384 : 0);   // bit 14 (combat, phase 11): match rule splashSnap (rule word 2 bit 11, with snapshot): splash victims found on the one-tick-behind snapshot, in object-ID order (PartitionManager.cpp; changes the game)   // bit 13 (combat, phase 11): the weapon-status pass's skip test on the job system (ObjectWeaponStatusHelper.cpp; same game)
+                 | (o.splashSnap === true ? 16384 : 0)   // bit 14 (combat, phase 11): match rule splashSnap (rule word 2 bit 11, with snapshot): splash victims found on the one-tick-behind snapshot, in object-ID order (PartitionManager.cpp; changes the game)   // bit 13 (combat, phase 11): the weapon-status pass's skip test on the job system (ObjectWeaponStatusHelper.cpp; same game)
+                 | (o.pairJobs === true ? 4 : 0)   // bit 2 (collide): with storePairs + collideSimd, the broad phase's pair kernel chunks run on the job system (PartitionManager.cpp; same pairs, same game)
+                 | (o.physJobs === false ? 0 : 16)   // bit 4 (collide): with physSimd, the physics integration chunks run on the job system (PhysicsUpdate.cpp; same game)
+                 | (o.productionVec === true ? 2 : 0)   // bit 1 (collide): a new producer keeps its finished / cancelled production entries for reuse instead of freeing them (ProductionUpdate.cpp; reset to the fresh state, same game)
+                 | (o.spawnVec === false ? 0 : 1);   // bit 0 (collide): a new spawner's (Stinger site, drones, slaves) spawn and replacement lists are kept vectors (SpawnBehavior.cpp, GxListOrVec.h; same order, same game)
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
@@ -546,10 +550,14 @@ void GLES3_Begin_Scene() {
                  | (o.ddiWheel === false ? 0 : 16384)   // bit 14 (combat, phase 12): delayed weapon damage in a 64-frame timing wheel, same order (Weapon.cpp; exact)
                  | (o.nameIds === false ? 0 : 65536)   // bit 16 (combat, phase 12): per-unit sound names on deaths / rapid fire kept as strings, not built per call (EjectPilotDie, FiringTracker; exact)
                  | (o.histRing === false ? 0 : 32768)   // bit 15 (combat, phase 12): historic weapon damage in a ring, not a list (Weapon.cpp; exact)
-                 | (o.effectRows === true ? 131072 : 0);   // bit 17 (combat): match rule effectRows (rule word 2 bit 10): damage fields and flares are rows, not objects (GxEffectRows.cpp; changes the game, the host / replay decide)
+                 | (o.effectRows === true ? 131072 : 0)   // bit 17 (combat): match rule effectRows (rule word 2 bit 10): damage fields and flares are rows, not objects (GxEffectRows.cpp; changes the game, the host / replay decide)
+                 | (o.destroyVec === false ? 0 : 2)   // bit 1 (collide): the end-of-frame destroy list is a kept vector walked by index, not a linked list (GameLogic.cpp; same order, same game)
+                 | (o.healVec === true ? 4 : 0)   // bit 2 (collide): whole-player auto-heal fills one reused vector; airfield / carrier healing lists are vectors for each new airfield (AutoHealBehavior.cpp, ParkingPlaceBehavior.cpp, FlightDeckBehavior.cpp; same order, same game)
+                 | (o.clientHulks === true ? 8 : 0)   // bit 3 (collide): match rule clientHulks (rule word 2 bit 2): vehicle husks / wrecks are not game objects; the drawing side shows them (ObjectCreationList.cpp; changes the game, the host / replay decide)
+                 | (o.snapshot === true ? 32 : 0)   // bit 5 (collide, off: with storePairs + physBulk it crashed the battle, 2026-11-29): match rule snapshot (rule word 2 bit 3): declared readers see the unit store's geometry one tick behind (GxSnapshot.h; changes the game, the host / replay decide)
+                 | (o.rappelVec === false ? 0 : 16)   // bit 4 (collide): a Chinook rope's rappeller list is a vector for each new rope (ChinookAIUpdate.cpp; same order, same game)
                  | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
                  | (o.searchArena === false ? 0 : 33554432)   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
-                 | (o.snapshot === true ? 32 : 0)   // bit 5 (collide, off: the automatic default crashed the battle with storePairs + physBulk + physSimd, collide df7c876): match rule snapshot (rule word 2 bit 3): declared readers see the unit store's geometry one tick behind (GxSnapshot.h; changes the game, the host / replay decide)
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
                  | (o.robjPool === false ? 0 : 4096)   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
                  | (o.preloadAnims === false ? 0 : 1)   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)

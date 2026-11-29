@@ -5366,6 +5366,66 @@ Level within noise. batchScan on is timed once query's pass lands.
 - False sharing: the six rows these kernels write (AIUpdateInterface, OpenContain, RebuildHoleBehavior,
   SlowDeathBehavior, SpawnBehavior, Minefield) are alignas(64), so rows written by different threads never
   share a line whatever the chunk split. No kernel writes a shared counter or list, so no per-thread outputs.
+## Phase 13 C: clientHulks match rule (rule word 2 bit 2; Settings ninth word bit 3) — OFF (2026-11-29, collide)
+- With the rule on, an object creation list's CreateObject of a KINDOF_HULK template (not into a container) makes no
+  game object; it fills a GXClientHulk record (placement as for debris, plus the template's LifetimeUpdate /
+  PhysicsBehavior / SlowDeathBehavior data) and calls the weak gxClientHulk(). No definition linked yet: husks are
+  not drawn with it on. Draw needs: side-session note collide-clientHulks-draw.md (main builds the drawing side).
+- soa-40 gates: collide-hulks.rep (18003 frames recorded with the rule on) replays matching on mt (aiScripts on);
+  referee and merge8-ai7 (36004 frames, mt) match with the switch on.
+- Battle, draw:false, lanes 4+8, swapped: pair 1 (on in B) work ms 29.9/44.4/25.8 -> 28.7/42.1/23.8; pair 2 (on in A)
+  on 29.2/39.8/24.3 vs off 26.3/39.3/22.9. The B lane won both: no switch effect. Frames over 100 ms 6/6 -> 7/7, 7/8 -> 5/5.
+- Live cost isolated (pair 3, tickTiming): physics 4.58 -> 4.56 ms/tick, logic 40.4 -> 41.9 (lane noise). About 0.04
+  husks are made per tick (~72 a battle), creation 0.009 ms/tick (soa-38 moduleCost): the husks cost close to nothing.
+- OFF: no measured gain (and nothing draws the husks until the drawing side lands).
+
+## Phase 12 ring #3/#4/#9/#10/#14 (collide, 2026-11-29): destroyVec, rappelVec, spawnVec ON; healVec, productionVec OFF
+- Switches (all exact): destroyVec ninth bit 1 (end-of-frame destroy list a kept vector, GameLogic.cpp); healVec ninth
+  bit 2 (whole-player auto-heal vector, airfield / carrier healing lists, latched per airfield); rappelVec ninth bit 4
+  (Chinook rope rappellers, latched per rope); spawnVec tenth bit 0 (spawner lists, GxListOrVec.h, latched per unit);
+  productionVec tenth bit 1 (a producer reuses its retired ProductionEntry objects, reset to a fresh zeroed row + the
+  constructor's fields, latched per producer).
+- Gates: soa-41 with destroyVec + healVec + rappelVec + spawnVec on: referee, merge8-ai7 (36004, mt) and
+  collide-hulks.rep match. soa-43 (merge9 merged) with productionVec on: the same three match.
+- Allocations, battle, moduleCost, soa-43, each switch alone vs all off (the off arm is 1554.4/tick every run):
+  destroyVec 1548.0 (-6.4), rappelVec 1554.2 (-0.2), spawnVec 1554.1 (-0.3), healVec 1554.4 (0), productionVec 1554.4
+  (0; ProductionUpdate was 0.0 allocs/call already: entries come from a memory pool). All four of the first on
+  together (soa-41, before merge9): 1504.2 -> 1489.5.
+- Timing, draw:false, swapped pairs on lanes 4+8: phase 12 four on, work ms 30.6/42.2/26.1 -> 30.7/42.5/26.2 and
+  (on in A) 30.0/40.6/24.5 vs off 29.8/40.6/24.4: level. productionVec 24.9/29.5/19.2 -> 24.9/29.2/19.1 and (on in A)
+  25.2/28.8/19.5 vs off 25.0/28.3/19.6: level. Frames over 100 ms level (5/5 -> 6/5, 4/4 -> 3/3).
+- Defaults: ON where allocations dropped (destroyVec, rappelVec, spawnVec; ninth-word initializer 0x3001 -> 0x3013,
+  tenth 0 -> 1); OFF where nothing moved (healVec, productionVec).
+
+## Phase 11: one-tick-behind snapshot (match rule snapshot, rule word 2 bit 3; Settings ninth word bit 5) — automatic default (2026-11-29, collide)
+- At the very end of GameLogic::update, with the rule on, the unit store's x / y / z / radius / cell are copied to
+  snapshot columns (GxUnitStore sx .. scell, 64-byte aligned); compact() keeps them aligned with the live slots (IDs
+  only grow, so the slots with a snapshot stay a prefix; a load drops it). Units made during a tick have none and
+  are read live. Readers are declared in Common/GxSnapshot.h (bit, columns, system) for the job system to
+  schedule; the first is the storePairs collision broad phase (other units bucketed by their snapshot; the seeker
+  and the narrow phase live). storePairs is itself a match rule, off by default: without it the snapshot is read
+  by nobody.
+- soa-45 gates (mt): collide-snap.rep (18003 frames recorded with snapshot + storePairs on) replays matching;
+  referee (defaults and switch on) and merge8-ai7 36004 (switch on) match. soa-44: referee and merge8-ai7 with the
+  phase 12 defaults match.
+- Copy cost (tickTiming pair): snapshot 0.008 ms/tick. Battle, draw:false, storePairs on in both arms, lanes 4+8:
+  pair 1 (on in B) work ms 29.9/37.5/27.6 -> 27.7/32.7/23.6, pair 2 (on in A) on 27.7/32.8/23.1 vs off
+  30.4/36.8/26.6: on faster by 7-15% in both. Pair 3 (tickTiming): on slower, 50.9/62.4/40.0 -> 51.6/65.8/44.5,
+  collideProcess 2.08 -> 2.53 ms/tick, allocs 1151 -> 1174/tick. The rule changes the battle (other collisions),
+  so these differences are the game's, not the copy's. Frames over 100 ms 5/4 -> 6/1, 3/1 vs 5/2.
+- Default as specified: on when crossOriginIsolated and hardwareConcurrency >= 4 (Settings def and the page word
+  when the key is unset). Parallel gain: to measure once query's job-system core lands.
+
+## Phase 11 groundwork, collide kernels (2026-11-29): same game
+- Pair kernel: chunks of 256 seekers, each into its own alignas(64) GxPairOut; applied on main in chunk order
+  (= object-ID order). Its inputs and the broad phase's blocks are 64-byte aligned GxCol columns.
+- Physics integration: chunks of 256 rows (whole 64-byte lines of every column); s_due aligned, padded to 16.
+- Reads / writes declared above the broad phase, pair kernel, bulk physics pass (4 steps), store compaction
+  (one job per column + main apply), container and rebuild-hole kernels. Table and the next snapshot readers:
+  side-session note collide-phase11.md.
+- Gates on soa-46 (mt): collide-g11.rep, recorded on soa-45 (before this change) with storePairs + physBulk +
+  physSimd on, replays matching on soa-46 (18000 frames); collide-snap.rep, referee and merge8-ai7 (36004) match.
+
 
 ## Phase 12 query: unlookRing (ninth word bit 24) + searchArena (bit 25), both ON (query-89)
 - unlookRing: PartitionManager's delayed un-look queue (RINGBUFFER_SWEEP #1) is a power-of-two ring of plain
@@ -5716,3 +5776,26 @@ Level within noise. batchScan on is timed once query's pass lands.
   physBulk + physSimd). df7c876 itself was not picked: it builds on collide's pairJobs / physJobs, which this branch
   does not have; only its gles3_wrapper / web_shell default lines were taken. Referee (mt) matches on combat-p11d; a
   battle runs to the end with snapshot off. splashSnap tests turn the snapshot on explicitly.
+## snapshot default back OFF (2026-11-29, collide): crash with storePairs + physBulk + physSimd
+- Battle (bench_run, tickTiming) with snapshot + storePairs + physBulk + physSimd: the game thread dies in the strikes
+  phase with "RuntimeError: null function" (soa-45, soa-46, soa-47, soa-49 alike); the bench then waits forever. The
+  same with snapshot off is clean (soa-49), as are storePairs alone and physBulk + physSimd alone. The job switches
+  (pairJobs / physJobs) were not the cause: the crash shows with them off and with jobSystem off.
+- The automatic default (on when cross-origin isolated, 4+ cores) is withdrawn: snapshot is off until the crash is found.
+- Root cause (2026-11-29): not the snapshot. Six AI module destructors (DeliverPayload, Dozer, Jet, SupplyTruck,
+  Worker, Railroad; round 5 rows, f1da7a6) released their GxState row and then read it; ~DeliverPayloadAIUpdate
+  deleted a state machine through the freed row ("null function", stack captured over DevTools). Fixed in 48c38be
+  (release last). soa-50: the crash setup (tickTiming + storePairs + physBulk + physSimd + snapshot) runs the whole
+  battle, no errors; referee, collide-snap, collide-hulks and merge8-ai7 (36004, mt) match. A scan of all 43
+  destructors that release a row finds no other case. Snapshot stays off until main decides.
+
+## Phase 11 job switches (collide, 2026-11-29): physJobs ON, pairJobs OFF
+- pairJobs (tenth bit 2): the broad phase's pair kernel chunks on gxParallelFor. physJobs (tenth bit 4): physics
+  integration chunks on gxParallelFor. Both exact: collide-g11 (storePairs + physBulk + physSimd), collide-snap,
+  referee, merge8-ai7 (36004) match on soa-47 with both on.
+- Timing, soa-50, battle draw:false, exclusive (6 cores), jobSystem on in both arms, swapped pairs, work ms
+  armies / strikes / aftermath: pairJobs (storePairs on) off->on 24.2/31.6/21.9 -> 26.4/31.9/21.8, on 24.8/30.8/23.2
+  vs off 25.2/32.9/22.3: no gain. physJobs (physBulk + physSimd on) 26.0/33.5/23.5 -> 26.0/29.8/21.1, on
+  24.8/29.1/20.5 vs off 24.2/28.8/22.2: on faster overall (-6.9 ms summed over the six phases).
+- Defaults: physJobs ON (rides on physSimd / physBulk, both off by default), pairJobs OFF. The earlier "hang" was the
+  destructor bug fixed in 48c38be, not the job switches.

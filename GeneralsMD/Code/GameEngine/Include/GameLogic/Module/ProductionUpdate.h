@@ -68,6 +68,7 @@ public:
 
 	ProductionEntry();
 	// virtual destructor provided by memory pool object
+	void gxInit();	///< the constructor's state (a fresh zeroed row, then the constructor's fields): used to recycle an entry
 
 	/// query what kind of thing is being produced by this entry
 	const ThingTemplate *getProductionObject() const { return D().m_objectToProduce; }
@@ -249,6 +250,8 @@ protected:
 
 	void addToProductionQueue( ProductionEntry *production );				///< add to *END* of production queue list
 	void removeFromProductionQueue( ProductionEntry *production );	///< remove production from the queue list
+	ProductionEntry *gxNewEntry();																	///< newInstance, or a kept entry reset to the same state
+	void gxFreeEntry( ProductionEntry *production );								///< deleteInstance, or keep it for gxNewEntry
 
 	void updateDoors();														///< update the door behavior
 
@@ -273,6 +276,10 @@ protected:
 		ModelConditionFlags m_clearFlags;										///< flags to clear from model
 		ModelConditionFlags m_setFlags;											///< flags to set in model
 		Bool								m_flagsDirty;										///< clearFlags/setFlags needs to be set into the model
+		// phase 12 ring #14 (productionVec, tenth word bit 1): retired entries kept for reuse instead of freed,
+		// latched per producer when it is made, so the switch can be toggled mid-game
+		std::vector<ProductionEntry*> m_gxSpare;
+		Bool								m_gxRecycle;
 	};
 	GxRow<Row> m_gx;	///< this module's row in GxComponentPool<Row>; released after the destructor body
 public:

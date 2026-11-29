@@ -34,6 +34,7 @@
 #include "Common/BuildAssistant.h"
 #include "Common/CRCDebug.h"
 #include "Common/GameState.h"
+#include "Common/GxUnitStore.h"	// GLES3_Page_Switches10 (productionVec)
 #include "Common/Player.h"
 #include "Common/Radar.h"
 #include "Common/ThingFactory.h"
@@ -164,6 +165,23 @@ ProductionEntry::ProductionEntry()
 }
 
 //-------------------------------------------------------------------------------------------------
+void ProductionEntry::gxInit()
+{
+	D() = Row();	// as GxComponentPool makes a row: value-initialized (zeroed), then the constructor's fields
+
+	D().m_type = PRODUCTION_INVALID;
+	D().m_objectToProduce = nullptr;
+	D().m_upgradeToResearch = nullptr;
+	D().m_productionID = (ProductionID)1;
+	D().m_percentComplete = 0.0f;
+	D().m_framesUnderConstruction = 0;
+	D().m_next = nullptr;
+	D().m_prev = nullptr;
+	D().m_productionQuantityProduced = 0;
+	D().m_productionQuantityTotal = 0;
+}
+
+//-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
 ProductionEntry::~ProductionEntry()
 {
@@ -196,6 +214,7 @@ ProductionUpdate::ProductionUpdate( Thing *thing, const ModuleData* moduleData )
 	D().m_setFlags.clear();
 	D().m_flagsDirty = FALSE;
 	D().m_specialPowerConstructionCommandButton = nullptr;
+	D().m_gxRecycle = (GLES3_Page_Switches10() & 2) != 0;
 
 }
 
@@ -212,9 +231,12 @@ ProductionUpdate::~ProductionUpdate()
 		production = D().m_productionQueue;
 		removeFromProductionQueue( production );
 		// TheSuperHackers @fix Mauller 13/04/2025 Delete instance of production item
-		deleteInstance(production);
+		gxFreeEntry(production);
 
 	}
+	for( ProductionEntry *spare : D().m_gxSpare )
+		deleteInstance(spare);
+	D().m_gxSpare.clear();
 
 }
 
@@ -301,7 +323,7 @@ Bool ProductionUpdate::queueUpgrade( const UpgradeTemplate *upgrade )
 	money->withdraw( upgrade->calcCostToBuild( player ) );
 
 	// allocate a new production entry
-	ProductionEntry *production = newInstance(ProductionEntry);
+	ProductionEntry *production = gxNewEntry();
 
 	// assign production entry data
 	production->D().m_type = PRODUCTION_UPGRADE;
@@ -364,7 +386,7 @@ void ProductionUpdate::cancelUpgrade( const UpgradeTemplate *upgrade )
 	removeFromProductionQueue( production );
 
 	// delete production instance
-	deleteInstance(production);
+	gxFreeEntry(production);
 
 	//
 	// remove the IN_PRODUCTION status of this upgrade from the player, object upgrades don't
@@ -425,7 +447,7 @@ Bool ProductionUpdate::queueCreateUnit( const ThingTemplate *unitType, Productio
 	money->withdraw( unitType->calcCostToBuild( player ) );
 
 	// allocate a new production entry
-	ProductionEntry *production = newInstance(ProductionEntry);
+	ProductionEntry *production = gxNewEntry();
 
 	// Check to see if there is a quantity modifier entry. What this means is if we are building a particular unit
 	// and it has a modifier, we build that number of objects instead of just one. A good example is the Chinese
@@ -480,7 +502,7 @@ void ProductionUpdate::cancelUnitCreate( ProductionID productionID )
 			removeFromProductionQueue( production );
 
 			// delete the production entry
-			deleteInstance(production);
+			gxFreeEntry(production);
 
 			return;
 
@@ -677,7 +699,7 @@ UpdateSleepTime ProductionUpdate::update()
 		removeFromProductionQueue( production );
 
 		// delete the production entry
-		deleteInstance(production);
+		gxFreeEntry(production);
 
 		return UPDATE_SLEEP_NONE;
 
@@ -869,7 +891,7 @@ UpdateSleepTime ProductionUpdate::update()
 					removeFromProductionQueue( production );
 
 					// delete the production entry
-					deleteInstance(production);
+					gxFreeEntry(production);
 				}
 
 			}
@@ -885,7 +907,7 @@ UpdateSleepTime ProductionUpdate::update()
 				removeFromProductionQueue( production );
 
 				// delete the production entry
-				deleteInstance(production);
+				gxFreeEntry(production);
 
 			}
 
@@ -972,7 +994,7 @@ UpdateSleepTime ProductionUpdate::update()
 			removeFromProductionQueue( production );
 
 			// delete the production entry
-			deleteInstance(production);
+			gxFreeEntry(production);
 
 		}
 
@@ -983,6 +1005,26 @@ UpdateSleepTime ProductionUpdate::update()
 
 //-------------------------------------------------------------------------------------------------
 /** Add the production entry to the *END* of the production queue list */
+//-------------------------------------------------------------------------------------------------
+ProductionEntry *ProductionUpdate::gxNewEntry()
+{
+	if( D().m_gxSpare.empty() )
+		return newInstance(ProductionEntry);
+	ProductionEntry *production = D().m_gxSpare.back();
+	D().m_gxSpare.pop_back();
+	production->gxInit();
+	return production;
+}
+
+//-------------------------------------------------------------------------------------------------
+void ProductionUpdate::gxFreeEntry( ProductionEntry *production )
+{
+	if( D().m_gxRecycle && production )
+		D().m_gxSpare.push_back( production );
+	else
+		deleteInstance(production);
+}
+
 //-------------------------------------------------------------------------------------------------
 void ProductionUpdate::addToProductionQueue( ProductionEntry *production )
 {
@@ -1295,7 +1337,7 @@ void ProductionUpdate::xfer( Xfer *xfer )
 		{
 
 			// allocate new production entry
-			production = newInstance(ProductionEntry);
+			production = gxNewEntry();
 
 			// tie to list at end
 			if( D().m_productionQueue == nullptr )

@@ -28,6 +28,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/GxUnitStore.h"	// web port: switch words (spawnVec)
 
 #include "Common/GameState.h"
 #include "Common/ThingFactory.h"
@@ -89,6 +90,11 @@ SpawnBehavior::SpawnBehavior( Thing *thing, const ModuleData* moduleData ) : Upd
 	GXROW_SPAWNBEHAVIOR.active = TRUE;
 
 	GXROW_SPAWNBEHAVIOR.replacementTimes.clear();
+	{	// web port: spawnVec (tenth word bit 0): this unit's spawn lists are kept vectors for its life
+		const bool gxVec = (GLES3_Page_Switches10() & 1) != 0;
+		GXROW_SPAWNBEHAVIOR.replacementTimes.setVec(gxVec);
+		GXROW_SPAWNBEHAVIOR.spawnIDs.setVec(gxVec);
+	}
 	// The initializing of the initial bursters is handled in the first update @todo invent an object::postConstructionProcess() some day
 	GXROW_SPAWNBEHAVIOR.initialBurstCountdown = md->m_initialBurst;
 	GXROW_SPAWNBEHAVIOR.initialBurstTimesInited = FALSE;
@@ -1119,7 +1125,7 @@ Bool SpawnBehavior::areAllSlavesStealthed() const
 {
 	Object *currentSpawn;
 
-	for( std::list<ObjectID>::const_iterator iter = GXROW_SPAWNBEHAVIOR.spawnIDs.begin(); iter != GXROW_SPAWNBEHAVIOR.spawnIDs.end(); iter++)
+	for( SpawnBehavior::objectIDList::const_iterator iter = GXROW_SPAWNBEHAVIOR.spawnIDs.begin(); iter != GXROW_SPAWNBEHAVIOR.spawnIDs.end(); iter++)
 	{
 		currentSpawn = TheGameLogic->findObjectByID( (*iter) );
 		if( currentSpawn )
@@ -1234,10 +1240,10 @@ void SpawnBehavior::xfer( Xfer *xfer )
 	// replacement times
 	if( xfer->getXferMode() == XFER_LOAD )
 		GXROW_SPAWNBEHAVIOR.replacementTimes.clear();
-	xfer->xferSTLIntList( &GXROW_SPAWNBEHAVIOR.replacementTimes );
+	GXROW_SPAWNBEHAVIOR.replacementTimes.xferAsList( xfer, &Xfer::xferSTLIntList );	// web port: spawnVec (same bytes)
 
 	// spawn ids
-	xfer->xferSTLObjectIDList( &GXROW_SPAWNBEHAVIOR.spawnIDs );
+	GXROW_SPAWNBEHAVIOR.spawnIDs.xferAsList( xfer, &Xfer::xferSTLObjectIDList );	// web port: spawnVec (same bytes)
 
 	// active
 	xfer->xferBool( &GXROW_SPAWNBEHAVIOR.active );

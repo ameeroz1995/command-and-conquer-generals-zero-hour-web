@@ -25,6 +25,7 @@
 // ChinookAIUpdate.cpp //////////
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/GxUnitStore.h"	// web port: switch words (rappelVec)
 #include "Common/GxComponentPool.h"
 
 #define DEFINE_VETERANCY_NAMES				// for TheVeterancyNames[]
@@ -368,13 +369,17 @@ private:
 		Real										ropeLenMax;
 		UnsignedInt							nextDropTime;
 		std::list<ObjectID>			rappellerIDs;
+		std::vector<ObjectID>		gxRappellerVec;	// web port (rappelVec, ninth word bit 4): the same list as a vector, used when gxVec
+		Bool										gxVec = false;	// rappelVec: picked when the rope is made, kept for its life
+		template <class F> void gxIds(F f) { if (gxVec) f(gxRappellerVec); else f(rappellerIDs); }
 	};
 
 	void removeDoneRappellers()
 	{
 		for (std::vector<RopeInfo>::iterator it = R().ropes.begin(); it != R().ropes.end(); ++it)
 		{
-			for (std::list<ObjectID>::iterator oit = it->rappellerIDs.begin(); oit != it->rappellerIDs.end(); )
+			it->gxIds([&](auto &gxL) {	// web port: rappelVec
+			for (auto oit = gxL.begin(); oit != gxL.end(); )
 			{
 				Object* rappeller = TheGameLogic->findObjectByID(*oit);
 #if RETAIL_COMPATIBLE_CRC
@@ -383,13 +388,14 @@ private:
 				if (rappeller == nullptr || rappeller->isEffectivelyDead() || !rappeller->isAboveTerrain() || rappeller->isContained())
 #endif
 				{
-					oit = it->rappellerIDs.erase(oit);
+					oit = gxL.erase(oit);
 				}
 				else
 				{
 					++oit;
 				}
 			}
+			});
 		}
 	}
 
@@ -473,6 +479,15 @@ protected:
 				xfer->xferReal(&info.ropeLen);
 				xfer->xferReal(&info.ropeLenMax);
 				xfer->xferUnsignedInt(&info.nextDropTime);
+				if (info.gxVec)	// web port: rappelVec: saved as the same list
+				{
+					if (xfer->getXferMode() != XFER_LOAD)
+						info.rappellerIDs.assign(info.gxRappellerVec.begin(), info.gxRappellerVec.end());
+					xfer->xferSTLObjectIDList(&info.rappellerIDs);
+					info.gxRappellerVec.assign(info.rappellerIDs.begin(), info.rappellerIDs.end());
+					info.rappellerIDs.clear();
+				}
+				else
 				xfer->xferSTLObjectIDList(&info.rappellerIDs);
 				if (xfer->getXferMode() == XFER_LOAD)
 				{
@@ -556,6 +571,8 @@ public:
 
 			info.nextDropTime = now + GameLogicRandomValue(d->m_perRopeDelayMin, d->m_perRopeDelayMax) - d->m_perRopeDelayMin;
 			info.rappellerIDs.clear();
+			info.gxRappellerVec.clear();
+			info.gxVec = (GLES3_Page_Switches9() & 16) != 0;	// web port: rappelVec (ninth word bit 4), for this rope's life
 
 			R().ropes.push_back(info);
 		}
@@ -634,13 +651,15 @@ public:
 						rappellerAI->aiRappelInto(getMachineGoalObject(), *getMachineGoalPosition(), CMD_FROM_AI);
 					}
 
-					it->rappellerIDs.push_back(rappeller->getID());
+					it->gxIds([&](auto &gxL) { gxL.push_back(rappeller->getID()); });	// web port: rappelVec
 
 					it->nextDropTime = now + GameLogicRandomValue(d->m_perRopeDelayMin, d->m_perRopeDelayMax);
 				}
 			}
 
-			if (!it->rappellerIDs.empty())
+			Bool gxAny = false;
+			it->gxIds([&](auto &gxL) { gxAny = !gxL.empty(); });	// web port: rappelVec
+			if (gxAny)
 			{
 				++numRopesInUse;
 			}
@@ -670,7 +689,8 @@ public:
 			// oops. drop the rangers.
 			for (std::vector<RopeInfo>::iterator it = R().ropes.begin(); it != R().ropes.end(); ++it)
 			{
-				for (std::list<ObjectID>::iterator oit = it->rappellerIDs.begin(); oit != it->rappellerIDs.end(); ++oit)
+				it->gxIds([&](auto &gxL) {	// web port: rappelVec
+				for (auto oit = gxL.begin(); oit != gxL.end(); ++oit)
 				{
 					Object* rappeller = TheGameLogic->findObjectByID(*oit);
 					AIUpdateInterface* rappellerAI = rappeller ? rappeller->getAIUpdateInterface() : nullptr;
@@ -679,6 +699,7 @@ public:
 						rappellerAI->aiIdle(CMD_FROM_AI);
 					}
 				}
+				});
 			}
 		}
 

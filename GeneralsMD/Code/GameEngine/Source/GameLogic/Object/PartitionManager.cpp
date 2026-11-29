@@ -55,6 +55,7 @@
 #include "Common/GxUnitStore.h"
 #include "Common/GxMatchRules.h"
 #include "Common/GxSnapshot.h"	// phase 11: the snapshot readers (collide broad phase)
+#include "Common/GxJobs.h"	// phase 11: gxParallelFor (pairJobs)
 #ifdef __wasm_simd128__
 #include <wasm_simd128.h>
 #endif
@@ -3752,22 +3753,41 @@ void PartitionManager::shutdown()
 }
 
 // web port (round 5): the broad phase's kernel input, filled on the main thread
+// Phase 11 groundwork (round 6 false-sharing rules): the kernel's arrays are 64-byte aligned columns (GxCol),
+// its output goes to one alignas(64) buffer per chunk (GxPairOut), and chunks are multiples of 16 seekers.
 struct GxPairKernelIn
 {
 	Int n = 0, nx = 0;
-	std::vector<int> slot;				///< seeker k's store slot
-	std::vector<Int> rect;				///< seeker k's cells x0, y0, x1, y1
+	GxCol<int> slot;				///< seeker k's store slot
+	GxCol<Int> rect;				///< seeker k's cells x0, y0, x1, y1
 	std::vector<PartitionData*> seeker;	///< for the apply step only (the kernel never reads it)
 	const int *start = nullptr, *cslot = nullptr;	///< per-cell blocks: start[c] .. start[c+1]
 	const float *cx = nullptr, *cy = nullptr, *cr = nullptr;	///< block copies of x, y, radius
 	const float *x = nullptr, *y = nullptr, *radius = nullptr;	///< store columns
 };
 static GxPairKernelIn s_gxPairIn;
+/// one chunk's (seeker index, store slot) pairs: its own cache lines, so chunks on different threads never
+/// share one (round 6 rule: alignas(64) per-thread outputs)
+struct alignas(64) GxPairOut { GxCol<Int> v; Int got = 0; };
+static const Int GX_PAIR_CHUNK = 256;	///< seekers per chunk (a multiple of 16)
+static std::vector<GxPairOut> s_gxPairOuts;
+// phase 11 (switch pairJobs, tenth word bit 2): one job-system chunk = one kernel chunk. The output buffers are
+// sized on the main thread; a chunk whose buffer is too small leaves got = -1 and the main thread grows it and
+// runs that chunk again (no allocation on a worker).
+static Int gxPairKernel(const GxPairKernelIn &in, Int begin, Int end, Int *__restrict out, Int cap);
+static void gxPairJob(void *ctx, int begin, int end, int chunkIndex)
+{
+	const GxPairKernelIn &in = *(const GxPairKernelIn *)ctx;
+	GxPairOut &o = s_gxPairOuts[chunkIndex];
+	o.got = gxPairKernel(in, begin, end, o.v.data(), (Int)o.v.size());
+}
 
 // web port (round 5): the collision broad phase kernel. For seekers [begin, end): every unit in the
 // cells of its rectangle within the pairPlace distance cut (4 units per instruction), written to out
 // as (seeker index, store slot) pairs, in the order the linked lists would visit them.
 // Reads: in (slot, rect, start, cslot, cx, cy, cr, x, y, radius). Writes: out[0 .. return) only.
+// Phase 11: with the snapshot rule on, cx / cy / cr come from the snapshot (Common/GxSnapshot.h), so the kernel
+// may run while the live x / y move; the seekers' own x / y / radius are still read live.
 // No allocation, events, RNG or globals: safe on a worker thread for disjoint ranges with their own
 // out. Returns the number of ints written, or -1 if cap was too small (nothing else changed).
 __attribute__((noinline)) static Int gxPairKernel(const GxPairKernelIn &in, Int begin, Int end, Int *__restrict out, Int cap)
@@ -3861,8 +3881,8 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 	// sort. Within a cell the units come in descending slot order, the order the old per-cell linked
 	// lists (head insertion in slot order) visited them, so the pairs and their order are unchanged.
 	const int nc = nx * ny, ns = st.size();
-	static std::vector<int> start, cslot, urect;
-	static std::vector<float> cx_, cy_, cr_;
+	static GxCol<int> start, cslot, urect;	// phase 11: 64-byte aligned (kernel inputs)
+	static GxCol<float> cx_, cy_, cr_;
 	start.assign((size_t)nc + 1, 0);
 	urect.resize((size_t)ns * 4);
 	Real smallMax = 0.0f;
@@ -3980,21 +4000,49 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 		gxCount(GXC_COLLIDE_SEEKERS, in.n);
 		in.nx = nx; in.start = start.data(); in.cslot = cslot.data(); in.cx = cx_.data(); in.cy = cy_.data(); in.cr = cr_.data();
 		in.x = st.x.data(); in.y = st.y.data(); in.radius = st.radius.data();
-		// kernel over all seekers (a job system can split [0, n) into ranges with one output each)
-		static std::vector<Int> out;
-		if (out.size() < 4096) out.resize(4096);
-		Int got;
-		while ((got = gxPairKernel(in, 0, in.n, out.data(), (Int)out.size())) < 0)
-			out.resize(out.size() * 2);	// full: grow on the main thread and run again
-		gxCount(GXC_PAIRS, got / 2);
-		// apply (main thread, seekers in object-ID order): collideStagger and the contact list
-		for (Int k = 0; k < got; k += 2)
+		// phase 11 groundwork: the kernel over chunks of GX_PAIR_CHUNK seekers, each into its own output
+		// (a job system runs the chunks on any threads: they read only `in` and write only their GxPairOut);
+		// here they run in turn. A full output grows on the main thread and its chunk runs again.
+		// Reads: in.* (main-thread copies and the store's x / y / radius). Writes: chunk outputs only.
+		std::vector<GxPairOut> &s_outs = s_gxPairOuts;
+		const Int nChunks = (in.n + GX_PAIR_CHUNK - 1) / GX_PAIR_CHUNK;
+		if ((Int)s_outs.size() < nChunks) s_outs.resize(nChunks);
+		for (Int c = 0; c < nChunks; ++c)
+			if (s_outs[c].v.size() < 1024) s_outs[c].v.resize(1024);
+		if (GLES3_Page_Switches10() & 4)	// pairJobs: the chunks on the job system (workers + this thread)
 		{
-			PartitionData *d = in.seeker[out[k]];
-			PartitionData *that = st.obj[out[k + 1]]->friend_getPartitionData();
-			if (g_gxDeferStamp && that->gxDeferStamp() == g_gxDeferStamp && gxBefore(that, d))
-				continue;	// collideStagger, as in addPossibleCollisions
-			ct->addToContactList(d, that);
+			static Bool s_gxSaid = FALSE;
+			if (!s_gxSaid && nChunks > 1) { s_gxSaid = TRUE; printf("GXJOBS pairJobs first parallel call: %d seekers, %d workers, frame %u\n", (int)in.n, gxJobWorkers(), TheGameLogic->getFrame()); }
+			gxParallelFor(gxPairJob, &in, in.n, GX_PAIR_CHUNK);
+		}
+		else
+			for (Int c = 0; c < nChunks; ++c)
+				gxPairJob(&in, c * GX_PAIR_CHUNK, min(in.n, (c + 1) * GX_PAIR_CHUNK), c);
+		Int got = 0;
+		for (Int c = 0; c < nChunks; ++c)
+		{
+			GxPairOut &o = s_outs[c];
+			const Int b = c * GX_PAIR_CHUNK, e = min(in.n, b + GX_PAIR_CHUNK);
+			while (o.got < 0)	// full: grow here and run this chunk again
+			{
+				o.v.resize(o.v.size() * 2);
+				o.got = gxPairKernel(in, b, e, o.v.data(), (Int)o.v.size());
+			}
+			got += o.got;
+		}
+		gxCount(GXC_PAIRS, got / 2);
+		// apply (main thread, chunks in order = seekers in object-ID order): collideStagger and the contact list
+		for (Int c = 0; c < nChunks; ++c)
+		{
+			const Int *out = s_outs[c].v.data();
+			for (Int k = 0, ke = s_outs[c].got; k < ke; k += 2)
+			{
+				PartitionData *d = in.seeker[out[k]];
+				PartitionData *that = st.obj[out[k + 1]]->friend_getPartitionData();
+				if (g_gxDeferStamp && that->gxDeferStamp() == g_gxDeferStamp && gxBefore(that, d))
+					continue;	// collideStagger, as in addPossibleCollisions
+				ct->addToContactList(d, that);
+			}
 		}
 		return;
 	}
