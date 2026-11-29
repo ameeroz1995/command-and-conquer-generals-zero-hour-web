@@ -44,6 +44,7 @@
 // ----------------------------------------------------------------------------
 
 #include "PreRTS.h"
+#include <new>
 #include <stdio.h>
  // This must go first in EVERY cpp file in the GameEngine
 #if defined(__EMSCRIPTEN__)
@@ -3358,6 +3359,36 @@ void operator delete[](void *p) {
       ("must init memory manager before calling global operator delete"));
   TheDynamicMemoryAllocator->freeBytes(p);
 }
+
+#ifdef __EMSCRIPTEN__
+// Web build with -sMALLOC=mimalloc (GX_WEB_MIMALLOC): libmimalloc defines the whole C++ new/delete
+// family. The overrides above replace only the unsized forms, so clang's sized deletes (every
+// std::string/vector free) and the nothrow news would reach mimalloc with blocks from our allocator
+// ("memory access out of bounds" at the first long string free). Route them back here. Sized delete
+// is weak in libmimalloc, so these win; nothrow new is strong there, so it is reached with
+// -Wl,--wrap (cmake/web.cmake). With the default allocator these are what libc++abi does anyway.
+void operator delete(void *p, size_t) noexcept { ::operator delete(p); }
+void operator delete[](void *p, size_t) noexcept { ::operator delete[](p); }
+extern "C" void *__wrap__ZnwmRKSt9nothrow_t(size_t n, const std::nothrow_t &) noexcept {
+  try { return ::operator new(n); } catch (...) { return nullptr; }
+}
+extern "C" void *__wrap__ZnamRKSt9nothrow_t(size_t n, const std::nothrow_t &) noexcept {
+  try { return ::operator new[](n); } catch (...) { return nullptr; }
+}
+#ifdef GX_WEB_MIMALLOC
+// mimalloc has no mallinfo(); the game only prints it (GXMEM, bench heap). uordblks = committed bytes.
+#include <malloc.h>
+extern "C" void mi_process_info(size_t *, size_t *, size_t *, size_t *, size_t *, size_t *, size_t *, size_t *);
+extern "C" struct mallinfo mallinfo(void) {
+  size_t e, u, sy, rss, prss, commit, pcommit, pf;
+  mi_process_info(&e, &u, &sy, &rss, &prss, &commit, &pcommit, &pf);
+  struct mallinfo m = {};
+  m.uordblks = (int)commit;
+  m.arena = (int)pcommit;
+  return m;
+}
+#endif
+#endif
 
 //-----------------------------------------------------------------------------
 /**

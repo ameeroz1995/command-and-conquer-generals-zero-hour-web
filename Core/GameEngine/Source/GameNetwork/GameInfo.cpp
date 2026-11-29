@@ -1751,7 +1751,8 @@ unsigned int gxLocalMatchRules2()
 	return 0
 		| ((GLES3_Page_Switches5() & 524288) ? GXRULE2_FAIL_CACHE : 0)	// fifth word bit 19: failCache
 		| ((GLES3_Page_Switches8() & 4) ? GXRULE2_CLIENT_DEBRIS : 0)	// eighth word bit 2: clientDebris
-		| ((GLES3_Page_Switches9() & 8) ? GXRULE2_CLIENT_HULKS : 0);	// ninth word bit 3: clientHulks
+		| ((GLES3_Page_Switches9() & 8) ? GXRULE2_CLIENT_HULKS : 0)	// ninth word bit 3: clientHulks
+		| ((GLES3_Page_Switches9() & 8192) ? GXRULE2_MISSILE_ROWS : 0);	// ninth word bit 13: missileRows
 #else
 	return 0;
 #endif

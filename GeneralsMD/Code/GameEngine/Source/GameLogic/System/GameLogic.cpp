@@ -412,6 +412,7 @@ void GameLogic::reset()
 	m_gxDisabledObjs.clear();
 	m_gxDisabledListValid = false;
 	++m_gxListEpoch;	// #11
+	{ extern void gxMissileRowsReset(); gxMissileRowsReset(); }	// missileRows: rows and their stand-ins go with the game
 
 	m_pauseFrame = 0;
 	m_gamePaused = FALSE;
@@ -4645,6 +4646,9 @@ void GameLogic::update()
 	// Pass order after the update queue: movement first, then weapons. Called unguarded: it does
 	// nothing while no object has joined, and if the rule goes off it wakes the helpers it kept.
 	gxWeaponStatusPass();
+	// match rule missileRows (combat): every missile row flies one tick (GxMissileRows.cpp); nothing to do
+	// while the rule is off (no rows)
+	{ extern void gxMissileRowsPass(); gxMissileRowsPass(); }
 	// match rule damageQueue (combat): the tick's weapon damage applied in victim-ID order. Called
 	// unguarded: the queue is empty when the rule is off.
 	{ extern void gxApplyDamageQueue(); gxApplyDamageQueue(); }

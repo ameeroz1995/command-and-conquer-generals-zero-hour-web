@@ -1363,6 +1363,8 @@ protected:
 				//remove if requested by the GameLOD manager.
 				if (TheGameLODManager->isDebrisSkipped())
 					continue;
+				if (gxMatchRule2(GXRULE2_CLIENT_DEBRIS))	// web port: match rule clientDebris (rule word 2 bit 1)
+					continue;
 
 				tmpl = debrisTemplate;
 			}

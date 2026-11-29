@@ -103,6 +103,12 @@ public:
 	virtual UpdateSleepTime update();
 	virtual void onDelete();
 
+	// web port (combat, match rule missileRows): a hidden stand-in for missile rows of this template
+	// (GxMissileRows.cpp): never updates, takes the row's launcher / victim for detonation and decoys
+	void gxMakeProxy() { m_gxProxy = true; }
+	Bool gxIsProxy() const { return m_gxProxy; }
+	void gxSetProxyLaunch(ObjectID launcher, ObjectID victim) { m_launcherID = launcher; m_victimID = victim; }
+
 
 protected:
 
@@ -115,6 +121,7 @@ private:
 	const WeaponTemplate*	m_detonationWeaponTmpl;		///< weapon to fire at end (or null)
 	ParticleSystemID			m_exhaustID;								///< our exhaust particle system (if any)
 	Bool									m_noDamage;								///< if true, missile will not cause damage when it detonates. (Used for flares).
+	Bool									m_gxProxy = false;					///< web port: stand-in for missile rows (not saved: proxies are made again)
 
 	void doPrelaunchState();
 	void doLaunchState();

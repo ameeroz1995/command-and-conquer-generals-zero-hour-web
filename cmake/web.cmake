@@ -60,6 +60,14 @@ if(GX_WEB_OPTIMIZED)
     add_link_options(-pthread -sPROXY_TO_PTHREAD -sOFFSCREENCANVAS_SUPPORT=1
       "-sOFFSCREENCANVASES_TO_PTHREAD=#canvas" -sPTHREAD_POOL_SIZE=4)
   endif()
+  # mimalloc instead of dlmalloc (user, 2026-11-28: ON by default; BUILD_FLAGS.md round 2: aftermath
+  # -18.5%, heap 640 MB -> 1.1 GB). Sized delete + nothrow new are routed back to the game's allocator
+  # in GameMemory.cpp; nothrow new needs the --wrap below.
+  option(GX_WEB_MIMALLOC "Link mimalloc as the C allocator" ON)
+  if(GX_WEB_MIMALLOC)
+    add_compile_definitions(GX_WEB_MIMALLOC=1)
+    add_link_options(-sMALLOC=mimalloc "-Wl,--wrap=_ZnwmRKSt9nothrow_t" "-Wl,--wrap=_ZnamRKSt9nothrow_t")
+  endif()
 else()
   # Enable C++ Exception catching so we can see what is crashing
   add_compile_options(-fexceptions -g)
