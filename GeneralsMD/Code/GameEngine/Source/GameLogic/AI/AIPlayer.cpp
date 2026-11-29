@@ -735,47 +735,19 @@ void AIPlayer::processBaseBuilding()
 					// Scan for a GLA hole.	KINDOF_REBUILD_HOLE
 					// web port (aiWorldIndex): the holes this building spawned, from the spawner index; the
 					// world walk kept the last match in object-list order, so the lowest list sequence wins
-					const Bool gxIdx = (GLES3_Page_Switches5() & 64) != 0;
 					Object *gxPick = nullptr;
-					if (gxIdx)
-					{
-						Object *head = TheGameLogic->getFirstObject();
-						if (const std::vector<ObjectID> *holes = gxHolesOfSpawner(priorID))
-							for (ObjectID hid : *holes)
-							{
-								Object *h = TheGameLogic->findObjectByID(hid);
-								if (!h || !h->isInList(&head) || !h->isKindOf(KINDOF_REBUILD_HOLE)) continue;
-								RebuildHoleBehaviorInterface *rhbi = RebuildHoleBehavior::getRebuildHoleBehaviorInterfaceFromObject( h );
-								if (rhbi && rhbi->getSpawnerID() == priorID && (!gxPick || h->m_gxListSeq < gxPick->m_gxListSeq))
-									gxPick = h;
-							}
-						if (gxPick)
-							info->setObjectID(gxPick->getID());
-					}
-					if (!gxIdx || (GLES3_Page_Switches() & 2097152))
-					{
-					Object *gxWalk = nullptr;
-					Object *obj;
-					for( obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject() ) {
-						if (!obj->isKindOf(KINDOF_REBUILD_HOLE)) continue;
-						RebuildHoleBehaviorInterface *rhbi = RebuildHoleBehavior::getRebuildHoleBehaviorInterfaceFromObject( obj );
-						if( rhbi ) {
-							ObjectID spawnerID = rhbi->getSpawnerID();
-							if (priorID == spawnerID) {
-								DEBUG_LOG(("AI Found hole to rebuild %s", bldgPlan->getName().str()));
-								if (!gxIdx) info->setObjectID(obj->getID());
-								gxWalk = obj;
-							}
+					Object *head = TheGameLogic->getFirstObject();
+					if (const std::vector<ObjectID> *holes = gxHolesOfSpawner(priorID))
+						for (ObjectID hid : *holes)
+						{
+							Object *h = TheGameLogic->findObjectByID(hid);
+							if (!h || !h->isInList(&head) || !h->isKindOf(KINDOF_REBUILD_HOLE)) continue;
+							RebuildHoleBehaviorInterface *rhbi = RebuildHoleBehavior::getRebuildHoleBehaviorInterfaceFromObject( h );
+							if (rhbi && rhbi->getSpawnerID() == priorID && (!gxPick || h->m_gxListSeq < gxPick->m_gxListSeq))
+								gxPick = h;
 						}
- 					}
-					if (gxIdx)
-					{
-						static Int checked = 0, bad = 0;
-						++checked;
-						if (gxWalk != gxPick) ++bad;
-						printf("GXVERIFY aiWorldIndex hole checked %d, mismatches %d\n", checked, bad);
-					}
-					}
+					if (gxPick)
+						info->setObjectID(gxPick->getID());
 				}	else {
 					if (bldg->getControllingPlayer() == m_player) {
 						// Check for built or dozer missing.
@@ -1507,27 +1479,16 @@ Bool AIPlayer::isPossibleToBuildTeam( TeamPrototype *proto, Bool requireIdleFact
 		const ThingTemplate *thing = TheThingFactory->findTemplate( unitInfo[i].unitThingName );
 		if (thing) {
 			Int thingCost = thing->calcCostToBuild(m_player);
-			if (gxSweepOn(GXSW_TEAM_ONE_WALK)) {
-				// teamOneWalk: one build-list walk answers both questions; findFactory(thing, true) stops
-				// at the first idle factory, as findFactory(thing, false) does, so the walks (and their
-				// setObjectID side effects) are the same
-				Object *f = findFactory(thing, true);
-				if (nullptr == f) {
-					return false;
-				}
-				ProductionUpdateInterface *pu = f->getProductionUpdateInterface();
-				if (pu && pu->getProductionCount() <= 0) {
-					anyIdle = true;
-				}
-			} else {
-			if (nullptr == findFactory(thing, true)) {
-				// Couldn't find a factory.
+			// web port (teamOneWalk, permanent): one build-list walk answers both questions;
+			// findFactory(thing, true) stops at the first idle factory, as findFactory(thing, false) does, so the walks (and their
+			// setObjectID side effects) are the same
+			Object *f = findFactory(thing, true);
+			if (nullptr == f) {
 				return false;
 			}
-			if (nullptr != findFactory(thing, false)) {
-				// Found an idle factory.
+			ProductionUpdateInterface *pu = f->getProductionUpdateInterface();
+			if (pu && pu->getProductionCount() <= 0) {
 				anyIdle = true;
-			}
 			}
 			cost += thingCost * ((unitInfo[i].maxUnits+unitInfo[i].minUnits)/2.0f);
 		}
@@ -2259,11 +2220,9 @@ Object *AIPlayer::findSupplyCenter(Int minimumCash)
 		enemyCenter.set( (bounds.lo.x+bounds.hi.x)*0.5f, (bounds.lo.y+bounds.hi.y)*0.5f, 0);
 	}
 
-	// supplyOnce (sixth word bit 2, exact): the warehouses are collected once, in object-list order,
+	// web port (supplyOnce, permanent in phase 18): the warehouses are collected once, in object-list order,
 	// instead of walking every object again at each halving of minimumCash (nothing changes in between)
 	static std::vector<std::pair<Object *, SupplyWarehouseDockUpdate *>> gxWarehouses;
-	const Bool gxOnce = gxSweepOn(GXSW_SUPPLY_ONCE);
-	if (gxOnce)
 	{
 		gxWarehouses.clear();
 		static const NameKeyType key_warehouseUpdate = NAMEKEY("SupplyWarehouseDockUpdate");
@@ -2278,19 +2237,10 @@ Object *AIPlayer::findSupplyCenter(Int minimumCash)
 
 	do {
 		size_t gxK = 0;
-		for( obj = gxOnce ? (gxWarehouses.empty() ? nullptr : gxWarehouses[0].first) : TheGameLogic->getFirstObject(); obj;
-				obj = gxOnce ? (++gxK < gxWarehouses.size() ? gxWarehouses[gxK].first : nullptr) : obj->getNextObject() )
+		for( obj = gxWarehouses.empty() ? nullptr : gxWarehouses[0].first; obj;
+				obj = ++gxK < gxWarehouses.size() ? gxWarehouses[gxK].first : nullptr )
 		{
-			SupplyWarehouseDockUpdate *warehouseModule = nullptr;
-			if (gxOnce)
-				warehouseModule = gxWarehouses[gxK].second;
-			else
-			{
-			if (!obj->isKindOf(KINDOF_STRUCTURE)) continue;
-			if (!obj->isKindOf(KINDOF_SUPPLY_SOURCE)) continue;
-			static const NameKeyType key_warehouseUpdate = NAMEKEY("SupplyWarehouseDockUpdate");
-			warehouseModule = (SupplyWarehouseDockUpdate*)obj->findUpdateModule( key_warehouseUpdate );
-			}
+			SupplyWarehouseDockUpdate *warehouseModule = gxWarehouses[gxK].second;
 			if( warehouseModule )	{
 				Int availableCash = warehouseModule->getBoxesStored()*TheGlobalData->m_baseValuePerSupplyBox;
 				if (availableCash<minimumCash) continue;
@@ -3301,7 +3251,7 @@ enum GameDifficulty AIPlayer::getAIDifficulty() const
 /**
  * Finds a dozer that isn't building or collecting resources.
  */
-// web port (hash-map sweep #10, switch aiWorldIndex, fifth word bit 6, value 64): the dozer search walks
+// web port (hash-map sweep #10, aiWorldIndex, permanent in phase 18): the dozer search walks
 // this player's objects from the unit store's player column, in object-list order, instead of the
 // whole world (same picks, same ties). Verify mode compares the pick with the world walk.
 struct GxDozerPick { Object *dozer; Object *closestDozer; Bool needDozer; };
@@ -3379,22 +3329,9 @@ static GxDozerPick gxFindDozerOver(Player *player, ObjectID repairDozer, const C
 Object * AIPlayer::findDozer( const Coord3D *pos )
 {
 	GxDozerPick r;
-	if (GLES3_Page_Switches5() & 64)
-	{
-		static std::vector<Object*> s_gxList;
-		TheGxUnitStore.playerObjectsInListOrder(m_player->getPlayerIndex(), s_gxList);
-		r = gxFindDozerOver(m_player, m_repairDozer, pos, &s_gxList);
-		if (GLES3_Page_Switches() & 2097152)
-		{
-			static Int checked = 0, bad = 0;
-			const GxDozerPick w = gxFindDozerOver(m_player, m_repairDozer, pos, nullptr);
-			++checked;
-			if (w.dozer != r.dozer || w.closestDozer != r.closestDozer || w.needDozer != r.needDozer) ++bad;
-			if (bad || checked % 50 == 0) printf("GXVERIFY aiWorldIndex dozer checked %d, mismatches %d\n", checked, bad);
-		}
-	}
-	else
-		r = gxFindDozerOver(m_player, m_repairDozer, pos, nullptr);
+	static std::vector<Object*> s_gxList;
+	TheGxUnitStore.playerObjectsInListOrder(m_player->getPlayerIndex(), s_gxList);
+	r = gxFindDozerOver(m_player, m_repairDozer, pos, &s_gxList);
 	if (r.needDozer) {
 		queueDozer();
 	}

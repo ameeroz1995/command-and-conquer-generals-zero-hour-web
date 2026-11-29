@@ -14,12 +14,7 @@ static inline int GLES3_Page_Switches6() { return 0; }
 #endif
 enum GxSweepSwitch
 {
-	GXSW_PRIO_ARRAY   = 0x100 | 21,	///< #4 attackPrioArray (fifth word bit 21): attack priority by template ID (ScriptEngine.cpp)
-	GXSW_TEAM_ONE_WALK = 0x200 | 20,	///< #3 teamOneWalk (sixth word bit 20): one factory walk per unit type (AIPlayer.cpp)
-	GXSW_LIGHT_ITER   = 0x200 | 21,	///< lightIter (sixth word bit 21): terrain vertex lighting uses a lights iterator on the stack (BaseHeightMap.cpp)
-	GXSW_AUDIO_NAMES  = 0x200 | 22,	///< audioNames (sixth word bit 22): sound file names built once per event and sound (AudioEventRTS.cpp)
 	GXSW_MERGE_BUF    = 0x200 | 31,	///< mergeBuf (sixth word bit 31): gxPassMerge sorts joins and merges through a kept buffer (GameLogic.cpp)
-	GXSW_SUPPLY_ONCE  = 0x200 | 2,	///< #54 supplyOnce (sixth word bit 2): AI supply search collects warehouses once (AIPlayer.cpp)
 };
 inline bool gxSweepOn(int sw)
 {
