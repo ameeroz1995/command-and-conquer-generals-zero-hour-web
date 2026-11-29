@@ -522,7 +522,9 @@ void GLES3_Begin_Scene() {
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
-            return 0;   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+            return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+                 | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
+                 | (o.searchArena === false ? 0 : 33554432);   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
         });
         g_PageSwitches8 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

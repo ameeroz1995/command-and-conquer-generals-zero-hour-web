@@ -5080,3 +5080,19 @@ Level within noise. batchScan on is timed once query's pass lands.
   only if load < 8 at its end). Strikes work ms/tick: off 38.7 / 39.4, on 35.4 / 35.9; armies off 32.4 / 28.8, on 28.3 / 28.4;
   frames > 100 ms (strikes) off 6 / 9, on 3 / 3. But the rejected off arm (end load 10.7) read 34.0 strikes / 28.4 armies,
   faster than both on arms, and moduleCost caps the real saving at ~0.35 ms/tick. Read as noise: both stay OFF.
+
+## Phase 12 query: unlookRing (ninth word bit 24) + searchArena (bit 25), both ON (query-89)
+- unlookRing: PartitionManager's delayed un-look queue (RINGBUFFER_SWEEP #1) is a power-of-two ring of plain
+  {where, howFar, forWhom, due} entries (starts at 2048, doubles, never shrinks) instead of std::queue<SightingInfo*>.
+  Same FIFO, same undo calls. Save format unchanged: entries go through a SightingInfo in xfer (queue entries first).
+  Save/load was not exercised by the gates (no save-game test in the bench).
+- searchArena: range-search iterators (the 5 PartitionManager iterate* sites) and every SimpleObjectIterator entry come
+  from a per-thread bump arena (GameMemory.cpp: 8 slices x 256 KB in one static block). A slice rewinds when its live
+  count is 0; MemoryPool::freeBlock recognises arena blocks (one range compare), so deleteInstance works unchanged and
+  blocks can be freed from any thread. Full slice or ninth thread -> the pool, as before. Builds on iterPool's clump list.
+- Allocations (battle, tickTiming on): allocs 1876.6 -> 1773.7/tick; searchAllocs 105.6 -> 4.2; partUpdateAllocs 87.7 -> 83.5
+  (iterPool already reused the SightingInfos; the ring removes the deque blocks). search 3.02 -> 2.94 ms/tick.
+- Exact (mt): referee 9000 frames and merge8-ai7 36004 frames match, GXVERIFY 0 mismatches of 543,094,318.
+- Work pairs (battle, mt, tickTiming off, load < 6 at start / < 8 at end): strikes off 36.8 / 33.6, on 33.3 / 33.5 ms/tick;
+  armies off 29.4 / 28.0, on 26.6 / 27.4; strikes > 100 ms off 5 / 4, on 5 / 4. Arm 1 (off) was slow again, as in query-87;
+  the gain is small (~0.2 strikes, ~1 armies) but on every pair, so ON by the gain rule.

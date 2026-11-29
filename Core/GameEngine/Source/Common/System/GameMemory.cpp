@@ -45,6 +45,7 @@
 
 #include "PreRTS.h"
 #include <stdio.h>
+#include <atomic>
  // This must go first in EVERY cpp file in the GameEngine
 #if defined(__EMSCRIPTEN__)
 #  include <emscripten.h>
@@ -1791,6 +1792,43 @@ static void gxDropFast(const MemoryPool *p)
     if (p == s_gxFastPool[i]) s_gxFastN[i] = 0;	// the blocks go with the blobs
 }
 
+// web port (switch searchArena, ninth word bit 25; same game): range-search iterators and their entries
+// come from a per-thread bump arena instead of their pools. Each thread owns one slice of one static block;
+// a slice rewinds to its start whenever nothing allocated from it is still alive (so it is reset at least
+// once per search, i.e. at every tick start too). A block handed to freeBlock that lies in the arena only
+// drops its slice's live count, so it can be freed from any thread. A full slice (or a ninth thread) makes
+// gxArenaAlloc return null and the caller falls back to its pool. Never shrinks.
+enum { GX_ARENA_SLICES = 8, GX_ARENA_BYTES = 256 * 1024 };
+alignas(64) static unsigned char s_gxArena[GX_ARENA_SLICES][GX_ARENA_BYTES];
+static std::atomic<int> s_gxArenaLive[GX_ARENA_SLICES];
+static std::atomic<int> s_gxArenaNextSlice{0};
+static thread_local int t_gxArenaSlice = -1;	// -1 = not assigned yet, -2 = no slice left
+static thread_local size_t t_gxArenaTop = 0;
+void *gxArenaAlloc(size_t n)
+{
+  int s = t_gxArenaSlice;
+  if (s == -1) {
+    s = s_gxArenaNextSlice.fetch_add(1);
+    t_gxArenaSlice = s = (s < GX_ARENA_SLICES) ? s : -2;
+  }
+  if (s < 0) return nullptr;
+  if (s_gxArenaLive[s].load(std::memory_order_acquire) == 0) t_gxArenaTop = 0;
+  n = (n + 15) & ~(size_t)15;
+  if (t_gxArenaTop + n > GX_ARENA_BYTES) return nullptr;
+  void *p = &s_gxArena[s][t_gxArenaTop];
+  t_gxArenaTop += n;
+  s_gxArenaLive[s].fetch_add(1, std::memory_order_relaxed);
+  memset(p, 0, n);	// as the pools hand blocks out
+  return p;
+}
+bool gxArenaFree(void *p)
+{
+  const size_t d = (size_t)((unsigned char *)p - &s_gxArena[0][0]);
+  if (d >= sizeof(s_gxArena)) return false;
+  s_gxArenaLive[d / GX_ARENA_BYTES].fetch_sub(1, std::memory_order_release);
+  return true;
+}
+
 void *MemoryPool::allocateBlockImplementation(DECLARE_LITERALSTRING_ARG1) {
   const int gxi = gxFastIdx(this);
   if (gxi >= 0 && s_gxFastN[gxi] > 0) {
@@ -1811,6 +1849,8 @@ void *MemoryPool::allocateBlockImplementation(DECLARE_LITERALSTRING_ARG1) {
 void MemoryPool::freeBlock(void *pBlockPtr) {
   if (!pBlockPtr)
     return; // my, that was easy
+  if (gxArenaFree(pBlockPtr))
+    return; // web port (searchArena): an arena block, not one of this pool's
   {
     const int gxi = gxFastIdx(this);
     if (gxi >= 0 && s_gxFastN[gxi] < GX_FAST_CAP) {
