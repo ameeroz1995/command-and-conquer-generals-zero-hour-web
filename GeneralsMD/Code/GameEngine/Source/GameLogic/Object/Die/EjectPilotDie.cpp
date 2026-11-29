@@ -33,6 +33,7 @@
 #include "Common/Player.h"
 #include "Common/ThingFactory.h"
 #include "Common/ThingTemplate.h"
+#include "Common/GxUnitStore.h"	// web port: GLES3_Page_Switches9
 #include "Common/Xfer.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/EjectPilotDie.h"
@@ -88,12 +89,15 @@ EjectPilotDie::~EjectPilotDie()
 
 	ObjectCreationList::create(ocl, dyingObject, damageDealer);
 
-	AudioEventRTS voiceEject = *(dyingObject->getTemplate()->getPerUnitSound("VoiceEject"));
+	// web port nameIds (ninth word bit 16, exact): the sound names are kept strings, not built per death
+	static const AsciiString s_voiceEject("VoiceEject"), s_soundEject("SoundEject");
+	const Bool gxNames = (GLES3_Page_Switches9() & 65536) != 0;
+	AudioEventRTS voiceEject = *(dyingObject->getTemplate()->getPerUnitSound(gxNames ? s_voiceEject : AsciiString("VoiceEject")));
 	voiceEject.setPosition( dyingObject->getPosition() );
 	voiceEject.setPlayerIndex( dyingObject->gxPlayerIndex() );
 	TheAudio->addAudioEvent(&voiceEject);
 
-	AudioEventRTS soundEject = *(dyingObject->getTemplate()->getPerUnitSound("SoundEject"));
+	AudioEventRTS soundEject = *(dyingObject->getTemplate()->getPerUnitSound(gxNames ? s_soundEject : AsciiString("SoundEject")));
 	soundEject.setPosition( dyingObject->getPosition() );
 	TheAudio->addAudioEvent(&soundEject);
 }

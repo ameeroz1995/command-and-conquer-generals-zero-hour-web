@@ -54,6 +54,7 @@
 
 #include "Common/GxUnitStore.h"
 #include "Common/GxMatchRules.h"
+#include "Common/GxSnapshot.h"	// phase 11: the snapshot readers (collide broad phase)
 #ifdef __wasm_simd128__
 #include <wasm_simd128.h>
 #endif
@@ -3867,6 +3868,19 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 	Real smallMax = 0.0f;
 	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
 	static Int s_gxInChecked = 0, s_gxInBad = 0;
+	// phase 11 (match rule snapshot, reader GXSNAP_COLLIDE_BROAD, Common/GxSnapshot.h): the other units are
+	// bucketed by where they were at the end of the last tick (cell, x, y, radius); membership (obj, inCells)
+	// and the seekers themselves stay live. Off: these are the live columns, as before.
+	const Bool gxSnap = gxSnapReads(GXSNAP_COLLIDE_BROAD);
+	const int snapN = gxSnap ? st.snapCount() : 0;
+	const float *bx = st.x.data(), *by = st.y.data(), *br = st.radius.data();
+	const int *bc = st.cell.data();
+	const float *sbx = gxSnap ? st.sx.data() : bx, *sby = gxSnap ? st.sy.data() : by, *sbr = gxSnap ? st.sradius.data() : br;
+	const int *sbc = gxSnap ? st.scell.data() : bc;
+	#define GX_BX(s) ((s) < snapN ? sbx[s] : bx[s])
+	#define GX_BY(s) ((s) < snapN ? sby[s] : by[s])
+	#define GX_BR(s) ((s) < snapN ? sbr[s] : br[s])
+	#define GX_BC(s) ((s) < snapN ? sbc[s] : bc[s])
 	for (int s = 0; s < ns; ++s)
 	{
 		Int *q = &urect[(size_t)s * 4];
@@ -3883,21 +3897,21 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 			q[0] = q[1] = 1; q[2] = q[3] = 0;	// empty: not in the partition's cells (e.g. inside a transport)
 			continue;
 		}
-		const Real r = st.radius[s];
+		const Real r = GX_BR(s);
 		Int x0, y0, x1, y1;
 		if (r <= bigR)
 		{
 			if (r > smallMax) smallMax = r;
-			const int c = st.cell[s];	// the store's cell index (written by the partition)
+			const int c = GX_BC(s);	// the store's cell index (written by the partition)
 			if (c >= 0) { x0 = c % nx; y0 = c / nx; }
-			else pm->worldToCell(st.x[s], st.y[s], &x0, &y0);
+			else pm->worldToCell(GX_BX(s), GX_BY(s), &x0, &y0);
 			x1 = x0; y1 = y0;
 		}
 		else
 		{
 			const Real e = r * 1.4143f + 1.0f;
-			pm->worldToCell(st.x[s] - e, st.y[s] - e, &x0, &y0);
-			pm->worldToCell(st.x[s] + e, st.y[s] + e, &x1, &y1);
+			pm->worldToCell(GX_BX(s) - e, GX_BY(s) - e, &x0, &y0);
+			pm->worldToCell(GX_BX(s) + e, GX_BY(s) + e, &x1, &y1);
 		}
 		q[0] = max(x0, 0); q[1] = max(y0, 0); q[2] = min(x1, nx - 1); q[3] = min(y1, ny - 1);
 		for (Int cy = q[1]; cy <= q[3]; ++cy)
@@ -3920,10 +3934,14 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 				for (Int cx = q[0]; cx <= q[2]; ++cx)
 				{
 					const int w = fill[cy * nx + cx]++;
-					cslot[w] = s; cx_[w] = st.x[s]; cy_[w] = st.y[s]; cr_[w] = st.radius[s];
+					cslot[w] = s; cx_[w] = GX_BX(s); cy_[w] = GX_BY(s); cr_[w] = GX_BR(s);
 				}
 		}
 	}
+	#undef GX_BX
+	#undef GX_BY
+	#undef GX_BR
+	#undef GX_BC
 
 	std::sort(seekers.begin(), seekers.end(), [](const PartitionData *a, const PartitionData *b) { return gxBefore(a, b); });
 
@@ -4005,7 +4023,8 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 					gxCount(GXC_PAIR_TESTS);
 					if (t == s)
 						continue;
-					const Real dx = st.x[t] - p.x, dy = st.y[t] - p.y, lim = (st.radius[t] + r) * 1.4143f + 1.0f;
+					// the bucket's copy (the same live values with the snapshot off; the snapshot's with it on)
+					const Real dx = cx_[k] - p.x, dy = cy_[k] - p.y, lim = (cr_[k] + r) * 1.4143f + 1.0f;
 					if (dx * dx + dy * dy > lim * lim)
 						continue;
 					gxCount(GXC_PAIRS);
@@ -6383,6 +6402,8 @@ SimpleObjectIterator *PartitionManager::iterateObjectsInRange(
 // the output, no vector growth inside the loop (out has n + 8 room) and branchless compaction: every
 // slot is written and the count moves by its test bit, so the same slots come out in the same order.
 // noinline so the wasm shows it as one function with no calls.
+// phase 11: reads the store's x / y / sphere columns [0, n) and the splash point; writes only out (caller-owned);
+// one call per splash inside dealDamageInternal (not a per-tick system: nothing to fork).
 __attribute__((noinline)) static Int gxSplashNearFlat(const float *__restrict X, const float *__restrict Y,
 	const float *__restrict R, const Int n, const float px, const float py, const float reach, Int *__restrict out)
 {
@@ -6462,6 +6483,49 @@ SimpleObjectIterator *PartitionManager::gxSplashSearch(const Coord3D *pos, Real 
 	near.clear();
 	const float px = pos->x, py = pos->y, reach = maxDist + 2.0f;
 	Int s = 0;
+
+	// match rule splashSnap (rule word 2 bit 11, with snapshot; reader GXSNAP_COMBAT_SPLASH): the other units as they
+	// were at the end of the last tick. Cull on the snapshot x / y / sphere (units made this tick: live), measure
+	// from the snapshot position, take the hits in slot (= object-ID) order: no cell walk, no sort.
+	//   reads: store obj, sx / sy / sz / ssphere [0, snapCount), x / y / z / sphere above it, each hit's geometry
+	//   writes: near / hits (this call's scratch) and the iterator it returns
+	if (gxSnapReads(GXSNAP_COMBAT_SPLASH) && gxMatchRule2(GXRULE2_SPLASH_SNAP))
+	{
+		const Int sn = minInt(S.snapCount(), n);
+		near.resize(n + 8);
+		Int c = gxSplashNearFlat(S.sx.data(), S.sy.data(), S.ssphere.data(), sn, px, py, reach, near.data());
+		if (sn < n)
+		{
+			const Int c2 = gxSplashNearFlat(S.x.data() + sn, S.y.data() + sn, S.sphere.data() + sn, n - sn, px, py, reach, near.data() + c);
+			for (Int i = c; i < c + c2; ++i)
+				near[i] += sn;
+			c += c2;
+		}
+		near.resize(c);
+		gxCount(GXC_SPLASH_SCANNED, n);	// tickTiming
+		gxCount(GXC_SPLASH_NEAR, near.size());
+		DistCalcProc distProc = theDistCalcProcs[dc];
+		const Real maxDistSqr = maxDist * maxDist;
+		MemoryPoolObjectHolder iterHolder;
+		SimpleObjectIterator *iter = SimpleObjectIterator::gxNew();
+		iterHolder.hold(iter);
+		for (size_t i = 0; i < near.size(); ++i)
+		{
+			const Int k = near[i];
+			Object *o = S.obj[k];
+			if (!o || !o->friend_getPartitionData())
+				continue;
+			const Coord3D at = { S.snapX(k), S.snapY(k), S.snapZ(k) };
+			Real d2;
+			Coord3D v;
+			if (!(*distProc)(pos, nullptr, &at, o, d2, v, maxDistSqr))
+				continue;
+			iter->insert(o, d2);
+		}
+		iter->sort(ITER_FASTEST);
+		iterHolder.release();
+		return iter;
+	}
 	if (GLES3_Page_Switches7() & 256)
 	{	// splashFlat (seventh word bit 8): the same tests as below, as one straight-line function
 		near.resize(n + 8);

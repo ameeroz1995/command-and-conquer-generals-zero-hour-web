@@ -532,7 +532,10 @@ void GLES3_Begin_Scene() {
                  | (o.jobSpawn === true ? 2097152 : 0)   // bit 21 (ai, phase 11): spawn wait counters as job chunks (SpawnBehavior.cpp; same game)
                  | (o.jobMinefield === true ? 4194304 : 0)   // bit 22 (ai, phase 11): minefield upgrade test as job chunks (GenerateMinefieldBehavior.cpp; same game)
                  | (o.jobMoodScan === true ? 8388608 : 0)   // bit 23 (ai, phase 11): batchScan's mood-scan collection as job chunks, contained units on the game thread (AIUpdate.cpp; same game)
-                 | (o.fmaDraw === true ? 64 : 0);   // bit 6 (paths, phase 11): fused multiply-add (relaxed SIMD) for drawing-side bone, animation and skinning maths, rs/ build only (gxfmadraw.cpp; drawing only, same game)
+                 | (o.fmaDraw === true ? 64 : 0)   // bit 6 (paths, phase 11): fused multiply-add (relaxed SIMD) for drawing-side bone, animation and skinning maths, rs/ build only (gxfmadraw.cpp; drawing only, same game)
+                 | (o.jobReload === true ? 4096 : 0)   // bit 12 (combat, phase 11, off: no gain; with weaponReload): the weapon reload kernel's chunks on the job system (Weapon.cpp; same game)
+                 | (o.jobWeaponStatus === false ? 0 : 8192)
+                 | (o.splashSnap === true ? 16384 : 0);   // bit 14 (combat, phase 11): match rule splashSnap (rule word 2 bit 11, with snapshot): splash victims found on the one-tick-behind snapshot, in object-ID order (PartitionManager.cpp; changes the game)   // bit 13 (combat, phase 11): the weapon-status pass's skip test on the job system (ObjectWeaponStatusHelper.cpp; same game)
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
@@ -540,8 +543,13 @@ void GLES3_Begin_Scene() {
                  | (o.routeRing === true ? 64 : 0)   // bit 6 (paths, phase 12 ring #6): route waiting lists read from a head index, "already queued?" from per-unit counts (AIPathfind.cpp; same game)
                  | (o.pathScratch === true ? 128 : 0)   // bit 7 (paths, phase 12 arena): route-search scratch lists (open heap, refine points, flow-field cells) keep their storage between searches (AIPathfind.cpp; same game)
                  | (o.moveJobs === true ? 256 : 0)   // bit 8 (paths, phase 11): the move pass's route-point, heading and ground kernels as job-core fork/joins (AIUpdate.cpp; same game)
+                 | (o.ddiWheel === false ? 0 : 16384)   // bit 14 (combat, phase 12): delayed weapon damage in a 64-frame timing wheel, same order (Weapon.cpp; exact)
+                 | (o.nameIds === false ? 0 : 65536)   // bit 16 (combat, phase 12): per-unit sound names on deaths / rapid fire kept as strings, not built per call (EjectPilotDie, FiringTracker; exact)
+                 | (o.histRing === false ? 0 : 32768)   // bit 15 (combat, phase 12): historic weapon damage in a ring, not a list (Weapon.cpp; exact)
+                 | (o.effectRows === true ? 131072 : 0);   // bit 17 (combat): match rule effectRows (rule word 2 bit 10): damage fields and flares are rows, not objects (GxEffectRows.cpp; changes the game, the host / replay decide)
                  | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
                  | (o.searchArena === false ? 0 : 33554432)   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
+                 | (o.snapshot === true ? 32 : 0)   // bit 5 (collide, off: the automatic default crashed the battle with storePairs + physBulk + physSimd, collide df7c876): match rule snapshot (rule word 2 bit 3): declared readers see the unit store's geometry one tick behind (GxSnapshot.h; changes the game, the host / replay decide)
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
                  | (o.robjPool === false ? 0 : 4096)   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
                  | (o.preloadAnims === false ? 0 : 1)   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)

@@ -414,6 +414,7 @@ void GameLogic::reset()
 	m_gxDisabledListValid = false;
 	++m_gxListEpoch;	// #11
 	{ extern void gxMissileRowsReset(); gxMissileRowsReset(); }	// missileRows: rows and their stand-ins go with the game
+	{ extern void gxEffectRowsReset(); gxEffectRowsReset(); }	// effectRows: the same for fields and flares
 
 	m_pauseFrame = 0;
 	m_gamePaused = FALSE;
@@ -1271,6 +1272,7 @@ void GameLogic::startNewGame( Bool loadingSaveGame )
   }
 
 	gxStartMatchRules();	// web port: network games and replays use the host's match rules
+	TheGxUnitStore.snapshotDrop();	// phase 11: no snapshot from an earlier game
 	if (m_gxHeap4 && !gxMatchRule(GXRULE_HEAP4))
 	{
 		// heap4: an update() before this game's rules were known (between the last game's reset and here) can
@@ -4645,6 +4647,7 @@ void GameLogic::update()
 	// match rule missileRows (combat): every missile row flies one tick (GxMissileRows.cpp); nothing to do
 	// while the rule is off (no rows)
 	{ extern void gxMissileRowsPass(); gxMissileRowsPass(); }
+	{ extern void gxEffectRowsPass(); gxEffectRowsPass(); }	// effectRows: fields fire, flares fly
 	// match rule damageQueue (combat): the tick's weapon damage applied in victim-ID order. Called
 	// unguarded: the queue is empty when the rule is off.
 	{ extern void gxApplyDamageQueue(); gxApplyDamageQueue(); }
@@ -4681,9 +4684,15 @@ void GameLogic::update()
 
 	gxCheckDisabledObjects();
 
-
-
-
+	// phase 11 (collide, match rule snapshot): the one-tick-behind copy of the store's geometry for the
+	// snapshot readers of the next tick (Common/GxSnapshot.h)
+	if (gxMatchRule2(GXRULE2_SNAPSHOT))
+	{
+		GxTimeScope gxTS(GXT_SNAPSHOT);	// tickTiming: the copy cost
+		TheGxUnitStore.snapshotTake();
+	}
+	else
+		TheGxUnitStore.snapshotDrop();
 
 	// increment world time
 	if (!m_startNewGame)

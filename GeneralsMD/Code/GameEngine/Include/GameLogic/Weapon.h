@@ -30,6 +30,7 @@
 #pragma once
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
+#include "GameLogic/GxCombatJobs.h"	// web port: 64-byte aligned columns (phase 11 groundwork)
 #include "Common/AudioEventRTS.h"
 #include "Common/GameCommon.h"
 
@@ -565,6 +566,14 @@ private:
 
 	mutable HistoricWeaponDamageList m_historicDamage;
 	mutable UnsignedInt m_historicDamageTriggerId;
+
+	// web port, phase 12 switch histRing (ninth word bit 15, exact): the historic damage as a ring (power-of-two
+	// size, from 32, doubled when full) instead of a list; chosen while both are empty.
+	struct GxHist { UnsignedInt frame; Coord3D location; };
+	mutable std::vector<GxHist> m_gxHist;
+	mutable UnsignedInt m_gxHistHead = 0, m_gxHistCount = 0;
+	mutable Bool m_gxHistOn = false;
+	void gxHistPush(UnsignedInt frame, const Coord3D &loc) const;
 };
 
 // ---------------------------------------------------------
@@ -574,14 +583,16 @@ private:
 // (gxWeaponReloadSystem, fourth switch word bit 24) walks them directly.
 struct GxWeaponRows
 {
-	std::vector<const WeaponTemplate*> tmpl;
-	std::vector<WeaponSlotType> wslot;
-	std::vector<WeaponStatus> status;
-	std::vector<UnsignedInt> ammo, whenFire, preAttack, lastReload, lastFire, suspendFX;
-	std::vector<ObjectID> projStream, owner;	///< owner: the unit whose WeaponSet holds the weapon (weaponSkip)
-	std::vector<Int> maxShot, curBarrel, numShots;
+	// phase 11 groundwork: every column 64-byte aligned (GxCombatJobs.h), so kernel chunks of GX_JOB_CHUNK rows
+	// never share a cache line
+	GxCol64<const WeaponTemplate*> tmpl;
+	GxCol64<WeaponSlotType> wslot;
+	GxCol64<WeaponStatus> status;
+	GxCol64<UnsignedInt> ammo, whenFire, preAttack, lastReload, lastFire, suspendFX;
+	GxCol64<ObjectID> projStream, owner;	///< owner: the unit whose WeaponSet holds the weapon (weaponSkip)
+	GxCol64<Int> maxShot, curBarrel, numShots;
 	std::vector< std::vector<Int> > scatter;
-	std::vector<UnsignedByte> pitchLimited, leech, live;	// bytes, not vector<bool>: xfer needs addresses
+	GxCol64<UnsignedByte> pitchLimited, leech, live;	// bytes, not vector<bool>: xfer needs addresses
 	std::vector<Int> freeRows;
 	Int alloc();
 	void release(Int r);
@@ -680,6 +691,7 @@ public:
 	void reloadAmmo(const Object *source);
 
 	WeaponStatus getStatus() const;
+	WeaponStatus gxPeekStatus() const;	///< web port: getStatus() without its write (kernels)
 
 	/// Some AI needs to know when the soonest I can possibly next shoot.  Bonuses have been figured into this number already.
 	UnsignedInt getPossibleNextShotFrame() const { return TheGxWeapons.whenFire[m_row]; }
@@ -902,6 +914,24 @@ private:
 	WeaponTemplateMap m_weaponTemplateHashMap;
 
 	std::list<WeaponDelayedDamageInfo> m_weaponDDI;
+
+	// web port, phase 12 switch ddiWheel (ninth word bit 14, exact): the delayed damage as a timing wheel of
+	// 64 frame buckets (reused vectors) plus an overflow vector for longer delays; the due entries of a frame
+	// are dealt in push order (seq), as the list walk did. Chosen at reset (deleteAllDelayedDamage).
+	struct GxDDI { WeaponDelayedDamageInfo d; UnsignedInt seq; };
+	enum { GX_DDI_WHEEL = 64 };
+	std::vector<GxDDI> m_gxWheel[GX_DDI_WHEEL];
+	std::vector<GxDDI> m_gxOverflow;
+	std::vector<GxDDI> m_gxDue;
+	UnsignedInt m_gxSeq = 0;
+	UnsignedInt m_gxCount = 0;			///< entries pending in the wheel, overflow and due list
+	UnsignedInt m_gxLast = 0;			///< last frame dealt (valid when m_gxKnown)
+	UnsignedInt m_gxDueFrame = 0;		///< the frame being dealt while m_gxInUpdate
+	Bool m_gxKnown = false;
+	Bool m_gxInUpdate = false;
+	Bool m_gxWheelOn = false;
+	void gxWheelPush(const WeaponDelayedDamageInfo &wi);
+	void gxWheelUpdate();
 };
 
 // EXTERNALS //////////////////////////////////////////////////////////////////////////////////////

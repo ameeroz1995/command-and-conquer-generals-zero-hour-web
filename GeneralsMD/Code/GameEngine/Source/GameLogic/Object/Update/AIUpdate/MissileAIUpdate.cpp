@@ -50,6 +50,7 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/FXList.h"
 #include "GameClient/ParticleSys.h"
+#include "GameLogic/GxEffectRows.h"	// web port: match rule effectRows (flare rows)
 
 const Real BIGNUM = 99999.0f;
 
@@ -648,6 +649,8 @@ void MissileAIUpdate::doDeadState()
 /**
  * Simulate one frame of a missile's behavior
  */
+// phase 11: reads its row (state, noTurnDistLeft, prevPos, framesTillDecoyed) and its position; writes its own row
+// only (GxState rows are alignas(64)); the diversion it signals (gxOp) is applied in update() on the main thread.
 // web port (round 5 addendum): the missile kernel. Pure: the no-turn distance flown and the decoy
 // timer. reads/writes its row (noTurnDistLeft, prevPos, state, framesTillDecoyed); reads its
 // position and the frame. True when the countermeasure diversion is due now (applied in update).
@@ -692,7 +695,18 @@ UpdateSleepTime MissileAIUpdate::update()
 		if( victim )
 		{
 			ObjectID targetID = missile->calculateCountermeasureToDivertTo( *victim );
-			if( targetID != INVALID_ID )
+			Coord3D gxFlarePos;
+			if( targetID != INVALID_ID && gxEffectFlareFind( targetID, &gxFlarePos ) )
+			{
+				// web port, match rule effectRows: a flare row has no object; fly at where it is now (the missile
+				// does no damage any more)
+				getStateMachine()->setGoalPosition( &gxFlarePos );
+				aiMoveToPosition( &gxFlarePos, CMD_FROM_AI );
+				R().originalTargetPos = gxFlarePos;
+				R().isTrackingTarget = FALSE;
+				m_victimID = INVALID_ID;
+			}
+			else if( targetID != INVALID_ID )
 			{
 				victim = TheGameLogic->findObjectByID( targetID );
 				getStateMachine()->setGoalPosition(victim->getPosition());

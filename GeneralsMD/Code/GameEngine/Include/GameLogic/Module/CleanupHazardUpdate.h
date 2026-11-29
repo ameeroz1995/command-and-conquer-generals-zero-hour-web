@@ -89,6 +89,7 @@ protected:
 		const WeaponTemplate *m_weaponTemplate;
 		Coord3D m_pos;
 		Real		m_moveRange;
+		UnsignedInt m_gxRowTarget;	///< web port (match rule effectRows): a field row chosen instead of an object
 	};
 	GxRow<Row> m_gx;	///< this module's row in GxComponentPool<Row>; released after the destructor body
 public:

@@ -5573,3 +5573,146 @@ Level within noise. batchScan on is timed once query's pass lands.
   destructor reads its row after the release. MissileAIUpdate released before tossExhaust() (which does not read
   the row); now released last too.
 - Gates on paths-dtor (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; the battle runs to the end.
+## Phase 12 (combat): ddiWheel, histRing, nameIds (ninth word bits 14-16, ON, exact)
+- ddiWheel (bit 14): WeaponStore's delayed damage (hitscan shots with a travel time) goes into a timing wheel of 64
+  frame buckets (reused vectors) plus an overflow vector for longer delays, instead of a std::list walked every
+  frame. Each entry carries a push sequence number; the entries due in a frame are dealt in that order (sorted only
+  when several buckets or the overflow contributed), and one added while a frame is being dealt that is already due
+  is dealt at the end of the same walk, as the list walk saw it. Chosen only while nothing is pending.
+- histRing (bit 15): WeaponTemplate's historic damage (HistoricBonus combos) is a power-of-two ring (from 32,
+  doubled when full) instead of a std::list; the retail code path (trim from the front, count, clear, add) is the
+  one compiled. Chosen only while both are empty.
+- nameIds (bit 16): EjectPilotDie (VoiceEject / SoundEject on every pilot-eject death) and FiringTracker
+  (VoiceRapidFire) look the per-unit sound up with kept AsciiStrings instead of building one from the literal per call.
+- gxApplyDamageQueue's batch was already static (839a274).
+- Deaths measured with temporary moduleCost scopes (removed): Object::onDie 9.8 calls/tick, 15.5 allocations each;
+  most are objects made by CreateObjectDie (266 per call, 0.41 calls/tick); SlowDeathBehavior 1.5, InstantDeath and
+  FireWeaponWhenDead 4 per call. No other temp-string sites on the death or weapon-sound paths (sound file names were
+  already kept by audioNames).
+- Allocations, battle tickTiming + moduleCost, p12b, same build: 1553.0 -> 1551.1 per tick (allocFire 432.8 ->
+  430.9: the list node per delayed shot).
+- Gates p12c mt: referee.rep 9000 frames and merge8-ai7.rep 36004 frames match.
+- Timing p12c mt, battle draw:false tickTiming off, order off/on/on/off, load 12.8 -> 7.7: work ms armies / strikes /
+  aftermath off 29.6/39.9/25.4, 33.9/43.6/25.8; on 30.2/39.7/24.1, 29.9/39.1/22.5. Sums 94.9 vs 94.0 and 103.3 vs
+  91.5 (the second pair mostly load drift). Frames over 100 ms 15/16 off vs 11/12 on. Small, ON.
+
+## Phase 13 C (combat): effectRows (ninth word bit 17 -> rule word 2 bit 10, OFF, match rule)
+- Damage fields and countermeasure flares are rows of one shared row type (GxEffectRows.cpp), not objects. One pass a
+  tick after the missile rows.
+- Fields: templates made only of FireWeaponUpdate (no ExclusiveWeaponDelay, no projectile weapon) + LifetimeUpdate or
+  DeletionUpdate + ActiveBody / InactiveBody + DestroyDie / FXListDie, IMMOBILE + NO_COLLIDE (poison, radiation,
+  fire fields), made by a plain ON_GROUND_ALIGNED object creation list. The list's placement and random draws are
+  kept (health, orientation, lifetime). Weapons fire from a hidden stand-in per (template, player): update modules
+  asleep forever, drawable hidden and silent, indestructible. LifetimeUpdate end = kill: the template's FXListDie on
+  the stand-in; DeletionUpdate end = silent.
+- Range searches see field rows: splash in dealDamageInternal (same filters; the firing row skips itself; only
+  HAZARD_CLEANUP hurts HazardousMaterialArmor), CleanupHazardUpdate's scan (stand-ins filtered out; the closer of
+  the best object and the best row; a row is attacked by position and the cleanup stream's splash cleans it).
+- Flares: CountermeasureFlare templates (PhysicsBehavior + AIUpdateInterface + LifetimeUpdate, plus the default
+  InactiveBody + DestroyDie). The row starts with the aircraft's velocity plus the launch push over the flare's mass,
+  then falls under gravity until the ground. IDs are 0x40000000 | key (findObjectByID gives null for them).
+  CountermeasuresBehavior keeps them in its list and measures them by position. An object missile diverted to a
+  flare row flies at the flare's position at diversion (it does no damage after diversion, as before); a missile row
+  follows the flare row every tick.
+- Not saved in save games. Drawing: gxRowSpawnTemplate / gxRowMove (flares) / gxRowEnd, weak; draw needs are in the
+  shared notes (combat-effectRows.md): fire-field particle bones, flare particle bones, and the poison fields'
+  SoundAmbient loop.
+- Battle with the rule (temporary counters): 362 field rows, 4549 field shots, 100 cleaned up or killed, 220 lifetime
+  ends, 55 cleanup scans chose a row. No flares in the battle or a 7-AI game (no countermeasure upgrades bought). A
+  test build with countermeasures forced on gave 510 flare rows and 72 decoyed object missiles; with missileRows
+  also on, 351 flares and 82 decoys (rows and objects). No errors.
+- Gates p13y mt: rule off referee.rep (9000) and merge8-ai7.rep (36004) match; rules on: combat-er1.rep (new:
+  recorded on p13x with effectRows + missileRows, Twilight Flame 7 AIs, 18003 frames, in AI_SCRIPT_REPLAYS; 172 field
+  rows in it) and combat-mr1.rep (12003) match.
+- Timing p13y mt, battle draw:false tickTiming off, order off/on/on/off (load 6.6 -> 5.9), work ms armies / strikes /
+  aftermath: off 30.8/43.0/25.4, 30.4/36.9/21.6; on 26.9/37.6/23.3, 27.5/37.6/22.0. Sums 99.2 vs 87.8 and 88.9 vs 87.1
+  (-11.5%, -2.0%; a slightly different game). Frames over 100 ms 12/10 off vs 12/11 on.
+
+## Phase 11 groundwork (combat): kernels ready for the job system (same game)
+- GxCombatJobs.h: GxAlign64Alloc / GxCol64 (64-byte aligned columns), GX_COMBAT_CHUNK = 256 slots (a multiple of
+  16), GxCombatOut (alignas(64) per-chunk output lists), gxCombatChunks (the fork / join point; serial until query's
+  core lands; outputs applied in chunk order = slot order).
+- Each kernel declares its reads and writes above it:
+  - Weapon reload system: GxWeaponRows columns are GxCol64; kernel over row chunks writes status of its own rows
+    and its chunk's owner list; apply (weaponTouch) on main in row order.
+  - FireWeaponUpdate kind kernel: decides with Weapon::gxPeekStatus (getStatus without its write), writes only its
+    own row (alignas(64)); gxApply does getStatus()'s write in object-ID order, then fires.
+  - HeightDieUpdate kind kernel: writes only its own row (now alignas(64)).
+  - MissileAIUpdate kernel (paths' hook): writes only its own GxState row (now alignas(64)).
+  - Weapon-status pass (weaponPass): split into a kernel (disabled check + the pure cooldown skip test, writes only
+    its chunk's slot list) and the apply on main in list order (the signature test, which writes, and the update).
+  - Splash near-slot pass (gxSplashNearFlat): reads store columns, writes only its out; per splash, nothing to fork.
+  - Not kernels: missile / effect rows passes, damage queue (create objects, deal damage: main thread).
+- Gates combat-p11a mt: referee.rep, merge8-ai7.rep (36004), combat-er1.rep (18003), combat-mr1.rep (12003) match.
+  Verify battle: kindKernels fireWeapon checked 146000, mismatches 0; no other GXVERIFY mismatch.
+
+## Phase 11 (combat): kernels on the job system (tenth word bits 12-13, same game)
+- gxCombatFor (GxCombatJobs.h) runs a combat kernel through gxParallelFor (Common/GxJobs.h) with GxChunkOut buckets,
+  applied on the game thread in chunk order (= row / object-ID order); with its switch off the caller runs the
+  chunks itself.
+- jobReload (tenth word bit 12, OFF): the weapon reload kernel (only with weaponReload, itself off by default).
+  Timing with weaponReload on in both arms, off/on/on/off, work-ms sums: off 74.5, 81.1; on 85.6, 80.9 (load 5.7-9.3):
+  no gain (a tiny pass; one worker on a timing lane).
+- jobWeaponStatus (tenth word bit 13, ON): the weapon-status pass's kernel (disabled check + cooldown skip test).
+  Off/on/on/off: off 79.8, 92.2; on 76.4, 86.5 (-4.3%, -6.2%; load 5.5-8.9).
+- Gates combat-p11b mt (jobSystem on): referee.rep, merge8-ai7.rep (36004), combat-er1.rep (18003) match;
+  referee.rep with weaponReload + jobReload on matches.
+- Splash victim search as a snapshot reader: waits for collide's snapshot on merge9 (needs a snapshot sphere column;
+  ask in the shared notes, combat-phase11.md).
+- FireWeaponUpdate / HeightDieUpdate kind kernels are safe for workers (own aligned rows only); their threading is
+  the kind-kernel framework's (GameLogic, ai lane).
+## Phase 12 ring #3/#4/#9/#10/#14 (collide, 2026-11-29): destroyVec, rappelVec, spawnVec ON; healVec, productionVec OFF
+- Switches (all exact): destroyVec ninth bit 1 (end-of-frame destroy list a kept vector, GameLogic.cpp); healVec ninth
+  bit 2 (whole-player auto-heal vector, airfield / carrier healing lists, latched per airfield); rappelVec ninth bit 4
+  (Chinook rope rappellers, latched per rope); spawnVec tenth bit 0 (spawner lists, GxListOrVec.h, latched per unit);
+  productionVec tenth bit 1 (a producer reuses its retired ProductionEntry objects, reset to a fresh zeroed row + the
+  constructor's fields, latched per producer).
+- Gates: soa-41 with destroyVec + healVec + rappelVec + spawnVec on: referee, merge8-ai7 (36004, mt) and
+  collide-hulks.rep match. soa-43 (merge9 merged) with productionVec on: the same three match.
+- Allocations, battle, moduleCost, soa-43, each switch alone vs all off (the off arm is 1554.4/tick every run):
+  destroyVec 1548.0 (-6.4), rappelVec 1554.2 (-0.2), spawnVec 1554.1 (-0.3), healVec 1554.4 (0), productionVec 1554.4
+  (0; ProductionUpdate was 0.0 allocs/call already: entries come from a memory pool). All four of the first on
+  together (soa-41, before merge9): 1504.2 -> 1489.5.
+- Timing, draw:false, swapped pairs on lanes 4+8: phase 12 four on, work ms 30.6/42.2/26.1 -> 30.7/42.5/26.2 and
+  (on in A) 30.0/40.6/24.5 vs off 29.8/40.6/24.4: level. productionVec 24.9/29.5/19.2 -> 24.9/29.2/19.1 and (on in A)
+  25.2/28.8/19.5 vs off 25.0/28.3/19.6: level. Frames over 100 ms level (5/5 -> 6/5, 4/4 -> 3/3).
+- Defaults: ON where allocations dropped (destroyVec, rappelVec, spawnVec; ninth-word initializer 0x3001 -> 0x3013,
+  tenth 0 -> 1); OFF where nothing moved (healVec, productionVec).
+
+## Phase 11: one-tick-behind snapshot (match rule snapshot, rule word 2 bit 3; Settings ninth word bit 5) — automatic default (2026-11-29, collide)
+- At the very end of GameLogic::update, with the rule on, the unit store's x / y / z / radius / cell are copied to
+  snapshot columns (GxUnitStore sx .. scell, 64-byte aligned); compact() keeps them aligned with the live slots (IDs
+  only grow, so the slots with a snapshot stay a prefix; a load drops it). Units made during a tick have none and
+  are read live. Readers are declared in Common/GxSnapshot.h (bit, columns, system) for the job system to
+  schedule; the first is the storePairs collision broad phase (other units bucketed by their snapshot; the seeker
+  and the narrow phase live). storePairs is itself a match rule, off by default: without it the snapshot is read
+  by nobody.
+- soa-45 gates (mt): collide-snap.rep (18003 frames recorded with snapshot + storePairs on) replays matching;
+  referee (defaults and switch on) and merge8-ai7 36004 (switch on) match. soa-44: referee and merge8-ai7 with the
+  phase 12 defaults match.
+- Copy cost (tickTiming pair): snapshot 0.008 ms/tick. Battle, draw:false, storePairs on in both arms, lanes 4+8:
+  pair 1 (on in B) work ms 29.9/37.5/27.6 -> 27.7/32.7/23.6, pair 2 (on in A) on 27.7/32.8/23.1 vs off
+  30.4/36.8/26.6: on faster by 7-15% in both. Pair 3 (tickTiming): on slower, 50.9/62.4/40.0 -> 51.6/65.8/44.5,
+  collideProcess 2.08 -> 2.53 ms/tick, allocs 1151 -> 1174/tick. The rule changes the battle (other collisions),
+  so these differences are the game's, not the copy's. Frames over 100 ms 5/4 -> 6/1, 3/1 vs 5/2.
+- Default as specified: on when crossOriginIsolated and hardwareConcurrency >= 4 (Settings def and the page word
+  when the key is unset). Parallel gain: to measure once query's job-system core lands.
+
+## Phase 11 (combat): 6-core re-timing, splash snapshot reader
+- Exclusive timing (all 3 slots, 6 cores; jobSystem on in both arms; off/on/on/off; load 2.6-13.7), work-ms sums:
+  jobWeaponStatus off 86.8, 69.0 / on 87.4, 81.8; jobReload (with weaponReload) off 68.7, 61.9 / on 63.7, 65.5.
+  No gain that stands out of the load swings for either (both kernels are small: a few thousand rows a tick).
+  Defaults kept: jobWeaponStatus ON (the 2-core pairs were -4.3% / -6.2%), jobReload OFF.
+- Collide's snapshot (96a533b, a9dbeb9) cherry-picked here (main's call; merge10 reconciles). Combat adds a snapshot
+  sphere column (GxUnitStore ssphere / snapSphere, copied in snapshotTake, moved by compact) and reader
+  GXSNAP_COMBAT_SPLASH (GxSnapshot.h; X | Y | Z | SPHERE). Agreed with collide by message + shared notes.
+- splashSnap (tenth word bit 14 -> rule word 2 bit 11, OFF, match rule, with snapshot): gxSplashSearch culls and
+  measures the other units on the snapshot (units made this tick: live) and takes the hits in slot (object-ID)
+  order, without the cell walk or the sort. Gates p11c mt: referee.rep, merge8-ai7.rep, combat-er1.rep match;
+  combat-ss1.rep (new: recorded with snapshot + splashSnap, Twilight Flame 7 AIs, 12003 frames; in
+  AI_SCRIPT_REPLAYS) matches on mt. Timing (snapshot on in both arms) off 73.4, 69.1 / on 71.7, 69.7: no gain alone;
+  it lets the splash search run beside the systems that write positions.
+- Snapshot default back to OFF here too (collide df7c876: the automatic default crashed the battle with storePairs +
+  physBulk + physSimd). df7c876 itself was not picked: it builds on collide's pairJobs / physJobs, which this branch
+  does not have; only its gles3_wrapper / web_shell default lines were taken. Referee (mt) matches on combat-p11d; a
+  battle runs to the end with snapshot off. splashSnap tests turn the snapshot on explicitly.

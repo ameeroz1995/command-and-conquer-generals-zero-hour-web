@@ -205,6 +205,25 @@ template <class V> static void gxPermute(V &v, const std::vector<int> &order, bo
 	v.erase(v.begin() + order.size(), v.end());
 }
 
+// snapshot (phase 11, collide): the end-of-tick copy of the geometry columns its readers use (GxSnapshot.h)
+void GxUnitStore::snapshotTake()
+{
+	const int n = size();
+	if ((int)sx.size() < n)
+	{
+		sx.resize(x.capacity() > (size_t)n ? x.capacity() : n); sy.resize(sx.size()); sz.resize(sx.size());
+		sradius.resize(sx.size()); scell.resize(sx.size()); ssphere.resize(sx.size());
+	}
+	if (n > 0)
+	{
+		memcpy(sx.data(), x.data(), n * sizeof(float)); memcpy(sy.data(), y.data(), n * sizeof(float));
+		memcpy(sz.data(), z.data(), n * sizeof(float)); memcpy(sradius.data(), radius.data(), n * sizeof(float));
+		memcpy(scell.data(), cell.data(), n * sizeof(int));
+		memcpy(ssphere.data(), sphere.data(), n * sizeof(float));
+	}
+	m_snapN = n;
+}
+
 void GxUnitStore::compact()
 {
 	if (m_holes == 0 && !m_unsorted)
@@ -233,6 +252,23 @@ void GxUnitStore::compact()
 	gxPermute(sphere, order, so); gxPermute(health, order, so); gxPermute(maxHealth, order, so);	// combat block
 	gxPermute(placeX, order, so); gxPermute(placeY, order, so); gxPermute(placeR, order, so);	// query block
 	gxPermute(fogPure, order, so); gxPermute(fogKeptMask, order, so); gxPermute(fogKept, order, so);
+	// snapshot (phase 11): IDs only grow, so the slots that had one stay a prefix; after a load (unsorted) drop it
+	if (m_snapN > 0)
+	{
+		if (!so)
+			m_snapN = 0;
+		else
+		{
+			int n = 0;
+			while (n < (int)order.size() && order[n] < m_snapN)
+			{
+				const int f = order[n];
+				if (f != n) { sx[n] = sx[f]; sy[n] = sy[f]; sz[n] = sz[f]; sradius[n] = sradius[f]; scell[n] = scell[f]; ssphere[n] = ssphere[f]; }
+				++n;
+			}
+			m_snapN = n;
+		}
+	}
 
 	for (int s = 0; s < (int)obj.size(); ++s)
 	{
