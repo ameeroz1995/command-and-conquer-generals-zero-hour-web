@@ -1754,7 +1754,40 @@ const ModelConditionInfo* W3DModelDrawModuleData::findBestInfo(const ModelCondit
 #include "Common/GxTime.h"
 // moduleCost (measuring only): model draw creation split by name in the module table
 #define GX_MCOST(name) static int gxMk_ = -1; \
-	GxCostScope gxMCost_(&GxTimeState::mod, gxCostOn() ? (gxMk_ < 0 ? (gxMk_ = (int)NAMEKEY(name)) : gxMk_) : -1)
+	GxCostScope gxMCost_(&GxTimeState::mod, gxCostOn() ? (gxMk_ < 0 ? (gxMk_ = (int)NAMEKEY(name)) : gxMk_) : -1); \
+	GxModelPhase gxMPh_(name)
+// phase 13 D (collide, measuring only, moduleCost): W3DModelDraw creation split at every nesting level, plus
+// robjPool takes / hits; GXMODELPH every 300 frames
+struct GxModelPhRow { const char *key; double ms; unsigned long long allocs, n; };
+static GxModelPhRow s_gxMph[32];
+static int s_gxMphN = 0;
+static unsigned long long s_gxRobjTakes = 0, s_gxRobjHits = 0;
+static UnsignedInt s_gxMphPrinted = 0;
+struct GxModelPhase
+{
+	int row; double t0; unsigned long long a0;
+	explicit GxModelPhase(const char *k) : row(-1), t0(0.0), a0(0)
+	{
+		if (!gxCostOn()) return;
+		for (int i = 0; i < s_gxMphN; ++i) if (s_gxMph[i].key == k) { row = i; break; }
+		if (row < 0 && s_gxMphN < 32) { row = s_gxMphN++; s_gxMph[row].key = k; }
+		t0 = emscripten_get_now(); a0 = g_gxAllocs;
+	}
+	~GxModelPhase()
+	{
+		if (row < 0) return;
+		GxModelPhRow &r = s_gxMph[row]; r.ms += emscripten_get_now() - t0; r.allocs += g_gxAllocs - a0; ++r.n;
+		const UnsignedInt f = TheGameLogic ? TheGameLogic->getFrame() : 0;
+		if (f >= s_gxMphPrinted + 300)
+		{
+			s_gxMphPrinted = f;
+			char buf[4096]; int w = snprintf(buf, sizeof(buf), "GXMODELPH frame %u robj takes %llu hits %llu", f, s_gxRobjTakes, s_gxRobjHits);
+			for (int i = 0; i < s_gxMphN && w < (int)sizeof(buf) - 100; ++i)
+				w += snprintf(buf + w, sizeof(buf) - w, "; %s %.1f us x%llu %.1f allocs", s_gxMph[i].key, 1000.0 * s_gxMph[i].ms / (s_gxMph[i].n ? s_gxMph[i].n : 1), s_gxMph[i].n, (double)s_gxMph[i].allocs / (s_gxMph[i].n ? s_gxMph[i].n : 1));
+			printf("%s\n", buf);
+		}
+	}
+};
 // Phase 13 C (ninth word bit 12, robjPool; same game, client only): render objects of destroyed model
 // draws are kept per (model, scale, house color) and handed to the next draw of that model instead of
 // cloning the prototype again (Create_Render_Obj: ~50 us per unit / missile / debris piece). On take the
@@ -1813,12 +1846,14 @@ const char *gxDefaultModelName(const ThingTemplate *tmpl)
 /// A render object for (model, scale, house color): a pooled one reset to fresh-clone state, else a new clone.
 RenderObjClass *gxRobjTake(const char *model, Real scale, Int hexColor)
 {
+	if (gxCostOn()) ++s_gxRobjTakes;	// moduleCost (phase 13 D split)
 	if (!(GLES3_Page_Switches9() & 4096))
 		return W3DDisplay::m_assetManager->Create_Render_Obj(model, scale, hexColor);
 	g_gxRobjPoolClear = &gxRobjPoolClear;
 	GxRobjPoolEntry &e = gxRobjPool()[gxRobjKey(model, scale, hexColor)];
 	if (!e.free.empty())
 	{
+		if (gxCostOn()) ++s_gxRobjHits;
 		RenderObjClass *r = e.free.back(); e.free.pop_back();
 		r->Set_Transform(Matrix3D(true));
 		r->Set_Hidden(FALSE);
@@ -1876,6 +1911,7 @@ void gxRobjGive(RenderObjClass *r, const char *model, Real scale, Int hexColor)
 //-------------------------------------------------------------------------------------------------
 W3DModelDraw::W3DModelDraw(Thing *thing, const ModuleData* moduleData) : DrawModule(thing, moduleData)
 {
+	GxModelPhase gxMCtorAll_("ModelCtorAll");	// moduleCost (phase 13 D split)
 	int i;
 	m_animationMode = RenderObjClass::ANIM_MODE_LOOP;
 	m_hideHeadlights = true;
