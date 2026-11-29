@@ -2648,6 +2648,35 @@ void PartitionData::updateCellsTouched()
 	}
 	else
 	{
+	removeAllTouchedCells();
+	if (isSmall)
+	{
+		doSmallFill(pos.x, pos.y, majorRadius);
+	}
+	else
+	{
+		switch(geom)
+		{
+			case GEOMETRY_SPHERE:
+			case GEOMETRY_CYLINDER:
+			{
+#if RETAIL_COMPATIBLE_CRC || RETAIL_COMPATIBLE_CIRCLE_FILL_ALGORITHM
+				doCircleFill(pos.x, pos.y, majorRadius);
+#else
+				// TheSuperHackers @bugfix Stubbjax 29/01/2026 Use precise circle fill to improve
+				// collision accuracy, most notably for objects with geometry radii >= 20 and < 40.
+				doCircleFillPrecise(pos.x, pos.y, majorRadius);
+#endif
+				break;
+			}
+
+			case GEOMETRY_BOX:
+			{
+				doRectFill(pos.x, pos.y, majorRadius, minorRadius, angle);
+				break;
+			}
+		};
+	}
 	}
 	key[0] = m_coiInUseCount;
 	memcpy(m_gxFillKey, key, sizeof(key));
