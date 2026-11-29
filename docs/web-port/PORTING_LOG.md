@@ -5362,3 +5362,22 @@ Level within noise. batchScan on is timed once query's pass lands.
   25.2/28.8/19.5 vs off 25.0/28.3/19.6: level. Frames over 100 ms level (5/5 -> 6/5, 4/4 -> 3/3).
 - Defaults: ON where allocations dropped (destroyVec, rappelVec, spawnVec; ninth-word initializer 0x3001 -> 0x3013,
   tenth 0 -> 1); OFF where nothing moved (healVec, productionVec).
+
+## Phase 11: one-tick-behind snapshot (match rule snapshot, rule word 2 bit 3; Settings ninth word bit 5) — automatic default (2026-11-29, collide)
+- At the very end of GameLogic::update, with the rule on, the unit store's x / y / z / radius / cell are copied to
+  snapshot columns (GxUnitStore sx .. scell, 64-byte aligned); compact() keeps them aligned with the live slots (IDs
+  only grow, so the slots with a snapshot stay a prefix; a load drops it). Units made during a tick have none and
+  are read live. Readers are declared in Common/GxSnapshot.h (bit, columns, system) for the job system to
+  schedule; the first is the storePairs collision broad phase (other units bucketed by their snapshot; the seeker
+  and the narrow phase live). storePairs is itself a match rule, off by default: without it the snapshot is read
+  by nobody.
+- soa-45 gates (mt): collide-snap.rep (18003 frames recorded with snapshot + storePairs on) replays matching;
+  referee (defaults and switch on) and merge8-ai7 36004 (switch on) match. soa-44: referee and merge8-ai7 with the
+  phase 12 defaults match.
+- Copy cost (tickTiming pair): snapshot 0.008 ms/tick. Battle, draw:false, storePairs on in both arms, lanes 4+8:
+  pair 1 (on in B) work ms 29.9/37.5/27.6 -> 27.7/32.7/23.6, pair 2 (on in A) on 27.7/32.8/23.1 vs off
+  30.4/36.8/26.6: on faster by 7-15% in both. Pair 3 (tickTiming): on slower, 50.9/62.4/40.0 -> 51.6/65.8/44.5,
+  collideProcess 2.08 -> 2.53 ms/tick, allocs 1151 -> 1174/tick. The rule changes the battle (other collisions),
+  so these differences are the game's, not the copy's. Frames over 100 ms 5/4 -> 6/1, 3/1 vs 5/2.
+- Default as specified: on when crossOriginIsolated and hardwareConcurrency >= 4 (Settings def and the page word
+  when the key is unset). Parallel gain: to measure once query's job-system core lands.
