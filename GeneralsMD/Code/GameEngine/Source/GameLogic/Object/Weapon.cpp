@@ -441,7 +441,26 @@ WeaponTemplate::~WeaponTemplate() {
 }
 
 // ------------------------------------------------------------------------------------------------
-void WeaponTemplate::reset() { m_historicDamage.clear(); }
+void WeaponTemplate::reset() {
+  m_historicDamage.clear();
+  m_gxHistHead = m_gxHistCount = 0;
+}
+
+// histRing: add at the back, doubling the ring (oldest first) when full
+void WeaponTemplate::gxHistPush(UnsignedInt frame, const Coord3D &loc) const {
+  const UnsignedInt size = (UnsignedInt)m_gxHist.size();
+  if (m_gxHistCount == size) {
+    std::vector<GxHist> grown(size ? size * 2 : 32);
+    for (UnsignedInt i = 0; i < m_gxHistCount; ++i)
+      grown[i] = m_gxHist[(m_gxHistHead + i) & (size - 1)];
+    m_gxHist.swap(grown);
+    m_gxHistHead = 0;
+  }
+  GxHist &h = m_gxHist[(m_gxHistHead + m_gxHistCount) & (m_gxHist.size() - 1)];
+  h.frame = frame;
+  h.location = loc;
+  ++m_gxHistCount;
+}
 
 //-------------------------------------------------------------------------------------------------
 /*static*/ void WeaponTemplate::parseWeaponBonusSet(INI *ini, void *instance,
@@ -1329,6 +1348,15 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
 void WeaponTemplate::trimOldHistoricDamage() const {
   UnsignedInt expirationDate =
       TheGameLogic->getFrame() - TheGlobalData->m_historicDamageLimit;
+  if (m_gxHistOn) {
+    // histRing: same pops from the front
+    const UnsignedInt mask = (UnsignedInt)m_gxHist.size() - 1;
+    while (m_gxHistCount && m_gxHist[m_gxHistHead].frame <= expirationDate) {
+      m_gxHistHead = (m_gxHistHead + 1) & mask;
+      --m_gxHistCount;
+    }
+    return;
+  }
   while (!m_historicDamage.empty()) {
     HistoricWeaponDamageInfo &h = m_historicDamage.front();
     if (h.frame <= expirationDate) {
@@ -1394,6 +1422,8 @@ void WeaponTemplate::processHistoricDamage(const Object *source,
   //
 
   if (m_historicBonusCount > 0 && m_historicBonusWeapon != this) {
+    if (m_historicDamage.empty() && m_gxHistCount == 0)
+      m_gxHistOn = (GLES3_Page_Switches9() & 32768) != 0; // histRing: chosen while nothing is kept
     trimOldHistoricDamage();
 
     Real radSqr = m_historicBonusRadius * m_historicBonusRadius;
@@ -1402,6 +1432,24 @@ void WeaponTemplate::processHistoricDamage(const Object *source,
     UnsignedInt oldestThatWillCount =
         frameNow - m_historicBonusTime; // Anything before this frame is "more
                                         // than two seconds ago" eg
+    if (m_gxHistOn) {
+      // histRing: the same count, clear and add on the ring
+      const UnsignedInt mask = (UnsignedInt)m_gxHist.size() - 1;
+      for (UnsignedInt i = 0; i < m_gxHistCount; ++i) {
+        const GxHist &h = m_gxHist[(m_gxHistHead + i) & mask];
+        if (h.frame >= oldestThatWillCount &&
+            is2DDistSquaredLessThan(*pos, h.location, radSqr))
+          ++count;
+      }
+      if (count >= m_historicBonusCount - 1) {
+        TheWeaponStore->createAndFireTempWeapon(m_historicBonusWeapon, source,
+                                                pos);
+        m_gxHistHead = m_gxHistCount = 0;
+      } else {
+        gxHistPush(frameNow, *pos);
+      }
+      return;
+    }
     for (HistoricWeaponDamageList::const_iterator it = m_historicDamage.begin();
          it != m_historicDamage.end(); ++it) {
       if (it->frame >= oldestThatWillCount &&
@@ -1913,6 +1961,7 @@ WeaponTemplate *WeaponStore::newOverride(WeaponTemplate *weaponTemplate) {
 
 //-------------------------------------------------------------------------------------------------
 void WeaponStore::update() {
+  gxWheelUpdate(); // ddiWheel (keeps its frame count even when empty)
   for (std::list<WeaponDelayedDamageInfo>::iterator ddi = m_weaponDDI.begin();
        ddi != m_weaponDDI.end();) {
     UnsignedInt curFrame = TheGameLogic->getFrame();
@@ -1930,7 +1979,105 @@ void WeaponStore::update() {
 }
 
 //-------------------------------------------------------------------------------------------------
-void WeaponStore::deleteAllDelayedDamage() { m_weaponDDI.clear(); }
+void WeaponStore::deleteAllDelayedDamage() {
+  m_weaponDDI.clear();
+  for (Int i = 0; i < GX_DDI_WHEEL; ++i)
+    m_gxWheel[i].clear();
+  m_gxOverflow.clear();
+  m_gxDue.clear();
+  m_gxCount = 0;
+  m_gxKnown = false;
+}
+
+//-------------------------------------------------------------------------------------------------
+// switch ddiWheel (ninth word bit 14, exact): see Weapon.h. Buckets cover the frames m_gxLast+1 ..
+// m_gxLast+64, one frame per bucket; later frames wait in the overflow vector. An entry due at or before a
+// frame already dealt goes to the next frame dealt, and one added while a frame is being dealt with that
+// frame or earlier is dealt in the same walk (at its end), as the list walk saw it.
+void WeaponStore::gxWheelPush(const WeaponDelayedDamageInfo &wi) {
+  GxDDI e;
+  e.d = wi;
+  e.seq = m_gxSeq++;
+  ++m_gxCount;
+  if (m_gxInUpdate && wi.m_delayDamageFrame <= m_gxDueFrame) {
+    m_gxDue.push_back(e);
+    return;
+  }
+  if (!m_gxKnown) {
+    m_gxOverflow.push_back(e);
+    return;
+  }
+  UnsignedInt key = wi.m_delayDamageFrame;
+  if (key <= m_gxLast)
+    key = m_gxLast + 1;
+  if (key - (m_gxLast + 1) < (UnsignedInt)GX_DDI_WHEEL)
+    m_gxWheel[key & (GX_DDI_WHEEL - 1)].push_back(e);
+  else
+    m_gxOverflow.push_back(e);
+}
+
+void WeaponStore::gxWheelUpdate() {
+  const UnsignedInt cur = TheGameLogic->getFrame();
+  if (m_gxCount == 0) {
+    m_gxKnown = true;
+    m_gxLast = cur;
+    return;
+  }
+  m_gxDue.clear();
+  if (!m_gxKnown || cur < m_gxLast || cur - m_gxLast >= (UnsignedInt)GX_DDI_WHEEL) {
+    // frames skipped or unknown: everything goes through the overflow test below
+    for (Int i = 0; i < GX_DDI_WHEEL; ++i) {
+      m_gxOverflow.insert(m_gxOverflow.end(), m_gxWheel[i].begin(), m_gxWheel[i].end());
+      m_gxWheel[i].clear();
+    }
+  } else {
+    for (UnsignedInt f = m_gxLast + 1; f <= cur; ++f) {
+      std::vector<GxDDI> &b = m_gxWheel[f & (GX_DDI_WHEEL - 1)];
+      if (b.empty())
+        continue;
+      m_gxDue.insert(m_gxDue.end(), b.begin(), b.end());
+      b.clear();
+    }
+  }
+  m_gxKnown = true;
+  m_gxLast = cur;
+  if (!m_gxOverflow.empty()) {
+    size_t keep = 0;
+    for (size_t i = 0; i < m_gxOverflow.size(); ++i) {
+      const GxDDI &e = m_gxOverflow[i];
+      const UnsignedInt when = e.d.m_delayDamageFrame;
+      if (when <= cur) {
+        m_gxDue.push_back(e);
+      } else if (when - (cur + 1) < (UnsignedInt)GX_DDI_WHEEL) {
+        m_gxWheel[when & (GX_DDI_WHEEL - 1)].push_back(e);	// out of seq order there: sorted when due
+      } else {
+        m_gxOverflow[keep++] = e;
+      }
+    }
+    m_gxOverflow.resize(keep);
+  }
+  if (m_gxDue.empty())
+    return;
+  if (m_gxDue.size() > 1) {
+    // in push order unless several buckets were due or entries came from the overflow
+    Bool inOrder = true;
+    for (size_t i = 1; i < m_gxDue.size(); ++i)
+      if (m_gxDue[i].seq < m_gxDue[i - 1].seq) { inOrder = false; break; }
+    if (!inOrder)
+      std::sort(m_gxDue.begin(), m_gxDue.end(), [](const GxDDI &a, const GxDDI &b) { return a.seq < b.seq; });
+  }
+  m_gxInUpdate = true;
+  m_gxDueFrame = cur;
+  for (size_t i = 0; i < m_gxDue.size(); ++i) {
+    const WeaponDelayedDamageInfo d = m_gxDue[i].d; // a copy: dealing may add to m_gxDue
+    --m_gxCount;
+    // we never do projectile-detonation-damage via this code path.
+    d.m_delayedWeapon->dealDamageInternal(d.m_delaySourceID, d.m_delayIntendedVictimID,
+                                          &d.m_delayDamagePos, d.m_bonus, false);
+  }
+  m_gxInUpdate = false;
+  m_gxDue.clear();
+}
 
 // ------------------------------------------------------------------------------------------------
 void WeaponStore::resetWeaponTemplates() {
@@ -1969,6 +2116,12 @@ void WeaponStore::setDelayedDamage(const WeaponTemplate *weapon,
   wi.m_delaySourceID = sourceID;
   wi.m_delayIntendedVictimID = victimID;
   wi.m_bonus = bonus;
+  if (m_weaponDDI.empty() && m_gxCount == 0)
+    m_gxWheelOn = (GLES3_Page_Switches9() & 16384) != 0; // ddiWheel: chosen only while nothing is pending
+  if (m_gxWheelOn) {
+    gxWheelPush(wi);
+    return;
+  }
   m_weaponDDI.push_back(wi);
 }
 

@@ -5093,3 +5093,26 @@ Level within noise. batchScan on is timed once query's pass lands.
   25.4/37.5/25.1, 23.8/36.1/24.5. Sum off 86.2 vs on 83.8 (-2.8%). The rule plays a different game, so the per-phase
   swings (armies -17%, aftermath +15%) are mostly a different battle, not cost. Frames over 100 ms 10/10/10 off vs
   8/11/9 on.
+
+## Phase 12 (combat): ddiWheel, histRing, nameIds (ninth word bits 14-16, ON, exact)
+- ddiWheel (bit 14): WeaponStore's delayed damage (hitscan shots with a travel time) goes into a timing wheel of 64
+  frame buckets (reused vectors) plus an overflow vector for longer delays, instead of a std::list walked every
+  frame. Each entry carries a push sequence number; the entries due in a frame are dealt in that order (sorted only
+  when several buckets or the overflow contributed), and one added while a frame is being dealt that is already due
+  is dealt at the end of the same walk, as the list walk saw it. Chosen only while nothing is pending.
+- histRing (bit 15): WeaponTemplate's historic damage (HistoricBonus combos) is a power-of-two ring (from 32,
+  doubled when full) instead of a std::list; the retail code path (trim from the front, count, clear, add) is the
+  one compiled. Chosen only while both are empty.
+- nameIds (bit 16): EjectPilotDie (VoiceEject / SoundEject on every pilot-eject death) and FiringTracker
+  (VoiceRapidFire) look the per-unit sound up with kept AsciiStrings instead of building one from the literal per call.
+- gxApplyDamageQueue's batch was already static (839a274).
+- Deaths measured with temporary moduleCost scopes (removed): Object::onDie 9.8 calls/tick, 15.5 allocations each;
+  most are objects made by CreateObjectDie (266 per call, 0.41 calls/tick); SlowDeathBehavior 1.5, InstantDeath and
+  FireWeaponWhenDead 4 per call. No other temp-string sites on the death or weapon-sound paths (sound file names were
+  already kept by audioNames).
+- Allocations, battle tickTiming + moduleCost, p12b, same build: 1553.0 -> 1551.1 per tick (allocFire 432.8 ->
+  430.9: the list node per delayed shot).
+- Gates p12c mt: referee.rep 9000 frames and merge8-ai7.rep 36004 frames match.
+- Timing p12c mt, battle draw:false tickTiming off, order off/on/on/off, load 12.8 -> 7.7: work ms armies / strikes /
+  aftermath off 29.6/39.9/25.4, 33.9/43.6/25.8; on 30.2/39.7/24.1, 29.9/39.1/22.5. Sums 94.9 vs 94.0 and 103.3 vs
+  91.5 (the second pair mostly load drift). Frames over 100 ms 15/16 off vs 11/12 on. Small, ON.

@@ -565,6 +565,14 @@ private:
 
 	mutable HistoricWeaponDamageList m_historicDamage;
 	mutable UnsignedInt m_historicDamageTriggerId;
+
+	// web port, phase 12 switch histRing (ninth word bit 15, exact): the historic damage as a ring (power-of-two
+	// size, from 32, doubled when full) instead of a list; chosen while both are empty.
+	struct GxHist { UnsignedInt frame; Coord3D location; };
+	mutable std::vector<GxHist> m_gxHist;
+	mutable UnsignedInt m_gxHistHead = 0, m_gxHistCount = 0;
+	mutable Bool m_gxHistOn = false;
+	void gxHistPush(UnsignedInt frame, const Coord3D &loc) const;
 };
 
 // ---------------------------------------------------------
@@ -902,6 +910,24 @@ private:
 	WeaponTemplateMap m_weaponTemplateHashMap;
 
 	std::list<WeaponDelayedDamageInfo> m_weaponDDI;
+
+	// web port, phase 12 switch ddiWheel (ninth word bit 14, exact): the delayed damage as a timing wheel of
+	// 64 frame buckets (reused vectors) plus an overflow vector for longer delays; the due entries of a frame
+	// are dealt in push order (seq), as the list walk did. Chosen at reset (deleteAllDelayedDamage).
+	struct GxDDI { WeaponDelayedDamageInfo d; UnsignedInt seq; };
+	enum { GX_DDI_WHEEL = 64 };
+	std::vector<GxDDI> m_gxWheel[GX_DDI_WHEEL];
+	std::vector<GxDDI> m_gxOverflow;
+	std::vector<GxDDI> m_gxDue;
+	UnsignedInt m_gxSeq = 0;
+	UnsignedInt m_gxCount = 0;			///< entries pending in the wheel, overflow and due list
+	UnsignedInt m_gxLast = 0;			///< last frame dealt (valid when m_gxKnown)
+	UnsignedInt m_gxDueFrame = 0;		///< the frame being dealt while m_gxInUpdate
+	Bool m_gxKnown = false;
+	Bool m_gxInUpdate = false;
+	Bool m_gxWheelOn = false;
+	void gxWheelPush(const WeaponDelayedDamageInfo &wi);
+	void gxWheelUpdate();
 };
 
 // EXTERNALS //////////////////////////////////////////////////////////////////////////////////////
