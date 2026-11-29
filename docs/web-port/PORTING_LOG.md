@@ -5446,3 +5446,28 @@ Level within noise. batchScan on is timed once query's pass lands.
   write (the route's point-on-path cache) is changed by the unit's own AI update earlier in the same tick,
   which also calls computePointOnPath on that route, so the kernels cannot overlap other systems on the workers
   even with a one-tick-behind copy (a race on Path::m_cpop*).
+
+## 2026-11-29 — paths, phase 11 FMA on the drawing side: fmaDraw (tenth word bit 6) built, OFF (no frame gain)
+- Took the tenth switch word (cherry-pick of dc08f7b).
+- gxfmadraw.cpp (the only file built with -mrelaxed-simd -ffp-contract=off, CMake GX_WEB_RELAXED): wasm_f32x4_relaxed_madd
+  for the bone hierarchy's matrix products (HTreeClass pose updates: parent * base, * key rotation), animation
+  decode's quaternion blend (HRawAnim / HTree Fast_Slerp's final beta*p + alpha*q) and CPU skinning's vertex
+  transform (MeshGeometryClass::get_deformed_vertices). 13 fused ops in the relaxed copies, 0 in the normal copies.
+- Never in the game: FMA only while the thread is in a draw scope (W3DDisplay::draw; the draw-only bone / particle
+  workers); the pristine bone cache the logic reads (weapon / turret bones, ModelConditionInfo::validateCachedBones)
+  runs in a no-FMA scope even during a draw.
+- Second copy per variant: build-opt-rs / build-mt-rs (same configure as build-opt / build-mt incl.
+  CMAKE_PROJECT_INCLUDE=/src/cmake/web.cmake, plus GX_WEB_RELAXED=ON), staged as rs/ and mt/rs/ (JS glue
+  byte-identical to the normal copy's). The page loads it when fmaDraw is on and WebAssembly.validate accepts a
+  tiny module using f32x4.relaxed_madd; a failed load falls back mt/rs/ -> mt/ -> normal ("GXFMA copy:" console line).
+  All four wasm validate. Deploying fmaDraw would need the rs/ copies built and shipped too.
+- Gates on paths-fma1 with fmaDraw on (relaxed copy loaded, checked in the log): referee.rep (mt and st) and
+  merge8-ai7.rep (mt, 36,004 frames) match. bench_visual (referee, mt, off vs on): 4 of 1,773,615 pixels differ in
+  each of the 4 shots; nothing moves.
+- Pass cost (single-threaded profile, strikes, inclusive % of the main thread): off Matrix3D:: 0.7, Fast_Slerp 0.4,
+  get_deformed_vertices 0.4; on Matrix3D:: 0.2, gxFma 0.8, get_deformed_vertices 0.3 (about 1.5% -> 1.2% of the
+  frame; HRawAnimClass:: 1.8 both).
+- Frame timing (battle, drawing on, mt, tickTiming off, swapped pairs, load 4-7), work ms / p90 ms armies / strikes /
+  aftermath: off 41.4 / 59.0 / 36.6 (p90 61.3 / 77.1 / 46.0) and 44.0 / 56.2 / 35.4 (60.7 / 74.7 / 42.5); on
+  47.5 / 59.3 / 41.3 (67.4 / 77.9 / 51.0) and 42.5 / 60.3 / 37.0 (62.4 / 76.6 / 45.1). Frames > 100 ms off 7 / 33 / 0
+  and 6 / 9 / 0, on 9 / 13 / 0 and 8 / 10 / 0. The ~0.3% pass saving is below run-to-run noise; no frame gain. OFF.

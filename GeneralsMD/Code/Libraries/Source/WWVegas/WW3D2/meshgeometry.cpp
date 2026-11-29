@@ -100,6 +100,7 @@
 #include "matrix4.h"
 #include "rinfo.h"
 #include "camera.h"
+#include "gxfmadraw.h"
 
 
 #if (OPTIMIZE_PLANEEQ_RAM)
@@ -2088,9 +2089,15 @@ void MeshGeometryClass::get_deformed_vertices(Vector3 *dst_vert, Vector3 *dst_no
 			}
 		}
 
-		VectorProcessorClass::Transform(dst_vert+vi,src_vert+vi,mytm,cnt-vi);
-		mytm.Set_Translation(Vector3(0.0f,0.0f,0.0f));
-		VectorProcessorClass::Transform(dst_norm+vi,src_norm+vi,mytm,cnt-vi);
+		if (gxFmaOn()) {	// web port (fmaDraw, drawing only; gxfmadraw.h)
+			gxFmaTransform(dst_vert+vi,src_vert+vi,mytm,cnt-vi);
+			mytm.Set_Translation(Vector3(0.0f,0.0f,0.0f));
+			gxFmaTransform(dst_norm+vi,src_norm+vi,mytm,cnt-vi);
+		} else {
+			VectorProcessorClass::Transform(dst_vert+vi,src_vert+vi,mytm,cnt-vi);
+			mytm.Set_Translation(Vector3(0.0f,0.0f,0.0f));
+			VectorProcessorClass::Transform(dst_norm+vi,src_norm+vi,mytm,cnt-vi);
+		}
 		vi=cnt;
 	}
 }
