@@ -418,6 +418,12 @@ public:
 
 	// this is intended for use ONLY by GameLogic.
 	static void friend_deleteInstance(Object* object) { deleteInstance(object); }
+	/// phase 13 D B (collide, switch objectRows, eighth word bit 1; same game): GameLogic only. gxRowPark runs a
+	/// dead object's destructor and keeps its block per template (false: not kept, delete it as before);
+	/// gxRowNew constructs a new object of that template in a kept block (zeroed as the pool zeroes it), or
+	/// returns null if there is none. The behaviors / collides arrays are kept per template the same way.
+	static Bool gxRowPark(Object *object);
+	static Object *gxRowNew(const ThingTemplate *tt, const ObjectStatusMaskType &statusBits, Team *team);
 
 	/// cache the partition module (should be called only by PartitionData)
 	void friend_setPartitionData(PartitionData *pd) { m_gxObj->m_partitionData = pd; }

@@ -2679,7 +2679,8 @@ void GameLogic::processDestroyList()
 		// remove object from lookup table
 		removeObjectFromLookupTable( currentObject );
 
-		Object::friend_deleteInstance(currentObject);//actual delete
+		if (!Object::gxRowPark(currentObject))	// objectRows (eighth word bit 1): kept for the next of its template
+			Object::friend_deleteInstance(currentObject);//actual delete
 	}
 
 	m_objectsToDestroy.clear();//list full of bad pointers now, clear it.  If anyone's deletion resulted
@@ -4982,7 +4983,9 @@ Object *GameLogic::friend_createObject( const ThingTemplate *thing, const Object
 {
 	Object *obj;
 
-	obj = newInstance(Object)( thing, statusBits, team );
+	obj = Object::gxRowNew( thing, statusBits, team );	// objectRows: a kept block of this template
+	if (!obj)
+		obj = newInstance(Object)( thing, statusBits, team );
 
 	return obj;
 }

@@ -191,6 +191,85 @@ static int gx_verify_mismatch, gx_verify_checked;
 #endif
 
 //-------------------------------------------------------------------------------------------------
+// phase 13 D B (collide, switch objectRows, eighth word bit 1; same game): per template (its final override), the
+// blocks and module-pointer arrays of dead objects, reused by the next object of that template. The constructor
+// and destructor run in full as before; only the memory is kept (a kept Object block is zeroed first, as the
+// pool zeroes it). Arrays are filled by their users before they are read, as new [] ones are.
+#include <unordered_map>
+struct GxObjRowStash { std::vector<void *> blocks; std::vector<BehaviorModule **> behaviors; Int behaviorsLen = -1; std::vector<CollideModuleInterface **> collides; Int collidesLen = -1; };
+static std::unordered_map<const ThingTemplate *, GxObjRowStash> &gxObjRows() { static std::unordered_map<const ThingTemplate *, GxObjRowStash> m; return m; }
+static inline Bool gxObjRowsOn() { return (GLES3_Page_Switches8() & 2) != 0; }
+static const size_t GX_OBJROW_CAP = 32;
+static inline const ThingTemplate *gxRowKey(const ThingTemplate *tt) { return tt ? (const ThingTemplate *)tt->getFinalOverride() : nullptr; }
+static BehaviorModule **gxRowBehaviorsTake(const ThingTemplate *tt, Int len)
+{
+	if (gxObjRowsOn())
+	{
+		auto it = gxObjRows().find(gxRowKey(tt));
+		if (it != gxObjRows().end() && it->second.behaviorsLen == len && !it->second.behaviors.empty())
+		{
+			BehaviorModule **a = it->second.behaviors.back(); it->second.behaviors.pop_back(); return a;
+		}
+	}
+	return MSGNEW("ModulePtrs") BehaviorModule*[len];
+}
+static CollideModuleInterface **gxRowCollidesTake(const ThingTemplate *tt, Int len)
+{
+	if (gxObjRowsOn())
+	{
+		auto it = gxObjRows().find(gxRowKey(tt));
+		if (it != gxObjRows().end() && it->second.collidesLen == len && !it->second.collides.empty())
+		{
+			CollideModuleInterface **a = it->second.collides.back(); it->second.collides.pop_back(); return a;
+		}
+	}
+	return MSGNEW("ModulePtrs") CollideModuleInterface*[len];
+}
+static void gxRowArraysGive(const ThingTemplate *tt, BehaviorModule **behaviors, Int behaviorsLen, CollideModuleInterface **collides)
+{
+	if (gxObjRowsOn() && tt)
+	{
+		GxObjRowStash &st = gxObjRows()[gxRowKey(tt)];
+		if (behaviors)
+		{
+			const Int len = behaviorsLen;	// the destructor nulled the entries: its length comes from the template
+			if ((st.behaviorsLen < 0 || st.behaviorsLen == len) && st.behaviors.size() < GX_OBJROW_CAP) { st.behaviorsLen = len; st.behaviors.push_back(behaviors); behaviors = nullptr; }
+		}
+		if (collides)
+		{
+			Int len = 1; for (CollideModuleInterface **c = collides; *c; ++c) ++len;
+			if ((st.collidesLen < 0 || st.collidesLen == len) && st.collides.size() < GX_OBJROW_CAP) { st.collidesLen = len; st.collides.push_back(collides); collides = nullptr; }
+		}
+	}
+	delete [] behaviors;
+	delete [] collides;
+}
+
+Bool Object::gxRowPark(Object *object)
+{
+	if (!gxObjRowsOn() || !object)
+		return FALSE;
+	GxObjRowStash &st = gxObjRows()[gxRowKey(object->getTemplate())];
+	if (st.blocks.size() >= GX_OBJROW_CAP)
+		return FALSE;
+	object->~Object();	// the full destructor (modules deleted, arrays kept above); only the block stays
+	st.blocks.push_back((void *)object);
+	return TRUE;
+}
+
+Object *Object::gxRowNew(const ThingTemplate *tt, const ObjectStatusMaskType &statusBits, Team *team)
+{
+	if (!gxObjRowsOn())
+		return nullptr;
+	auto it = gxObjRows().find(gxRowKey(tt));
+	if (it == gxObjRows().end() || it->second.blocks.empty())
+		return nullptr;
+	void *mem = it->second.blocks.back(); it->second.blocks.pop_back();
+	memset(mem, 0, sizeof(Object));	// as the pool hands out a block
+	return ::new (mem) Object(tt, statusBits, team);
+}
+
+//-------------------------------------------------------------------------------------------------
 Object::Object( const ThingTemplate *tt, const ObjectStatusMaskType &objectStatusMask, Team *team ) :
 	Thing(tt)
 {
@@ -279,7 +358,7 @@ Object::Object( const ThingTemplate *tt, const ObjectStatusMaskType &objectStatu
 
 	// allocate the publicModule arrays
 // pool[]ify
-	m_gxObj->m_behaviors = MSGNEW("ModulePtrs") BehaviorModule*[totalModules + 1];
+	m_gxObj->m_behaviors = gxRowBehaviorsTake(tt, totalModules + 1);	// objectRows: a kept array of this template, else new []
 	BehaviorModule** curB = m_gxObj->m_behaviors;
 	const ModuleInfo& mi = tt->getBehaviorModuleInfo();
 
@@ -649,9 +728,8 @@ Object::~Object()
 		*b = nullptr;	// in case other modules call findModule from their dtor!
 	}
 
-	delete [] m_gxObj->m_behaviors;
+	gxRowArraysGive(getTemplate(), m_gxObj->m_behaviors, ((const ThingTemplate *)getTemplate()->getFinalOverride())->getBehaviorModuleInfo().getCount() + NUM_SLEEP_HELPERS + 1, m_gxObj->m_gxCollides);	// objectRows: kept per template, else delete []
 	m_gxObj->m_behaviors = nullptr;
-	delete [] m_gxObj->m_gxCollides;
 	m_gxObj->m_gxCollides = nullptr;
 
 	deleteInstance(m_gxObj->m_experienceTracker);
@@ -2590,7 +2668,7 @@ void Object::onCollide( Object *other, const Coord3D *loc, const Coord3D *normal
 			for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
 				if ((*m)->getCollide())
 					++n;
-			m_gxObj->m_gxCollides = MSGNEW("ModulePtrs") CollideModuleInterface*[n + 1];
+			m_gxObj->m_gxCollides = gxRowCollidesTake(getTemplate(), n + 1);	// objectRows: kept per template, else new []
 			n = 0;
 			for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
 				if (CollideModuleInterface* c = (*m)->getCollide())
