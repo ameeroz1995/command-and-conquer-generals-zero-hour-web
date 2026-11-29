@@ -6231,6 +6231,8 @@ SimpleObjectIterator *PartitionManager::iterateObjectsInRange(
 // the output, no vector growth inside the loop (out has n + 8 room) and branchless compaction: every
 // slot is written and the count moves by its test bit, so the same slots come out in the same order.
 // noinline so the wasm shows it as one function with no calls.
+// phase 11: reads the store's x / y / sphere columns [0, n) and the splash point; writes only out (caller-owned);
+// one call per splash inside dealDamageInternal (not a per-tick system: nothing to fork).
 __attribute__((noinline)) static Int gxSplashNearFlat(const float *__restrict X, const float *__restrict Y,
 	const float *__restrict R, const Int n, const float px, const float py, const float reach, Int *__restrict out)
 {

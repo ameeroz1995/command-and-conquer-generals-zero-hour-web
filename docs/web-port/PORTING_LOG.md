@@ -5386,3 +5386,21 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Timing p13y mt, battle draw:false tickTiming off, order off/on/on/off (load 6.6 -> 5.9), work ms armies / strikes /
   aftermath: off 30.8/43.0/25.4, 30.4/36.9/21.6; on 26.9/37.6/23.3, 27.5/37.6/22.0. Sums 99.2 vs 87.8 and 88.9 vs 87.1
   (-11.5%, -2.0%; a slightly different game). Frames over 100 ms 12/10 off vs 12/11 on.
+
+## Phase 11 groundwork (combat): kernels ready for the job system (same game)
+- GxCombatJobs.h: GxAlign64Alloc / GxCol64 (64-byte aligned columns), GX_COMBAT_CHUNK = 256 slots (a multiple of
+  16), GxCombatOut (alignas(64) per-chunk output lists), gxCombatChunks (the fork / join point; serial until query's
+  core lands; outputs applied in chunk order = slot order).
+- Each kernel declares its reads and writes above it:
+  - Weapon reload system: GxWeaponRows columns are GxCol64; kernel over row chunks writes status of its own rows
+    and its chunk's owner list; apply (weaponTouch) on main in row order.
+  - FireWeaponUpdate kind kernel: decides with Weapon::gxPeekStatus (getStatus without its write), writes only its
+    own row (alignas(64)); gxApply does getStatus()'s write in object-ID order, then fires.
+  - HeightDieUpdate kind kernel: writes only its own row (now alignas(64)).
+  - MissileAIUpdate kernel (paths' hook): writes only its own GxState row (now alignas(64)).
+  - Weapon-status pass (weaponPass): split into a kernel (disabled check + the pure cooldown skip test, writes only
+    its chunk's slot list) and the apply on main in list order (the signature test, which writes, and the update).
+  - Splash near-slot pass (gxSplashNearFlat): reads store columns, writes only its out; per splash, nothing to fork.
+  - Not kernels: missile / effect rows passes, damage queue (create objects, deal damage: main thread).
+- Gates combat-p11a mt: referee.rep, merge8-ai7.rep (36004), combat-er1.rep (18003), combat-mr1.rep (12003) match.
+  Verify battle: kindKernels fireWeapon checked 146000, mismatches 0; no other GXVERIFY mismatch.

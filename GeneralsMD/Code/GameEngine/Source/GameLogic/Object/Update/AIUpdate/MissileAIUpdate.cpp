@@ -648,6 +648,8 @@ void MissileAIUpdate::doDeadState()
 /**
  * Simulate one frame of a missile's behavior
  */
+// phase 11: reads its row (state, noTurnDistLeft, prevPos, framesTillDecoyed) and its position; writes its own row
+// only (GxState rows are alignas(64)); the diversion it signals (gxOp) is applied in update() on the main thread.
 // web port (round 5 addendum): the missile kernel. Pure: the no-turn distance flown and the decoy
 // timer. reads/writes its row (noTurnDistLeft, prevPos, state, framesTillDecoyed); reads its
 // position and the frame. True when the countermeasure diversion is due now (applied in update).

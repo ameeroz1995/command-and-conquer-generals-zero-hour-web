@@ -2274,11 +2274,12 @@ Weapon::~Weapon() { TheGxWeapons.release(m_row); }
 // because a weapon's saved status is part of the CRC). At the start of the tick every weapon whose
 // reload or between-shots wait is over takes the status getStatus() would give it when next read.
 //
-// Kernel over weapon rows [b, e): reads live, preAttack, whenFire, ammo, status, owner; writes
-// status of its own rows only; writes into out (at least e - b entries, caller-owned) the owners
-// whose weapon changed, returns how many. No allocation, events, RNG or globals.
-static Int gxWeaponReloadKernel(GxWeaponRows &w, Int b, Int e, UnsignedInt now, ObjectID *out) {
-  Int n = 0;
+// Kernel over weapon rows [b, e)
+//   reads:  live, preAttack, whenFire, ammo, status, owner (rows b..e-1); now
+//   writes: status of rows b..e-1 only (64-byte aligned column, chunks of GX_COMBAT_CHUNK rows: no shared line);
+//           appends to out (its chunk's own list) the owners whose weapon changed
+//   no allocation beyond out's kept capacity, no events, RNG, globals or other rows.
+static void gxWeaponReloadKernel(GxWeaponRows &w, Int b, Int e, UnsignedInt now, std::vector<ObjectID> &out) {
   for (Int r = b; r < e; ++r) {
     if (!w.live[r] || now < w.preAttack[r] || now < w.whenFire[r])
       continue;
@@ -2286,26 +2287,32 @@ static Int gxWeaponReloadKernel(GxWeaponRows &w, Int b, Int e, UnsignedInt now, 
     if (w.status[r] != st) {
       w.status[r] = st;
       if (w.owner[r] != INVALID_ID)
-        out[n++] = w.owner[r];
+        out.push_back(w.owner[r]);
     }
   }
-  return n;
 }
 
-// Apply (main thread): the units whose weapons changed go back into the weapon-status pass.
+// Fork / join over the weapon rows (gxCombatChunks: serial until the job system lands), then the apply on the
+// main thread in chunk order = row order: the units whose weapons changed go back into the weapon-status pass.
 void gxWeaponReloadSystem() {
   if (!(GLES3_Page_Switches4() & 16777216) || !gxMatchRule(131072))
     return;
-  static std::vector<ObjectID> out;
+  static std::vector<GxCombatOut<ObjectID> > outs;
   const Int rows = (Int)TheGxWeapons.live.size();
-  if ((Int)out.size() < rows)
-    out.resize(rows);
   GxTimeScope gxT(GXT_RELOAD);	// tickTiming
-  const Int n = gxWeaponReloadKernel(TheGxWeapons, 0, rows, TheGameLogic->getFrame(), out.data());
+  const UnsignedInt now = TheGameLogic->getFrame();
+  const Int chunks = gxCombatChunks<ObjectID>(rows, outs, [now](int b, int e, int c) {
+    gxWeaponReloadKernel(TheGxWeapons, b, e, now, outs[c].v);
+  });
+  Int n = 0;
+  for (Int c = 0; c < chunks; ++c) {
+    const std::vector<ObjectID> &o = outs[c].v;
+    for (size_t i = 0; i < o.size(); ++i)
+      TheGxUnitStore.weaponTouch((int)o[i]);
+    n += (Int)o.size();
+  }
   gxCount(GXC_RELOAD_ROWS, rows);
   gxCount(GXC_RELOAD_CHANGED, n);
-  for (Int i = 0; i < n; ++i)
-    TheGxUnitStore.weaponTouch((int)out[i]);
 }
 //-------------------------------------------------------------------------------------------------
 GxWeaponRows TheGxWeapons;
@@ -3342,6 +3349,18 @@ Object *Weapon::forceFireWeapon(const Object *source, const Coord3D *pos) {
 }
 
 //-------------------------------------------------------------------------------------------------
+// phase 11 groundwork: getStatus() without its write (the status it would store and return). For kernels: the
+// write is left to their apply on the main thread (FireWeaponUpdate::gxApply calls getStatus()).
+//   reads: preAttack, whenFire, ammo, status of this weapon's row; writes nothing.
+WeaponStatus Weapon::gxPeekStatus() const {
+  const UnsignedInt now = TheGameLogic->getFrame();
+  if (now < TheGxWeapons.preAttack[m_row])
+    return PRE_ATTACK;
+  if (now >= TheGxWeapons.whenFire[m_row])
+    return TheGxWeapons.ammo[m_row] > 0 ? READY_TO_FIRE : OUT_OF_AMMO;
+  return TheGxWeapons.status[m_row];
+}
+
 WeaponStatus Weapon::getStatus() const {
 	GX_WCOST("WeaponStatus");	// moduleCost
   UnsignedInt now = TheGameLogic->getFrame();

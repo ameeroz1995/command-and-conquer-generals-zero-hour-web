@@ -31,6 +31,7 @@
 #include "PreRTS.h"
 #include "Common/Xfer.h"
 #include "GameLogic/Module/ObjectWeaponStatusHelper.h"
+#include "GameLogic/GxCombatJobs.h"	// web port: phase 11 groundwork
 #include "Common/GxMatchRules.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
@@ -73,23 +74,42 @@ void gxWeaponStatusPass()
 	extern int GLES3_Page_Switches3();
 	const bool skip = (GLES3_Page_Switches3() & 524288) != 0;
 	const UnsignedInt now = TheGameLogic->getFrame();
-	for (size_t i = 0; i < list.size(); ++i)
-	{
-		const int s = list[i];
-		Object* obj = st.obj[s];
-		// as the update queue would: a disabled object's helper does not run
-		if (!obj || obj->isDisabled())
-			continue;
-		if (skip)
+	// phase 11 groundwork: kernel + apply.
+	// Kernel over list entries [b, e)
+	//   reads:  the store's obj / target / weaponReady / weaponSig columns at those slots, each object's disabled
+	//           bits, status bits, drawable and last weapon conditions; now
+	//   writes: only its chunk's own output list (the slots left for the apply), nothing else
+	// Apply (main thread, list order = object-ID order): the second quiet test (it stores the signature and asks the
+	// weapons' status, both writes) and the update. An apply touches only its own object, so what a later entry's
+	// kernel test read is still what the serial loop would read.
+	static std::vector<GxCombatOut<int> > outs;
+	const int chunks = gxCombatChunks<int>((int)list.size(), outs, [&](int b, int e, int c) {
+		std::vector<int> &out = outs[c].v;
+		for (int i = b; i < e; ++i)
 		{
+			const int s = list[i];
+			Object* obj = st.obj[s];
+			// as the update queue would: a disabled object's helper does not run
+			if (!obj || obj->isDisabled())
+				continue;
 			// cooldown column: no target, quiet last time, nothing touched its weapons, no reload or
 			// pre-attack ending yet: skip outright
-			if (st.target[s] == 0 && st.weaponReady[s] > now && st.weaponSig[s] != ~0u && obj->gxWeaponStillQuiet())
+			if (skip && st.target[s] == 0 && st.weaponReady[s] > now && st.weaponSig[s] != ~0u && obj->gxWeaponStillQuiet())
 				continue;
-			if (obj->gxWeaponStatusQuiet(st.target[s], st.weaponReady[s], st.weaponSig[s]))
-				continue;
+			out.push_back(s);
 		}
-		obj->adjustModelConditionForWeaponStatus();
+	});
+	for (int c = 0; c < chunks; ++c)
+	{
+		const std::vector<int> &out = outs[c].v;
+		for (size_t i = 0; i < out.size(); ++i)
+		{
+			const int s = out[i];
+			Object* obj = st.obj[s];
+			if (skip && obj->gxWeaponStatusQuiet(st.target[s], st.weaponReady[s], st.weaponSig[s]))
+				continue;
+			obj->adjustModelConditionForWeaponStatus();
+		}
 	}
 }
 

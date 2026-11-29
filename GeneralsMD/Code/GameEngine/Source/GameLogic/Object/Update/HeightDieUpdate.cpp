@@ -158,6 +158,12 @@ Bool HeightDieUpdate::gxQuiet( UnsignedInt now, const Coord3D *pos )
 	return TRUE;
 }
 
+// Kernel over modules [begin, end)
+//   reads:  its row, its module data, its object's store slot position (x, y, z columns) or position, containedBy,
+//           ground height under it; now
+//   writes: its own row only (gxKernelFrame, gxPrevLast, gxPos, gxContained, gxFull, and gxQuiet's
+//           m_earliestDeathFrame / m_lastPosition); rows are alignas(64). Deaths, particle removal and structure
+//           searches are left to gxApply (main thread, object-ID order).
 void HeightDieUpdate::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();

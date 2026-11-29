@@ -115,13 +115,34 @@ UpdateSleepTime FireWeaponUpdate::update()
 	return UPDATE_SLEEP_NONE;
 }
 
+// isOkayToFire() with the weapon's status peeked, not stored
+Bool FireWeaponUpdate::gxDecidePure( UnsignedInt now ) const
+{
+	if( now < D().m_initialDelayFrame || D().m_weapon == nullptr )
+		return FALSE;
+	const Object *me = getObject();
+	const FireWeaponUpdateModuleData *data = getFireWeaponUpdateModuleData();
+	if( D().m_weapon->gxPeekStatus() != READY_TO_FIRE )
+		return FALSE;
+	if( me->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) )
+		return FALSE;
+	if( data->m_exclusiveWeaponDelay > 0  &&  ( now < (me->getLastShotFiredFrame() + data->m_exclusiveWeaponDelay) ) )
+		return FALSE;
+	return TRUE;
+}
+
+// Kernel over modules [begin, end)
+//   reads:  its row (initial delay, weapon), its weapon's row (preAttack, whenFire, ammo, status), its object's
+//           status and last-shot frame; now
+//   writes: its own row only (gxFire, gxKernelFrame; rows are alignas(64)); not the weapon's status (gxApply does
+//           getStatus()'s write in object-ID order on the main thread)
 void FireWeaponUpdate::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();
 	for (Int k = begin; k < end; ++k)
 	{
 		FireWeaponUpdate *m = static_cast<FireWeaponUpdate *>(mods[k]);
-		m->D().gxFire = m->gxDecide(now);
+		m->D().gxFire = m->gxDecidePure(now);
 		m->D().gxKernelFrame = now;
 	}
 }
@@ -141,6 +162,8 @@ void FireWeaponUpdate::gxApply( UpdateModulePtr *mods, Int count )
 			if (checked % 2000 == 0)
 				printf("GXVERIFY kindKernels fireWeapon: checked %u, mismatches %u\n", checked, mismatches);
 		}
+		else if (now >= m->D().m_initialDelayFrame && m->D().m_weapon)	// (verify's gxDecide above made it already)
+			(void)m->D().m_weapon->getStatus();	// the status write gxDecide's isOkayToFire() makes (the kernel peeked)
 		if (m->D().gxFire)
 			m->D().m_weapon->forceFireWeapon( m->getObject(), m->getObject()->getPosition() );
 	}

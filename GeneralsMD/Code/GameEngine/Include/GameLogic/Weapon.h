@@ -30,6 +30,7 @@
 #pragma once
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
+#include "GameLogic/GxCombatJobs.h"	// web port: 64-byte aligned columns (phase 11 groundwork)
 #include "Common/AudioEventRTS.h"
 #include "Common/GameCommon.h"
 
@@ -582,14 +583,16 @@ private:
 // (gxWeaponReloadSystem, fourth switch word bit 24) walks them directly.
 struct GxWeaponRows
 {
-	std::vector<const WeaponTemplate*> tmpl;
-	std::vector<WeaponSlotType> wslot;
-	std::vector<WeaponStatus> status;
-	std::vector<UnsignedInt> ammo, whenFire, preAttack, lastReload, lastFire, suspendFX;
-	std::vector<ObjectID> projStream, owner;	///< owner: the unit whose WeaponSet holds the weapon (weaponSkip)
-	std::vector<Int> maxShot, curBarrel, numShots;
+	// phase 11 groundwork: every column 64-byte aligned (GxCombatJobs.h), so kernel chunks of GX_COMBAT_CHUNK rows
+	// never share a cache line
+	GxCol64<const WeaponTemplate*> tmpl;
+	GxCol64<WeaponSlotType> wslot;
+	GxCol64<WeaponStatus> status;
+	GxCol64<UnsignedInt> ammo, whenFire, preAttack, lastReload, lastFire, suspendFX;
+	GxCol64<ObjectID> projStream, owner;	///< owner: the unit whose WeaponSet holds the weapon (weaponSkip)
+	GxCol64<Int> maxShot, curBarrel, numShots;
 	std::vector< std::vector<Int> > scatter;
-	std::vector<UnsignedByte> pitchLimited, leech, live;	// bytes, not vector<bool>: xfer needs addresses
+	GxCol64<UnsignedByte> pitchLimited, leech, live;	// bytes, not vector<bool>: xfer needs addresses
 	std::vector<Int> freeRows;
 	Int alloc();
 	void release(Int r);
@@ -688,6 +691,7 @@ public:
 	void reloadAmmo(const Object *source);
 
 	WeaponStatus getStatus() const;
+	WeaponStatus gxPeekStatus() const;	///< web port: getStatus() without its write (kernels)
 
 	/// Some AI needs to know when the soonest I can possibly next shoot.  Bonuses have been figured into this number already.
 	UnsignedInt getPossibleNextShotFrame() const { return TheGxWeapons.whenFire[m_row]; }
