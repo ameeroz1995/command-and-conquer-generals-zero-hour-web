@@ -53,6 +53,13 @@
 #include "GameLogic/Module/SpawnBehavior.h"
 
 #include "GameLogic/Weapon.h"
+#include "Common/GxTime.h"
+
+// phase 13 part A (combat): weapon work inside unit updates, timed by name in the moduleCost table
+// (inclusive: choose holds the estimates it asks for, fire holds the projectile and damage it makes)
+#define GX_WCOST(name) static int gxWk_ = -1; \
+	GxCostScope gxWCost_(&GxTimeState::mod, gxCostOn() ? (gxWk_ < 0 ? (gxWk_ = (int)NAMEKEY(name)) : gxWk_) : -1)
+
 
 
 
@@ -347,6 +354,7 @@ void WeaponSet::loadPostProcess()
 //-------------------------------------------------------------------------------------------------
 void WeaponSet::updateWeaponSet(const Object* obj)
 {
+	GX_WCOST("WeaponSetUpdate");	// moduleCost
 	const WeaponTemplateSet* set = obj->getTemplate()->findWeaponTemplateSet(obj->getWeaponSetFlags());
 	DEBUG_ASSERTCRASH(set, ("findWeaponSet should never return null"));
 	if (set && set != TheGxWeaponSets.tmplSet[m_row])
@@ -850,6 +858,7 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 //-------------------------------------------------------------------------------------------------
 Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victim, WeaponChoiceCriteria criteria, CommandSourceType cmdSource)
 {
+	GX_WCOST("WeaponChoose");	// moduleCost
 	GxAllocScope gxA(GXC_ALLOC_ESTIMATE); // tickTiming: allocations in target / weapon choice
 	/*
 		1) The first criteria is weapon fitness.  If the object has two weapons that can fire concurrently,
@@ -889,6 +898,13 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
 	WeaponSlotType currentDecision = PRIMARY_WEAPON;
 	WeaponSlotType currentDecisionBackup = PRIMARY_WEAPON;
 
+	// Phase 13 B (eighth word bit 13, chooseRows; same game): the victim's anti mask and the unit's AI
+	// are the same for every slot, so they are read once per call; with PREFER_MOST_DAMAGE the attack
+	// range (a bonus walk) is not computed, since only PREFER_LONGEST_RANGE reads it.
+	const Bool gxChoose = (GLES3_Page_Switches8() & 8192) != 0;
+	const Int gxVictimAnti = gxChoose ? getVictimAntiMask(victim) : 0;
+	const AIUpdateInterface* gxAi = gxChoose ? obj->getAI() : nullptr;
+
 	// go backwards, so that in the event of ties, the primary weapon is preferred
 	for (Int i = WEAPONSLOT_COUNT - 1; i >= PRIMARY_WEAPON ; --i)
 	{
@@ -924,17 +940,17 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
 			continue;
 
 		// weapon not allowed to target this kind of thing.
-		if (!(weapon->getAntiMask() & getVictimAntiMask(victim)))
+		if (!(weapon->getAntiMask() & (gxChoose ? gxVictimAnti : getVictimAntiMask(victim))))
 			continue;
 
 		if (!weapon->isWithinTargetPitch(obj, victim))
 			continue;
 
 		Real damage = weapon->estimateWeaponDamage(obj, victim);
-		Real attackRange = weapon->getAttackRange(obj);
+		Real attackRange = (gxChoose && criteria == PREFER_MOST_DAMAGE) ? 0.0f : weapon->getAttackRange(obj);
 		Bool weaponIsReady = (weapon->getStatus() == READY_TO_FIRE);
 
-		const AIUpdateInterface* ai = obj->getAI();
+		const AIUpdateInterface* ai = gxChoose ? gxAi : obj->getAI();
 		if (ai && ai->isWeaponSlotOnTurretAndAimingAtTarget((WeaponSlotType)i, victim))
 			weaponIsReady = false;
 

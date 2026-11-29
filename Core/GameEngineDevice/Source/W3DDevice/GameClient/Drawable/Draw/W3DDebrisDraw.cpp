@@ -235,7 +235,10 @@ void W3DDebrisDraw::doDrawModule(const Matrix3D* transformMtx)
 		Int oldState = m_state;
 		Object* obj = getDrawable()->getObject();
 		const Int MIN_FINAL_FRAMES = 3;
-		if (m_state != FINAL && obj != nullptr && !obj->isAboveTerrain() && m_frames > MIN_FINAL_FRAMES)
+		// clientDebris pieces have no object: landed = at the ground, read from the drawable itself
+		const Bool landed = obj != nullptr ? !obj->isAboveTerrain()
+			: getDrawable()->getPosition()->z <= TheTerrainLogic->getGroundHeight(getDrawable()->getPosition()->x, getDrawable()->getPosition()->y) + 0.5f;
+		if (m_state != FINAL && landed && m_frames > MIN_FINAL_FRAMES)
 		{
 			m_state = FINAL;
 		}

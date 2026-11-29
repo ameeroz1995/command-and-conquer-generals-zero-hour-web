@@ -435,6 +435,7 @@ protected:
 	virtual void onRenderObjRecreated(){};
 
 	const ModelConditionInfo* getCurState() const { return m_curState; }
+	static void gxDrainFireFX(Bool play);	///< phase 13 (eighth word bit 15, fireFXQueue): plays the fire FX queued during the logic tick (GameClient::update)
 
 	void setModelState(const ModelConditionInfo* newState);
 	const ModelConditionInfo* findBestInfo(const ModelConditionFlags& c) const;
@@ -500,6 +501,9 @@ private:
 	Bool													m_fullyObscuredByShroud;
 	Bool													m_shadowEnabled;	///< cached state of shadow.  Used to determine if shadows should be enabled via options screen.
 	RenderObjClass*								m_renderObject;										///< W3D Render object for this drawable
+	Int														m_gxRobjColor = 0;	///< robjPool: house color m_renderObject was taken with
+	Real													m_gxRobjScale = 0;	///< robjPool: scale it was taken with
+	AsciiString										m_gxRobjModel;	///< robjPool: model it was taken with (empty: not from the pool)
 	Shadow*												m_shadow;													///< Updates/Renders shadows of this object
 	Shadow*												m_terrainDecal;
 	TerrainTracksRenderObjClass*	m_trackRenderObject;							///< This is rendered under object

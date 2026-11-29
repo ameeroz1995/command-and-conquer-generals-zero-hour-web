@@ -32,6 +32,7 @@
 
 #include "Common/ActionManager.h"
 #include "Common/GlobalData.h"
+#include "Common/GxTime.h"
 #include "Common/MiscAudio.h"
 #include "Common/ThingFactory.h"
 #include "Common/ThingTemplate.h"
@@ -2115,9 +2116,22 @@ void JetAIUpdate::gxKernelStep(UnsignedInt now)
 	R().gxOpFrame = now + 1;
 }
 
+// web port (measuring only, tickTiming; paths phase 13 jet): JetAIUpdate::update by section, "GXJET"
+// every 900 frames: prefix (producer, parking place, idle / reload block), instance matrix + exhaust,
+// timers + lockon + locomotor choice, engine sound, the AIUpdateInterface base update
+static double s_gxJetMs[5]; static unsigned long long s_gxJetN = 0, s_gxJetIdle = 0, s_gxJetPP = 0; static UnsignedInt s_gxJetPrinted = 0;
+struct GxJetLap { bool on; double t; void lap(int i) { if (on) { const double n = emscripten_get_now(); s_gxJetMs[i] += n - t; t = n; } } };
+
 UpdateSleepTime JetAIUpdate::update()
 {
 	GX_PK_JOIN(JetAIUpdate)
+	GxJetLap gxLap = { gxTimingOn(), 0.0 };
+	if (gxLap.on)
+	{
+		const UnsignedInt f = TheGameLogic->getFrame();
+		if (f % 900 == 0 && f != s_gxJetPrinted) { s_gxJetPrinted = f; printf("GXJET f%u: calls %llu (idle %llu, with parking %llu), prefix %.0f ms, matrix+exhaust %.0f ms, timers+loco %.0f ms, engines %.0f ms, base update %.0f ms\n", f, s_gxJetN, s_gxJetIdle, s_gxJetPP, s_gxJetMs[0], s_gxJetMs[1], s_gxJetMs[2], s_gxJetMs[3], s_gxJetMs[4]); }
+		++s_gxJetN; gxLap.t = emscripten_get_now();
+	}
 	const JetAIUpdateModuleData* d = getJetAIUpdateModuleData();
 
 	getProducerLocation();
@@ -2134,8 +2148,10 @@ UpdateSleepTime JetAIUpdate::update()
 	// srj sez: not 100% sure on this. calling RELOAD_AMMO "idle" allows us to get healed while reloading,
 	// but might have other side effects we didn't want. if this does prove to cause a bug, be sure
 	// that jets (and ESPECIALLY comanches) are still getting healed at airfields.
+	if (gxLap.on && pp != nullptr) ++s_gxJetPP;
 	if (AIUpdateInterface::isIdle() || getStateMachine()->getCurrentStateID() == RELOAD_AMMO)
 	{
+		if (gxLap.on) ++s_gxJetIdle;
 		if (pp != nullptr)
 		{
 			if (!getFlag(ALLOW_AIR_LOCO) &&
@@ -2211,6 +2227,7 @@ UpdateSleepTime JetAIUpdate::update()
 		}
 	}
 
+	gxLap.lap(0);
 	Real minHeight = friend_getMinHeight();
 	if( pp )
 	{
@@ -2249,6 +2266,7 @@ UpdateSleepTime JetAIUpdate::update()
 		jet->setModelConditionState(MODELCONDITION_JETEXHAUST);
 	else
 		jet->clearModelConditionState(MODELCONDITION_JETEXHAUST);
+	gxLap.lap(1);
 
 	// web port (round 5 addendum): the timers are the kernel; the locomotor reset is the apply step
 	if (GX_PK_HAVE(now) ? R().gxOp != 0 : gxJetTimerKernel(R(), jet->testStatus(OBJECT_STATUS_IS_ATTACKING), now, d->m_attackLocoPersistTime, d->m_attackersMissPersistTime))
@@ -2270,6 +2288,7 @@ UpdateSleepTime JetAIUpdate::update()
 	{
 		chooseLocomotorSet(d->m_returningLoco);
 	}
+	gxLap.lap(2);
 
 
 	if( !jet->isKindOf( KINDOF_PRODUCED_AT_HELIPAD ) )
@@ -2300,7 +2319,9 @@ UpdateSleepTime JetAIUpdate::update()
 	}
 
 
+	gxLap.lap(3);
 	/*UpdateSleepTime ret =*/ AIUpdateInterface::update();
+	gxLap.lap(4);
 	//return (mine < ret) ? mine : ret;
 	/// @todo srj -- someday, make sleepy. for now, must not sleep.
 	return UPDATE_SLEEP_NONE;

@@ -119,6 +119,26 @@ InstantDeathBehavior::~InstantDeathBehavior()
 }
 
 //-------------------------------------------------------------------------------------------------
+// web port (combat, match rule missileRows): a missile row died; its stand-in object (GxMissileRows.cpp),
+// placed where the row was, plays this module's effects. Same choices and random draws as onDie, but the
+// stand-in is neither marked dead nor destroyed.
+void InstantDeathBehavior::gxRowDeath( const DamageInfo *damageInfo )
+{
+	if (!isDieApplicable(damageInfo))
+		return;
+	const InstantDeathBehaviorModuleData* d = getInstantDeathBehaviorModuleData();
+	if (!d->m_fx.empty())
+		FXList::doFXObj(d->m_fx[(size_t)GameLogicRandomValue(0, d->m_fx.size()-1)], getObject(), nullptr);
+	if (!d->m_ocls.empty())
+		ObjectCreationList::create(d->m_ocls[(size_t)GameLogicRandomValue(0, d->m_ocls.size()-1)], getObject(), nullptr);
+	if (!d->m_weapons.empty())
+	{
+		const WeaponTemplate* wt = d->m_weapons[(size_t)GameLogicRandomValue(0, d->m_weapons.size()-1)];
+		if (wt)
+			TheWeaponStore->createAndFireTempWeapon(wt, getObject(), getObject()->getPosition());
+	}
+}
+
 void InstantDeathBehavior::onDie( const DamageInfo *damageInfo )
 {
 	if (!isDieApplicable(damageInfo))

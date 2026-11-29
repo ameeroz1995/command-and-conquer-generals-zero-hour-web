@@ -1354,6 +1354,22 @@ void ParticleSystem::setPosition( const Coord3D *pos )
 }
 
 // ------------------------------------------------------------------------------------------------
+/** rowDraw: parent this system to a transform (see ParticleSys.h) */
+// ------------------------------------------------------------------------------------------------
+void ParticleSystem::gxFollow( const Matrix3D &parentXfrm, Bool shrouded )
+{
+	if (!m_gxFollow)
+	{
+		// the parent carries the position now, as for createAttachedParticleSystemID (identity local)
+		m_localTransform.Make_Identity();
+		m_isLocalIdentity = true;
+		m_gxFollow = true;
+	}
+	m_gxFollowXfrm = parentXfrm;
+	m_gxFollowShrouded = shrouded;
+}
+
+// ------------------------------------------------------------------------------------------------
 /** Set the system's local transform */
 // ------------------------------------------------------------------------------------------------
 void ParticleSystem::setLocalTransform( const Matrix3D *matrix )
@@ -2049,6 +2065,16 @@ Bool ParticleSystem::update( Int localPlayerIndex  )
 			// destroy ourselves
 			destroy();
 		}
+	}
+	else if (m_gxFollow)
+	{
+		// a row (GXRowDraw): same as the attached cases above, the row ends the system itself
+		isShrouded = m_gxFollowShrouded;
+		parentXfrm = &m_gxFollowXfrm;
+		m_lastPos = m_pos;
+		m_pos.x = m_gxFollowXfrm.Get_X_Translation();
+		m_pos.y = m_gxFollowXfrm.Get_Y_Translation();
+		m_pos.z = m_gxFollowXfrm.Get_Z_Translation();
 	}
 
 	if (parentXfrm)
