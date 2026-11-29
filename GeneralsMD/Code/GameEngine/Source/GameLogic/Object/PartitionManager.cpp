@@ -4655,12 +4655,12 @@ static UnsignedInt gxEnemySlots(PartitionFilter **filters)
 #ifndef __EMSCRIPTEN__
 	return 0xffffffffu;
 #endif
-	if (!filters || !filters[0] || g_gxCellCountsStale || !(GLES3_Page_Switches() & 268435456))
+	if (!filters || !filters[0] || g_gxCellCountsStale)	// enemySearchSkip: permanent since phase 18
 		return 0xffffffffu;
 	Int allow = 1 << ENEMIES;
 	const Object *me = filters[0]->gxEnemiesOf();
-	// switch searchSlotSkip (second word bit 16): also a relationship filter that lets no allies through
-	if (!me && (GLES3_Page_Switches2() & 65536))
+	// searchSlotSkip (permanent since phase 18): also a relationship filter that lets no allies through
+	if (!me)
 		me = filters[0]->gxRelationOf(allow);
 	if (!me || (allow & (1 << ALLIES)))
 		return 0xffffffffu;	// allies include undetected defectors of any player: no skipping
@@ -4763,16 +4763,6 @@ struct GxSearchTable
 	}
 };
 static GxSearchTable s_gxSearchCache;
-static std::unordered_map<unsigned long long, GxCachedSearch> s_gxSearchMap;	// switch searchTable off: the map as before
-static inline bool gxSearchTableOn()	// switch searchTable (sixth word bit 8, on)
-{
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches6();
-	return (GLES3_Page_Switches6() & 256) != 0;
-#else
-	return false;
-#endif
-}
 static UnsignedInt s_gxManagerFrame = ~0u;
 static Bool s_gxScanPassDone = false;
 static Bool s_gxInScanPass = false;	// the pass's own scans are not requests (else every unit rescans forever)
@@ -5211,10 +5201,10 @@ static unsigned long long gxSearchKey(const Object *obj, const Coord3D *pos, Rea
 enum
 {
 	GX_GCO_CELLS = 1,		// cells holding no player in the mask (switch enemySearchSkip)
-	GX_GCO_ENTRIES = 2,		// entries of players not in the mask (switch searchSlotSkip)
-	GX_GCO_DENSE = 4,		// read cell masks from the dense array (switch denseCellMask)
-	GX_GCO_CACHE = 8,		// entries farther than the range by their cached place (switch searchCache)
-	GX_GCO_BLOCKS = 16,		// read the 8x8 block's mask first (switch blockMask)
+	GX_GCO_ENTRIES = 2,		// entries of players not in the mask (searchSlotSkip)
+	GX_GCO_DENSE = 4,		// read cell masks from the dense array (denseCellMask)
+	GX_GCO_CACHE = 8,		// entries farther than the range by their cached place (searchCache)
+	GX_GCO_BLOCKS = 16,		// read the 8x8 block's mask first (blockMask)
 	GX_GCO_SNAP = 32,		// read this tick's per-cell lists of store slots (match rule scanManager)
 	GX_GCO_CLASS = 64,		// cells holding no possible laser target (switch laserCells)
 	GX_GCO_CLASS2 = 128		// cells holding nothing stealthed or garrisonable (switch stealthCells)
@@ -5266,9 +5256,7 @@ Object *PartitionManager::getClosestObjects(
 	UnsignedInt flags = 0;
 	UnsignedInt mask = 0xffffffffu;
 #ifdef __EMSCRIPTEN__
-	const Int sw = GLES3_Page_Switches2();
-	if (sw & 524288)
-		flags |= GX_GCO_CACHE;
+	flags |= GX_GCO_CACHE;	// searchCache, permanent since phase 18
 	{
 		const Int sw8 = GLES3_Page_Switches8();
 		if (sw8 & (32 | (Int)0x80000000))
@@ -5283,13 +5271,7 @@ Object *PartitionManager::getClosestObjects(
 	mask = gxEnemySlots(filters);
 	if (mask != 0xffffffffu)
 	{
-		flags |= GX_GCO_CELLS;
-		if (sw & 65536)
-			flags |= GX_GCO_ENTRIES;
-		if (sw & 262144)
-			flags |= GX_GCO_DENSE;
-		if (sw & 16777216)
-			flags |= GX_GCO_BLOCKS;
+		flags |= GX_GCO_CELLS | GX_GCO_ENTRIES | GX_GCO_DENSE | GX_GCO_BLOCKS;	// enemySearchSkip, searchSlotSkip, denseCellMask, blockMask: permanent since phase 18
 	}
 	{
 		extern bool gxMatchRule(unsigned int rule);
@@ -5378,7 +5360,6 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 	{
 		s_gxManagerFrame = frame;
 		s_gxSearchCache.clear();
-		s_gxSearchMap.clear();
 		s_gxScanPassDone = false;
 	}
 	// this tick's per-cell lists (again if the store moved slots, e.g. a unit was removed)
@@ -5430,16 +5411,7 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 	// a search from a point names no searcher, and its filters' state (whose enemies, which laser) is
 	// not in the key: never cached. A unit's search is keyed by the unit, which its filters are built from.
 	const Bool gxCacheable = obj != nullptr;
-	const Bool gxTable = gxSearchTableOn();
-	const GxCachedSearch *c = nullptr;
-	if (gxCacheable && gxTable)
-		c = s_gxSearchCache.find(key);
-	else if (gxCacheable)
-	{
-		std::unordered_map<unsigned long long, GxCachedSearch>::iterator m = s_gxSearchMap.find(key);
-		if (m != s_gxSearchMap.end())
-			c = &m->second;
-	}
+	const GxCachedSearch *c = gxCacheable ? s_gxSearchCache.find(key) : nullptr;	// searchTable: permanent since phase 18
 	Bool hit = false;
 	if (c)
 	{
@@ -5478,7 +5450,7 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 	}
 	if (!hit && gxCacheable)
 	{
-		GxCachedSearch &cs = gxTable ? s_gxSearchCache.get(key) : s_gxSearchMap[key];
+		GxCachedSearch &cs = s_gxSearchCache.get(key);
 		cs.closest = result ? result->getID() : INVALID_ID;
 		cs.dist = dist;
 		cs.vec = vec;
@@ -5650,7 +5622,7 @@ Object *PartitionManager::gxClosestImpl(const Object *obj, const Coord3D *pos, R
 				// switch simdBody (fourth word bit 30): the body's enemy test and the 2D distance (centre or
 				// bounding circle) for the same blocks of 8, from the player bits, positions and radii; the
 				// scalar body then uses the lane's values (same f32 ops as distCalcProc_*_2D, no FMA)
-				const Bool gxBody = gxSimd && (dc == FROM_CENTER_2D || dc == FROM_BOUNDINGSPHERE_2D) && (GLES3_Page_Switches4() & (1 << 30));
+				const Bool gxBody = gxSimd && (dc == FROM_CENTER_2D || dc == FROM_BOUNDINGSPHERE_2D);	// simdBody: permanent since phase 18
 				UnsignedInt gxLanes = ~0u, gxEnemyLanes = ~0u, gxHaveD = 0;
 				float gxD2[8], gxVx[8], gxVy[8];
 				for (Int k = kBeg; k < kEnd; ++k)

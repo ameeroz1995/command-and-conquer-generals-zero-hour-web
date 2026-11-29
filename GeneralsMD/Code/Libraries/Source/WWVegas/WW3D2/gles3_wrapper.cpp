@@ -490,11 +490,6 @@ void GLES3_Begin_Scene() {
                  | (o.collideStagger3 === true ? 2048 : 0)   // bit 11: ... every 3rd frame (wins over bit 10)
                  | (o.physReuse === false ? 0 : 67108864)   // bit 26: physics reuses its ground height for the airborne check (PhysicsUpdate.cpp; same game)
                  | (o.physBulk === true ? 134217728 : 0)   // bit 27: the whole physics step of all units in one pass over the unit store (PhysicsUpdate.cpp; match rule)
-                 | (o.searchSlotSkip === false ? 0 : 65536)   // bit 16: range searches skip entries of players the relationship filter rejects (PartitionManager.cpp; same game)
-                 | (o.laserFilters === false ? 0 : 131072)   // bit 17: point-defense lasers filter inside the range search (PointDefenseLaserUpdate.cpp; same game)
-                 | (o.denseCellMask === false ? 0 : 262144)   // bit 18: range searches read each cell's player mask from one dense array (PartitionManager.cpp; same game)
-                 | (o.searchCache === false ? 0 : 524288)   // bit 19: range searches turn far entries away by a cached position (PartitionManager.cpp; same game)
-                 | (o.blockMask === false ? 0 : 16777216)   // bit 24: range searches skip 8x8 blocks of map squares with no wanted player (PartitionManager.cpp; same game)
                  | (o.pairPlace === false ? 0 : 268435456)   // bit 28: touching pairs clearly apart by their kept places are done without reading the units (PartitionManager.cpp; same game)
                  | (o.pairOffer === true ? 536870912 : 0);   // bit 29: match rule spatialPairs: clearly-apart neighbours are not offered as pairs (PartitionManager.cpp; changes the game)
         });
@@ -520,7 +515,6 @@ void GLES3_Begin_Scene() {
                  | (o.physSimd === true ? 1 : 0)   // bit 0: with physBulk, physics integration for all due units in one SIMD pass over the store columns (PhysicsUpdate.cpp; rides on match rule physBulk)
                  | (o.collideSimd === false ? 0 : 2)   // bit 1: with storePairs, the broad phase's distance cut 4 units per instruction over per-cell blocks (PartitionManager.cpp; same pairs as storePairs)
                  | (o.simdPairs === false ? 0 : 131072)   // bit 17: with pairOffer, the clearly-apart neighbour test 4 at a time with wasm SIMD (PartitionManager.cpp; same game)
-                 | (o.simdBody === false ? 0 : 1073741824)   // bit 30 (query): with simdSearch, the search body's enemy test and 2D distance 8 at a time with wasm SIMD (same game)
                  | (o.snapPatch === false ? 0 : -2147483648);   // bit 31 (query): scanManager's per-cell lists patched where units crossed a cell edge, not rebuilt, later in a tick (same game)
         });
         g_PageSwitches10 = EM_ASM_INT({
@@ -624,8 +618,7 @@ void GLES3_Begin_Scene() {
                  | (o.stateNoMap === true ? 1073741824 : 0)   // bit 30 (ai): states with an array slot are not also in the state map (StateMachine.cpp; same game)
                  | (o.mergeBuf === true ? (1 << 31) : 0)   // bit 31 (ai): gxPassMerge sorts and merges through a kept buffer (GameLogic.cpp; same game)
                  | (o.fastRemove === true ? 8 : 0)   // bit 3 (ai): unit group and radar removal by stored node / back link (AIGroup.cpp, Radar.cpp; same game)
-                 | (o.circleReuse === false ? 0 : 16777216)   // bit 24 (collide): shroud-cover / threat / value affects regenerate one scratch DiscreteCircle per call site instead of a new edge vector per call (PartitionManager.cpp, DiscreteCircle.cpp; same game)
-                 | (o.searchTable === false ? 0 : 256);   // bit 8 (query): the scan manager's per-tick answers in a flat table with reused entries, not a map rebuilt each tick (PartitionManager.cpp; same game)
+                 | (o.circleReuse === false ? 0 : 16777216);   // bit 24 (collide): shroud-cover / threat / value affects regenerate one scratch DiscreteCircle per call site instead of a new edge vector per call (PartitionManager.cpp, DiscreteCircle.cpp; same game)
         });
         g_PageSwitches5 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
@@ -646,7 +639,6 @@ void GLES3_Begin_Scene() {
                  | (o.scanAlign === true ? 8 : 0)   // value 8: scanAlign, routine mood checks on every 4th frame so batchScan batches more (match rule; AIUpdate.cpp; off until timed)
                  | (o.recruitIndex === false ? 0 : 32)   // bit 5 (value 32): team recruiting looks at the player's objects from the unit store, in object-list order, not the whole world (Team.cpp; same game)
                  | (o.aiWorldIndex === false ? 0 : 64)   // bit 6 (value 64): AI dozer search over the player's objects from the unit store, rebuild holes by spawner index (AIPlayer.cpp, RebuildHoleBehavior.cpp; same game)
-                 | (o.playerKindCounts === false ? 0 : 128)   // bit 7 (value 128): per-player black-market / drone counts skip the player walks when there are none (GxUnitStore, StealthUpdate.cpp, AIDock.cpp; same game)
                  | (o.geomColumns === false ? 0 : 16)   // bit 4 (value 16): with hotInStore, geometry and transform also as plain store columns read by the partition fill, collision z test and direction (GxUnitStore.h; same game)
                  | (o.failCache === false ? 0 : 524288)   // bit 19: match rule failCache (rule word 2 bit 0), a terrain-only route search that failed is answered again from a list until an obstacle, cell type or zone changes (AIPathfind.cpp)
                  | (o.nodePool === false ? 0 : 262144)   // bit 18: freed route points and routes reused from a stack before the pool's blobs (GameMemory.cpp; same game)
@@ -719,9 +711,7 @@ void GLES3_Begin_Scene() {
                  | (o.flowFields === false ? 0 : 33554432) // bit 25: long ground paths from shared flow fields (on; single player only, changes the simulation)
                  | (o.gpuFlowFields === true ? 67108864 : 0)  // bit 26: the flow fields are built on the GPU (exact integer relaxation)
                  | (o.ignoreUnitsInPaths === true ? 134217728 : 0)  // bit 27: path planning ignores other units (single player)
-                 | (o.enemySearchSkip === false ? 0 : 268435456)  // bit 28: enemy searches skip map squares with no possible enemy (PartitionManager.cpp; same game)
-                 | (o.collisionOrder === false ? 0 : 536870912)  // bit 29: collision pairs: the cheap status test before the shape test (same game)
-                 | (o.allyTable === false ? 0 : 1073741824); // bit 30: who-is-an-ally answers from a table (Player.cpp; same game)
+                 | (o.collisionOrder === false ? 0 : 536870912);   // bit 29: collision pairs: the cheap status test before the shape test (same game)
         });
         g_RenderScale = sc < 0.25 ? 0.25 : sc > 1.0 ? 1.0 : sc;
         {   // GXCAT: draws per frame by kind over the last second (benchmark logs)

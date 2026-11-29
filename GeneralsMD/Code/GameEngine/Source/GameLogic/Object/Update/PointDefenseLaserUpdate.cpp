@@ -291,96 +291,14 @@ public:
 extern const std::type_info *g_gxLaserFilterType;
 static const bool s_gxLaserFilterReg = (g_gxLaserFilterType = &typeid(PartitionFilterPointDefenseTarget), true);
 
-#ifdef __EMSCRIPTEN__
-extern int GLES3_Page_Switches();
-extern int GLES3_Page_Switches2();
-extern int gx_verify_mismatch, gx_verify_checked;
-#else
-static int GLES3_Page_Switches() { return 0; }
-static int GLES3_Page_Switches2() { return 0; }
-static int gx_verify_mismatch, gx_verify_checked;
-#endif
 
 //-------------------------------------------------------------------------------------------------
 Object* PointDefenseLaserUpdate::scanClosestTarget()
 {
-	const Bool filtered = (GLES3_Page_Switches2() & 131072) != 0;
-#ifdef __EMSCRIPTEN__
-	extern bool gxMatchRule(unsigned int rule);
-	// verify compares with a fresh plain walk; under match rule scanManager searches answer from the
-	// tick's first lists by design (the same on every machine), so the comparison does not apply
-	if (filtered && (GLES3_Page_Switches() & 2097152) && !gxMatchRule(262144))
-	{
-		// Verify mode: (1) the unfiltered list, filtered here, must be the same objects in the
-		// same order; (2) scans alternate filtered / unfiltered, each timed whole (the search's own
-		// verify is off meanwhile, as it would run each search twice).
-		extern Bool g_gxNoSearchVerify;
-		const PointDefenseLaserUpdateModuleData *data = getPointDefenseLaserUpdateModuleData();
-		Object *me = getObject();
-		g_gxNoSearchVerify = true;
-		PartitionFilterRelationship filterEnemy(me, PartitionFilterRelationship::ALLOW_ENEMIES);
-		PartitionFilterPointDefenseTarget filterTarget(me, data);
-		PartitionFilter *filters[] = { &filterEnemy, &filterTarget, nullptr };
-		ObjectIterator *a = ThePartitionManager->iterateObjectsInRange( me->getPosition(), data->m_scanRange, FROM_CENTER_2D, filters );
-		MemoryPoolObjectHolder holdA(a);
-		ObjectIterator *all = ThePartitionManager->iterateObjectsInRange( me->getPosition(), data->m_scanRange, FROM_CENTER_2D );
-		MemoryPoolObjectHolder holdAll(all);
-		Object *f = a->first();
-		Bool same = true;
-		for (Object *o = all->first(); o && same; o = all->next())
-		{
-			if (!filterEnemy.allow(o) || !filterTarget.allow(o))
-				continue;
-			same = o == f;
-			f = a->next();
-		}
-		if (f)
-			same = false;
-		++gx_verify_checked;
-		if (!same)
-		{
-			++gx_verify_mismatch;
-			printf("GXVERIFY laser scan mismatch: object %u (%s) frame %u at %.2f %.2f range %.1f\n", me->getID(), me->getTemplate()->getName().str(),
-				TheGameLogic->getFrame(), me->getPosition()->x, me->getPosition()->y, data->m_scanRange);
-			// diagnosis: every object passing both filters in either list, with its places
-			for (Int pass = 0; pass < 2; ++pass)
-			{
-				ObjectIterator *it = pass ? a : all;
-				for (Object *o = it->first(); o; o = it->next())
-				{
-					if (!filterEnemy.allow(o) || !filterTarget.allow(o))
-						continue;
-					const PartitionData *pd = o->friend_getPartitionData();
-					const Player *pl = o->getControllingPlayer();
-					printf("GXVERIFY   %s %u %s pos %.2f %.2f r %.2f place %.2f %.2f %.2f player %d store %d\n", pass ? "filtered" : "all", o->getID(),
-						o->getTemplate()->getName().str(), o->getPosition()->x, o->getPosition()->y, o->getGeometryInfo().getBoundingCircleRadius(),
-						pd ? pd->gxX() : -1.0f, pd ? pd->gxY() : -1.0f, pd ? pd->gxR() : -1.0f, pl ? pl->getPlayerIndex() : -1, o->gxPlayerIndex());
-					if (!pass && pd)
-					{
-						Bool found = false;
-						for (Object *q = a->first(); q; q = a->next()) if (q == o) found = true;
-						if (!found) pd->gxDebugDump();
-					}
-				}
-			}
-		}
-
-		static Int gxScans;
-		static double gxMs[2];
-		const Bool useFilter = (gxScans & 1) != 0;
-		const double t0 = emscripten_get_now();
-		Object *result = gxScan(useFilter);
-		gxMs[useFilter] += emscripten_get_now() - t0;
-		g_gxNoSearchVerify = false;
-		if (++gxScans % 500 == 0)
-			printf("GXVERIFY laser scans %d, mismatches %d (all checks); unfiltered %.1f ms, filtered %.1f ms\n", gxScans, gx_verify_mismatch, gxMs[0], gxMs[1]);
-		return result;
-	}
-#endif
-	return gxScan(filtered);
+	return gxScan();	// web port (laserFilters, permanent since phase 18): the enemy / target filters inside the search
 }
 
-Object* PointDefenseLaserUpdate::gxScan(Bool filtered)
+Object* PointDefenseLaserUpdate::gxScan()
 {
 	const PointDefenseLaserUpdateModuleData *data = getPointDefenseLaserUpdateModuleData();
 	Object *me = getObject();
@@ -396,7 +314,7 @@ Object* PointDefenseLaserUpdate::gxScan(Bool filtered)
 	PartitionFilterRelationship filterEnemy(me, PartitionFilterRelationship::ALLOW_ENEMIES);
 	PartitionFilterPointDefenseTarget filterTarget(me, data);
 	PartitionFilter *filters[] = { &filterEnemy, &filterTarget, nullptr };
-	ObjectIterator *iter = ThePartitionManager->iterateObjectsInRange( me->getPosition(), data->m_scanRange, FROM_CENTER_2D, filtered ? filters : nullptr );
+	ObjectIterator *iter = ThePartitionManager->iterateObjectsInRange( me->getPosition(), data->m_scanRange, FROM_CENTER_2D, filters );
 	MemoryPoolObjectHolder hold(iter);
 
 	for( Object *other = iter->first(); other; other = iter->next() )

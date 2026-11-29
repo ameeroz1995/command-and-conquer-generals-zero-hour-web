@@ -307,18 +307,10 @@ Bool StealthUpdate::allowedToStealth( Object *stealthOwner ) const
 
 		//If we can't find an active black market, then we can't stealth.
 		Bool blackMarket = FALSE;
-		// web port (hash-map sweep #18, playerKindCounts): no black market at all -> no walk (same answer)
+		// web port (hash-map sweep #18, playerKindCounts, permanent since phase 18): no black market at all -> no walk
 		Player *gxOwner = self->getControllingPlayer();
-		const Bool gxSkip = (GLES3_Page_Switches5() & 128) && TheGxUnitStore.kindCount(gxOwner->getPlayerIndex(), GxUnitStore::GXK_BLACK_MARKET) == 0;
-		if (!gxSkip || (GLES3_Page_Switches() & 2097152))
+		if (TheGxUnitStore.kindCount(gxOwner->getPlayerIndex(), GxUnitStore::GXK_BLACK_MARKET) != 0)
 			gxOwner->iterateObjects( isBlackMarket, &blackMarket );
-		if (gxSkip && (GLES3_Page_Switches() & 2097152))
-		{
-			static Int checked = 0, bad = 0;
-			++checked;
-			if (blackMarket) { ++bad; blackMarket = FALSE; }
-			if (bad || checked % 100 == 0) printf("GXVERIFY playerKindCounts black market checked %d, mismatches %d\n", checked, bad);
-		}
 		if( !blackMarket )
 		{
 			return FALSE;

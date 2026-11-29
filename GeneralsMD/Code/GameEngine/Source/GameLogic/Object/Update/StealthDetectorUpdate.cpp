@@ -193,16 +193,10 @@ UpdateSleepTime StealthDetectorUpdate::update()
 	PartitionFilterRelationship						filterTeam(self, PartitionFilterRelationship::ALLOW_ENEMIES | PartitionFilterRelationship::ALLOW_NEUTRAL );
 	PartitionFilterAcceptByKindOf					filterKindof(data->m_extraDetectKindof, data->m_extraDetectKindofNot);
 	PartitionFilterSameMapStatus					filterMapStatus(getObject());
-	PartitionFilter*											filters[] = { &filterStealthOrStealthGarrisoned, &filterTeam, &filterKindof, &filterMapStatus, nullptr };
-	// web port (switch searchSlotSkip): the team filter first, so the search skips cells and
+	// web port (searchSlotSkip, permanent since phase 18): the team filter first, so the search skips cells and
 	// entries of our allies. The filters only test, so their order doesn't change the result.
-	PartitionFilter*											gxFilters[] = { &filterTeam, &filterStealthOrStealthGarrisoned, &filterKindof, &filterMapStatus, nullptr };
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches2();
-	PartitionFilter **useFilters = (GLES3_Page_Switches2() & 65536) ? gxFilters : filters;
-#else
+	PartitionFilter*											filters[] = { &filterTeam, &filterStealthOrStealthGarrisoned, &filterKindof, &filterMapStatus, nullptr };
 	PartitionFilter **useFilters = filters;
-#endif
 
 	Real visionRange = self->getVisionRange();
 	if( data->m_detectionRange > 0.0f )

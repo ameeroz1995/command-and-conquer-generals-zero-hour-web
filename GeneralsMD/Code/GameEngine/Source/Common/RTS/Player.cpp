@@ -572,8 +572,7 @@ Relationship Player::getRelationship(const Team *that) const
 		}
 
 		// hummm... well, do we have something for that team's player?
-#ifdef __EMSCRIPTEN__
-		if (GLES3_Page_Switches() & 1073741824)
+		// web port (allyTable, permanent since phase 18): player relations from a per-player table, rebuilt when any changes
 		{
 			const Player* thatPlayer = that->getControllingPlayer();
 			const Int idx = thatPlayer ? thatPlayer->getPlayerIndex() : -1;
@@ -589,19 +588,6 @@ Relationship Player::getRelationship(const Team *that) const
 				m_gxRelGen = g_gxRelationGen + 1;	// + 1: a new Player (0) never matches
 			}
 			return m_gxRel[idx];
-		}
-#endif
-		if (!m_playerRelations->m_map.empty())
-		{
-			const Player* thatPlayer = that->getControllingPlayer();
-			if (thatPlayer != nullptr)
-			{
-				PlayerRelationMapType::const_iterator it = m_playerRelations->m_map.find(thatPlayer->getPlayerIndex());
-				if (it != m_playerRelations->m_map.end())
-				{
-					return (*it).second;
-				}
-			}
 		}
 	}
 	return NEUTRAL;
