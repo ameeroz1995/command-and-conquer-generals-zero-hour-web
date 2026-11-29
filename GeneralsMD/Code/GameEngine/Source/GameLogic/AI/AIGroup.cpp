@@ -271,8 +271,8 @@ Bool AIGroup::remove( Object *obj )
 
 //	DEBUG_LOG(("***AIGROUP %x is removing Object %x (%s).", this, obj, obj->getTemplate()->getName().str()));
 	GxMemberList::iterator i;
-	if (gxSweepOn(GXSW_FAST_REMOVE) && obj->m_gxGroupOf == this)
-		i = obj->m_gxGroupIt;	// fastRemove: the node add() stored (the first occurrence: an object is in a list once)
+	if (obj->m_gxGroupOf == this)
+		i = obj->m_gxGroupIt;	// the node add() stored (the first occurrence: an object is in a list once)
 	else
 		i = std::find( m_memberList.begin(), m_memberList.end(), obj );
 	if (obj->m_gxGroupOf == this)

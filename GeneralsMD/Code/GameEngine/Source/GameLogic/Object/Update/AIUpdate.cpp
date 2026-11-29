@@ -5091,7 +5091,7 @@ void AIUpdateInterface::gxMoodScanApply( UpdateModulePtr *mods, Int count )
 }
 
 // kernel over [begin, end):
-//   reads: the frame, scanLean switch, each module's next call frame, its row (gxScanQueued/Miss,
+//   reads: the frame, each module's next call frame, its row (gxScanQueued/Miss,
 //          nextMoodCheckTime), and through gxMoodScanArgs (read-only calls) its object's status,
 //          team, state machine, controlling player, container, AI data, getAttackInfo();
 //   writes: its own row only (gxScanMiss, gxScanQueued, gxScanRange, gxScanFlags, gxScanInfo, gxScanNew,
@@ -5100,7 +5100,6 @@ void AIUpdateInterface::gxMoodScanApply( UpdateModulePtr *mods, Int count )
 void AIUpdateInterface::gxMoodScanRange( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();
-	const Bool gxLean = gxSweepOn(GXSW_SCAN_LEAN);
 	for (Int k = begin; k < end; ++k)
 	{
 		AIUpdateInterface *ai = static_cast<AIUpdateInterface *>(mods[k]);
@@ -5113,7 +5112,7 @@ void AIUpdateInterface::gxMoodScanRange( UpdateModulePtr *mods, Int begin, Int e
 			continue;
 		if (r.gxScanQueued == now)
 			continue;
-		if (gxLean && now < r.nextMoodCheckTime)	// scanLean: gxMoodScanArgs's own frame test, before its virtual calls
+		if (now < r.nextMoodCheckTime)	// gxMoodScanArgs's own frame test, before its virtual calls
 			continue;
 		if (ai->getObject()->getContainedBy())	// computeBonus's caches: worked out on the game thread
 		{
