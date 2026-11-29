@@ -43,6 +43,27 @@ static inline bool gxIterPool() { return false; }
 #endif
 static thread_local void *s_gxFreeClumps = nullptr;
 
+// web port (switch searchArena, ninth word bit 25; same game): range-search iterators and their entries
+// are bump-allocated from a per-thread arena (Common/System/GameMemory.cpp) that rewinds when nothing in it
+// is alive; MemoryPool::freeBlock recognises arena blocks, so deleteInstance works on them unchanged.
+#include <new>
+#ifdef __EMSCRIPTEN__
+extern int GLES3_Page_Switches9();
+static inline bool gxSearchArena() { return (GLES3_Page_Switches9() & 33554432) != 0; }
+#else
+static inline bool gxSearchArena() { return false; }
+#endif
+extern void *gxArenaAlloc(size_t n);
+extern bool gxArenaFree(void *p);
+
+SimpleObjectIterator *SimpleObjectIterator::gxNew()
+{
+	if (gxSearchArena())
+		if (void *p = gxArenaAlloc(sizeof(SimpleObjectIterator)))
+			return ::new (p) SimpleObjectIterator();
+	return newInstance(SimpleObjectIterator);
+}
+
 
 /// @todo Doxygenize this file
 
@@ -96,7 +117,10 @@ void SimpleObjectIterator::insert(Object *obj, Real numeric)
 	DEBUG_ASSERTCRASH(obj, ("sorry, no nulls allowed here"));
 
 	Clump *clump;
-	if (s_gxFreeClumps && (gxIterPool() || gxIterReuse()))	// iterPool (query) and iterReuse (combat) share one free list
+	void *arenaBlock = gxSearchArena() ? gxArenaAlloc(sizeof(Clump)) : nullptr;	// searchArena
+	if (arenaBlock)
+		clump = ::new (arenaBlock) Clump();
+	else if (s_gxFreeClumps && (gxIterPool() || gxIterReuse()))	// iterPool (query) and iterReuse (combat) share one free list
 	{
 		clump = (Clump *)s_gxFreeClumps;
 		s_gxFreeClumps = clump->m_nextClump;
@@ -140,6 +164,28 @@ void SimpleObjectIterator::reset()
 //=============================================================================
 void SimpleObjectIterator::makeEmpty()
 {
+	if (m_firstClump && gxSearchArena())
+	{
+		// searchArena: arena entries only drop their slice's live count; pool entries go where they went before
+		while (m_firstClump)
+		{
+			Clump *next = m_firstClump->m_nextClump;
+			if (!gxArenaFree(m_firstClump))
+			{
+				if (gxIterPool() || gxIterReuse())
+				{
+					m_firstClump->m_nextClump = static_cast<Clump *>(s_gxFreeClumps);
+					s_gxFreeClumps = m_firstClump;
+				}
+				else
+					deleteInstance(m_firstClump);
+			}
+			m_firstClump = next;
+		}
+		m_curClump = nullptr;
+		m_clumpCount = 0;
+		return;
+	}
 	if (m_firstClump && gxIterPool())
 	{
 		Clump *tail = m_firstClump;
