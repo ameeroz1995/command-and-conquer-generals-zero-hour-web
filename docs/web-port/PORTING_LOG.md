@@ -5344,3 +5344,21 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Live cost isolated (pair 3, tickTiming): physics 4.58 -> 4.56 ms/tick, logic 40.4 -> 41.9 (lane noise). About 0.04
   husks are made per tick (~72 a battle), creation 0.009 ms/tick (soa-38 moduleCost): the husks cost close to nothing.
 - OFF: no measured gain (and nothing draws the husks until the drawing side lands).
+
+## Phase 12 ring #3/#4/#9/#10/#14 (collide, 2026-11-29): destroyVec, rappelVec, spawnVec ON; healVec, productionVec OFF
+- Switches (all exact): destroyVec ninth bit 1 (end-of-frame destroy list a kept vector, GameLogic.cpp); healVec ninth
+  bit 2 (whole-player auto-heal vector, airfield / carrier healing lists, latched per airfield); rappelVec ninth bit 4
+  (Chinook rope rappellers, latched per rope); spawnVec tenth bit 0 (spawner lists, GxListOrVec.h, latched per unit);
+  productionVec tenth bit 1 (a producer reuses its retired ProductionEntry objects, reset to a fresh zeroed row + the
+  constructor's fields, latched per producer).
+- Gates: soa-41 with destroyVec + healVec + rappelVec + spawnVec on: referee, merge8-ai7 (36004, mt) and
+  collide-hulks.rep match. soa-43 (merge9 merged) with productionVec on: the same three match.
+- Allocations, battle, moduleCost, soa-43, each switch alone vs all off (the off arm is 1554.4/tick every run):
+  destroyVec 1548.0 (-6.4), rappelVec 1554.2 (-0.2), spawnVec 1554.1 (-0.3), healVec 1554.4 (0), productionVec 1554.4
+  (0; ProductionUpdate was 0.0 allocs/call already: entries come from a memory pool). All four of the first on
+  together (soa-41, before merge9): 1504.2 -> 1489.5.
+- Timing, draw:false, swapped pairs on lanes 4+8: phase 12 four on, work ms 30.6/42.2/26.1 -> 30.7/42.5/26.2 and
+  (on in A) 30.0/40.6/24.5 vs off 29.8/40.6/24.4: level. productionVec 24.9/29.5/19.2 -> 24.9/29.2/19.1 and (on in A)
+  25.2/28.8/19.5 vs off 25.0/28.3/19.6: level. Frames over 100 ms level (5/5 -> 6/5, 4/4 -> 3/3).
+- Defaults: ON where allocations dropped (destroyVec, rappelVec, spawnVec; ninth-word initializer 0x3001 -> 0x3013,
+  tenth 0 -> 1); OFF where nothing moved (healVec, productionVec).
