@@ -2611,8 +2611,6 @@ const std::vector<Object*> *Object::gxTriggerRows(const PolygonTrigger *pTrigger
 }
 void Object::gxTrigSync()
 {
-	if (!m_gxTrigN && !(GLES3_Page_Switches8() & 67108864))
-		return;
 	const PolygonTrigger *cur[MAX_TRIGGER_AREA_INFOS];
 	Int n = 0, k, c;
 	for (Int i = 0; i < m_gxObj->m_numTriggerAreasActive; ++i)
