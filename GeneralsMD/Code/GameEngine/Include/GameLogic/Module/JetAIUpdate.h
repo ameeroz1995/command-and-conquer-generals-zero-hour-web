@@ -28,6 +28,7 @@
 #pragma once
 
 #include "Common/GxComponentPool.h"
+#include "Common/GxAiLists.h"
 #include "Common/STLTypedefs.h"
 #include "Common/GameMemory.h"
 #include "GameLogic/AIStateMachine.h"
@@ -159,6 +160,8 @@ private:
 	};
 
 	std::list<ObjectID>			m_targetedBy;					///< object(s) currently targeting us, if any
+	GxSmallVec<ObjectID, 4>	m_gxTargetedBy;				///< web port (jetTargeters, ninth word bit 19): the same list inline, same order
+	Bool										m_gxTbVec = false;		///< jetTargeters, read when this AI is made
 
 	void getProducerLocation();
 	void buildLockonDrawableIfNecessary();
@@ -168,7 +171,7 @@ private:
 public:
 	// web port (round 5, units are pure data): the per-unit state is a row of GxComponentPool<GxState>;
 	// this module object is the facade (INI, xfer, crc) holding its row handle.
-	struct GxState
+	struct alignas(64) GxState	// phase 11: one row per cache line(s): kernel chunks on two threads never write one line
 	{
 		UnsignedInt gxOpFrame; ///< web port: frame + 1 of the kernel result (0: none)
 		Int gxOp; ///< web port: the kernel result

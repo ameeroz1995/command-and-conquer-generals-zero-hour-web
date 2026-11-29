@@ -46,6 +46,7 @@ add_link_options(-sASYNCIFY=0)
 
 # Optimised web build (deploys): see GeneralsMD/Code/Main/CMakeLists.txt for the link side.
 option(GX_WEB_OPTIMIZED "Optimised web build: -O3 link, no assertions, SIMD, native wasm exceptions" OFF)
+option(GX_WEB_RELAXED "Relaxed-SIMD build (rs/): gxfmadraw.cpp alone gets -mrelaxed-simd for the drawing side's fused maths (fmaDraw)" OFF)
 
 if(GX_WEB_OPTIMIZED)
   # Native wasm exceptions: JS-based ones route every call in a try/cleanup scope through

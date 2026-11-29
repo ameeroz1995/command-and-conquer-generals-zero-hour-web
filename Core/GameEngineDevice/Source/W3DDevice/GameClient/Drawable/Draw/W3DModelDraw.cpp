@@ -70,6 +70,7 @@
 #include "WW3D2/rendobj.h"
 #include "WW3D2/mesh.h"
 #include "WW3D2/meshmdl.h"
+#include "WW3D2/gxfmadraw.h"
 #include "Common/BitFlagsIO.h"
 
 
@@ -613,6 +614,7 @@ void ModelConditionInfo::validateCachedBones(RenderObjClass* robj, Real scale) c
 	//DEBUG_ASSERTCRASH(isValidTimeToCalcLogicStuff(), ("calling validateCachedBones() from in GameClient!"));
 	if (m_validStuff & PRISTINE_BONES_VALID)
 		return;
+	GxFmaDrawScope gxNoFma(false);	// web port (fmaDraw): the game reads these bones: plain maths, also during a draw
 
 	if (!isValidTimeToCalcLogicStuff())
 	{

@@ -59,6 +59,7 @@
 
 
 #include "animobj.h"
+#include "gxfmadraw.h"	// web port (fmaDraw)
 #include "htree.h"
 #include "assetmgr.h"
 #include "hanim.h"
@@ -378,6 +379,7 @@ struct GxWorker {
 	static void loop(GxWorker * w)
 	{
 		gxAnimNoCache = true;
+		g_gxFmaDraw = true;	// web port (fmaDraw): these workers only draw (bones, particles; gxfmadraw.h)
 		unsigned seen = 0;
 		for (;;) {
 			void (*t)();

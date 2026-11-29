@@ -27,7 +27,9 @@ enum GxSnapReader
 	GXSNAP_COLLIDE_BROAD = 1,	///< collide: the storePairs collision broad phase buckets the other units by their snapshot
 	                          	///< cell / x / y / radius (PartitionManager.cpp gxStoreBroadPhase); the seeker itself and the
 	                          	///< narrow phase stay live. Reads X | Y | RADIUS | CELL.
-	GXSNAP_COMBAT_SPLASH = 2,	///< combat: the splash victim search (also gated by combat's match rule splashSnap). Reads X | Y | Z | SPHERE.
+	GXSNAP_COMBAT_SPLASH = 2,	///< combat: the splash victim search (PartitionManager.cpp gxSplashSearch) culls and measures the
+	                          	///< other units by their snapshot x / y / z / sphere and takes them in slot (object-ID) order;
+	                          	///< its own match rule too (splashSnap, rule word 2 bit 11). Reads X | Y | Z | SPHERE.
 	// other lanes: add a bit, the columns it reads and the system it belongs to
 };
 

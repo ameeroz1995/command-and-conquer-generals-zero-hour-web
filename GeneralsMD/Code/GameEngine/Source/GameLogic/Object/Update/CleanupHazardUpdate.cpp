@@ -45,6 +45,17 @@
 #include "GameLogic/Weapon.h"
 #include "GameLogic/WeaponSet.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/GxEffectRows.h"	// web port: match rule effectRows
+
+// web port (effectRows): field stand-ins are hidden objects of the field template; scans pass them by
+class GxRejectEffectProxy : public PartitionFilter
+{
+public:
+	virtual Bool allow(Object *objOther) { return !gxEffectRowIsProxy(objOther); }
+#if defined(RTS_DEBUG)
+	virtual const char* debugGetName() { return "GxRejectEffectProxy"; }
+#endif
+};
 
 
 
@@ -83,6 +94,7 @@ CleanupHazardUpdate::CleanupHazardUpdate( Thing *thing, const ModuleData* module
 	D().m_weaponTemplate						= nullptr;
 	D().m_moveRange									= 0.0f;
 	D().m_pos.zero();
+	D().m_gxRowTarget								= 0;
 
 }
 
@@ -162,7 +174,7 @@ UpdateSleepTime CleanupHazardUpdate::update()
 	D().m_nextScanFrames = data->m_scanFrames;
 
 	//Periodic scanning (expensive)
-	if( scanClosestTarget() )
+	if( scanClosestTarget() || D().m_gxRowTarget )	// web port: or a field row (effectRows)
 	{
 		//1 frame can make a big difference so fire ASAP!
 		fireWhenReady();
@@ -200,6 +212,33 @@ void CleanupHazardUpdate::fireWhenReady()
 	//If we are ordered to clean an area, then range doesn't matter because
 	//we allow the unit to move to the area.
 	Object *target = TheGameLogic->findObjectByID( D().m_bestTargetID );
+	// web port, match rule effectRows: a field row target, by position (the same range and fire steps)
+	Coord3D gxRowPos;
+	Bool gxRow = !target && D().m_gxRowTarget && gxEffectFieldFind( D().m_gxRowTarget, &gxRowPos );
+	if( !gxRow )
+		D().m_gxRowTarget = 0;
+	if( gxRow && D().m_moveRange == 0.0f )
+	{
+		WeaponBonus bonus;
+		bonus.clear();
+		Real fireRange = D().m_weaponTemplate->getAttackRange( bonus );
+		Real fDist = sqrt( ThePartitionManager->getDistanceSquared( getObject(), &gxRowPos, FROM_CENTER_2D ) );
+		if( fDist < fireRange )
+			D().m_inRange = true;
+		else if( D().m_inRange )
+		{
+			D().m_nextScanFrames = GameLogicRandomValue( 0, 3 );
+			D().m_gxRowTarget = 0;
+			gxRow = FALSE;
+			if( !D().m_nextScanFrames )
+			{
+				scanClosestTarget();
+				D().m_nextScanFrames = data->m_scanFrames;
+			}
+		}
+		else
+			D().m_inRange = false;
+	}
 	if( target && D().m_moveRange == 0.0f )
 	{
 		WeaponBonus bonus;
@@ -243,6 +282,15 @@ void CleanupHazardUpdate::fireWhenReady()
 	}
 
 	//Fire control!
+	if( gxRow && !target )
+	{
+		AIUpdateInterface *ai = self->getAI();
+		if( ai && ( ai->isIdle() || ai->isBusy() ) )
+		{
+			self->setWeaponLock( data->m_weaponSlot, LOCKED_TEMPORARILY );
+			ai->aiAttackPosition( &gxRowPos, NO_MAX_SHOTS_LIMIT, CMD_FROM_AI );	// its splash cleans the row
+		}
+	}
 	if( target )
 	{
 		AIUpdateInterface *ai = self->getAI();
@@ -265,10 +313,13 @@ Object* CleanupHazardUpdate::scanClosestTarget()
 	Object *me = getObject();
 	Object *bestTargetInRange = nullptr;
 	D().m_bestTargetID = INVALID_ID;
+	D().m_gxRowTarget = 0;
 
 	PartitionFilterAcceptByKindOf kindFilter(MAKE_KINDOF_MASK(KINDOF_CLEANUP_HAZARD), KINDOFMASK_NONE);
 	PartitionFilterSameMapStatus filterMapStatus(getObject());
-	PartitionFilter* filters[] = { &kindFilter, &filterMapStatus, nullptr };
+	GxRejectEffectProxy filterProxy;
+	const Bool gxRows = gxEffectRowsOn();
+	PartitionFilter* filters[] = { &kindFilter, &filterMapStatus, gxRows ? &filterProxy : nullptr, nullptr };
 
 	if( D().m_moveRange > 0.0f )
 	{
@@ -282,6 +333,21 @@ Object* CleanupHazardUpdate::scanClosestTarget()
 		bestTargetInRange = ThePartitionManager->getClosestObject( me->getPosition(), data->m_scanRange, FROM_CENTER_2D, filters );
 	}
 
+	if( gxRows )
+	{
+		// web port, match rule effectRows: field rows too; the closer of the two (2D from the scan center)
+		const Coord3D &center = D().m_moveRange > 0.0f ? D().m_pos : *me->getPosition();
+		const Real range = D().m_moveRange > 0.0f ? data->m_scanRange + D().m_moveRange : data->m_scanRange;
+		UnsignedInt key;
+		Coord3D rowPos;
+		Real rowDistSqr;
+		if( gxEffectClosestHazard( center, range, &key, &rowPos, &rowDistSqr )
+			&& ( !bestTargetInRange || rowDistSqr < ThePartitionManager->getDistanceSquared( bestTargetInRange, &center, FROM_CENTER_2D ) ) )
+		{
+			D().m_gxRowTarget = key;
+			return nullptr;
+		}
+	}
 	if( bestTargetInRange )
 	{
 		D().m_bestTargetID = bestTargetInRange->getID();

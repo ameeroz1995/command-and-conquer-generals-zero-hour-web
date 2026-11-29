@@ -1299,6 +1299,17 @@
             { key: 'scanLean', def: true, label: 'LEAN SCAN COLLECTION', note: 'Batched enemy scans gather only the units whose turn is this frame and check the cheap timer first (sixth switch word). Same game.' },
             { key: 'stateNoMap', def: true, label: 'STATES WITHOUT MAP', note: 'Unit states live only in their lookup array, not also in a map (sixth switch word). Same game.' },
             { key: 'filterOrder', def: true, label: 'CHEAP TARGET TESTS FIRST', note: 'Guarding units test cheap things (side, map status, area, flying) before asking whether their weapons can hit a target (eighth switch word). Same game.' },
+            { key: 'jobContain', def: false, label: 'CONTAINER TIMERS ON WORKERS', note: 'Container door timers run on the job system worker threads (tenth switch word). Same game.' },
+            { key: 'jobRebuildHole', def: false, label: 'REBUILD HOLE TIMERS ON WORKERS', note: 'Rebuild hole worker timers run on the job system worker threads (tenth switch word). Same game.' },
+            { key: 'jobSlowDeath', def: true, label: 'DEATH TIMERS ON WORKERS', note: 'Slow death timers run on the job system worker threads (tenth switch word). Same game.' },
+            { key: 'jobSpawn', def: false, label: 'SPAWN TIMERS ON WORKERS', note: 'Spawn timers run on the job system worker threads (tenth switch word). Same game.' },
+            { key: 'jobMinefield', def: false, label: 'MINEFIELD CHECK ON WORKERS', note: 'The minefield upgrade check runs on the job system worker threads (tenth switch word). Same game.' },
+            { key: 'jobMoodScan', def: false, label: 'TARGET SCAN COLLECTION ON WORKERS', note: 'Collecting the units due a target scan runs on the job system worker threads; units inside buildings or vehicles stay on the game thread (tenth switch word). Same game.' },
+            { key: 'crcRing', def: true, label: 'REPLAY CHECK QUEUE BUFFER', note: 'Replays keep their check values in one reused buffer instead of a list (ninth switch word). Same game.' },
+            { key: 'jetTargeters', def: true, label: 'INLINE JET LOCK-ON LIST', note: 'Each jet keeps the units locking on to it in a small inline list (ninth switch word). Same game.' },
+            { key: 'sellVec', def: true, label: 'SELL LIST AS ARRAY', note: 'Buildings being sold are kept in an array instead of a list (ninth switch word). Same game.' },
+            { key: 'groupVec', def: true, label: 'UNIT GROUPS AS ARRAYS', note: 'Unit groups keep their members in an array instead of a list (ninth switch word). Same game.' },
+            { key: 'aiInline', def: true, label: 'SHARED STATE CONDITION TABLES', note: 'Unit AI states read their change conditions from one shared table instead of a copy per unit (ninth switch word). Same game.' },
             { key: 'attackTests', def: true, label: 'CHEAP ATTACK CHECKS FIRST', note: 'Attacking units check weapon range before the line-of-sight walk, and the crush rules before the crush test, every frame (eighth switch word). Same game.' },
             { key: 'priorityNoSort', def: false, label: 'TARGET PRIORITY PICK WITHOUT SORT', note: 'Hunting units choose their target by priority in one pass over the enemies, without sorting them by distance first (eighth switch word). Same game.' },
             { key: 'mergeBuf', def: false, label: 'KEPT MERGE BUFFER', note: 'Newly joined updates are sorted into the update lists through a buffer kept between frames (sixth switch word). Same game.' },
@@ -1319,6 +1330,9 @@
             { key: 'xfSame', def: true, label: 'SKIP UNCHANGED TRANSFORM REACTIONS', note: 'A unit whose position and facing are set to exactly what they already were skips the follow-up updates. Same game.' },
             { key: 'triggerMask', def: false, label: 'TRIGGER AREAS BY MAP CELL', note: 'A moving unit is tested only against the trigger areas near it. Same game.' },
             { key: 'xfNoColumns', def: false, label: 'NO TRANSFORM COPY IN THE UNIT STORE', note: 'The unit store stops keeping a second copy of each unit\'s transform. Same game.' },
+            { key: 'routeRing', def: true, label: 'ROUTE QUEUES WITHOUT RESHUFFLING', note: 'Units waiting for a route are read from the front of their list instead of moving the whole list each frame, and a quick count replaces the search for a unit already waiting. Same game.' },
+            { key: 'pathScratch', def: true, label: 'REUSE ROUTE SEARCH LISTS', note: 'The lists a route search works in keep their memory for the next search instead of being made and freed each time. Same game.' },
+            { key: 'moveJobs', def: false, label: 'MOVEMENT CHECKS ON WORKER THREADS', note: 'With the job system on, the route-following checks of all moving units are shared out to the worker threads before anyone moves. Same game.' },
             { key: 'locoKernel', def: false, label: 'STEERING TERRAIN CHECKS IN THE MOVEMENT PASS', note: 'The ground checks each moving unit\'s steering makes are done for all units in one pass before they move. Same game.' },
             { key: 'drawSync', def: false, label: 'DRAW MODULES FOLLOW UNIT MOVES LATER (EXPERIMENT)', note: 'A unit\'s models take its new position when they are next used, or before the picture is updated, instead of at every move. Same game.' },
             { key: 'physKernel', def: false, label: 'PHYSICS GROUND HEIGHTS IN THE BULK PASS (EXPERIMENT)', note: 'With the physics pass for all units on, it also looks up the ground under each unit\'s next position in the same pass. Same game as that pass.' },
@@ -1342,6 +1356,7 @@
             { key: 'damageQueue', def: true, label: 'WEAPON DAMAGE IN ONE PASS (EXPERIMENT)', note: 'Weapon hits are collected during each game frame and applied together at its end, unit by unit, instead of the moment each shot lands. Can change the game slightly. A match rule: in a network game the host\'s setting applies to every player, and a replay plays back with the setting it was recorded with.' },
             { key: 'weaponSkip', def: true, label: 'SKIP IDLE WEAPONS (EXPERIMENT)', note: 'With WEAPON STATUS IN ONE PASS on: units that are not fighting and whose weapon state has not changed are skipped. Same game.' },
             { key: 'boneWorker', def: true, label: 'UNIT ANIMATION ON A WORKER THREAD (EXPERIMENT)', note: 'Multi-threaded build only. The bones of the units on screen are computed on a second thread while the ground is drawn. Drawing only: the game itself is not affected.' },
+            { key: 'fmaDraw', def: false, reload: true, label: 'FUSED MATHS FOR UNIT ANIMATION (EXPERIMENT)', note: 'Bone, animation and skin maths for drawing use the browser\'s fused multiply-add (relaxed SIMD) through a second copy of the game made for it; browsers without it keep the normal copy. Drawing only: the game itself is not affected. Takes effect after a reload.' },
             { key: 'boneAhead', def: false, label: 'UNIT ANIMATION AHEAD ON A WORKER THREAD (EXPERIMENT)', note: 'Multi-threaded build only. While the game computes the next frame, a second thread already works out how the units on screen will be posed. Drawing only: the game itself is not affected. Animations may lag by up to one frame.' },
             { key: 'weaponReload', def: false, label: 'WEAPON RELOADS AS ONE SYSTEM (EXPERIMENT)', note: 'With UPDATE PASSES on: at the start of each game tick, every weapon that has finished reloading is marked ready in one sweep over all weapons. Same fights; the saved weapon state is updated earlier, so it rides on the update passes rule.' },
             { key: 'splashSimd', def: true, label: 'FIND SPLASH VICTIMS WITH SIMD (EXPERIMENT)', note: 'Explosions find the units in their blast with one fast sweep over all units, four at a time, then take them in the usual order. Same game.' },
@@ -1361,6 +1376,13 @@
             { key: 'fireBoneCache', def: false, label: 'FIRE BONE POSITION KEPT FOR THE FRAME (EXPERIMENT)', note: 'When a model fires several shots in one frame, the position of its firing point is worked out once. Same game.' },
             { key: 'fireFXQueue', def: true, label: 'WEAPON FIRE EFFECTS PLAYED AFTER THE GAME TICK', note: 'Muzzle effects of weapon shots are queued during the game tick and played by the display right after it, so the game tick does not wait for them. Same game.' },
             { key: 'missileRows', def: true, label: 'MISSILES AS ROWS (MATCH RULE)', note: 'Guided missiles are no longer game objects: one pass a tick flies them all, and point-defense lasers, flares, jamming and blasts still reach them. Changes the game slightly; the host\'s setting is used in online games and replays.' },
+            { key: 'splashSnap', def: false, label: 'BLASTS SEE THE LAST TICK (MATCH RULE)', note: 'With the one-tick-behind snapshot: an explosion finds the units in its radius where they were at the end of the last tick, in unit order, without walking the map squares. Changes the game slightly; the host\'s setting is used in online games and replays.' },
+            { key: 'jobReload', def: false, label: 'WEAPON RELOADS ON WORKER THREADS (EXPERIMENT)', note: 'Multi-threaded build, with WEAPON RELOADS AS ONE SYSTEM: the pass that marks reloaded weapons ready is split into chunks that worker threads take. Same game.' },
+            { key: 'jobWeaponStatus', def: true, label: 'WEAPON STATUS CHECKS ON WORKER THREADS', note: 'Multi-threaded build: the test that skips units whose weapon state cannot change runs on worker threads; the updates stay on the game thread. Same game.' },
+            { key: 'effectRows', def: false, label: 'GAS, RADIATION, FIRE FIELDS AND FLARES AS ROWS (MATCH RULE)', note: 'Poison, radiation and fire fields and aircraft flares are no longer game objects: one pass a tick runs them all; cleanup units still clean the fields and flares still pull missiles away. Changes the game slightly; the host\'s setting is used in online games and replays.' },
+            { key: 'ddiWheel', def: true, label: 'DELAYED HITS IN A TIMING WHEEL', note: 'Shots that land a few frames after firing wait in 64 per-frame buckets instead of one list walked every frame. Same game.' },
+            { key: 'histRing', def: true, label: 'WEAPON HISTORY IN A RING', note: 'The recent hits that combo weapons count (napalm into firestorm) are kept in a reused ring instead of a list. Same game.' },
+            { key: 'nameIds', def: true, label: 'SOUND NAMES KEPT, NOT REBUILT', note: 'Pilot-eject and rapid-fire voice lookups use names kept from the start instead of building the name text each time. Same game.' },
             { key: 'robjPool', def: true, label: 'REUSE MODELS OF DESTROYED UNITS AND SHOTS', note: 'When a unit, missile or wreck piece goes away its 3D model is kept and handed to the next one of the same kind, instead of copying the model again. Same game.' },
             { key: 'splashFlat', def: false, label: 'STRAIGHT-LINE SPLASH SCAN (EXPERIMENT)', note: 'The pass that finds the units near an explosion reads the unit columns through local pointers and writes its hits without a branch per unit. Same game.' },
             { key: 'animStoreList', def: true, label: 'ANIMATION WORKERS USE THE UNIT LIST (EXPERIMENT)', note: 'With the animation worker switches: the units to pose are taken from the game\'s unit list instead of scanning everything drawn. Drawing only.' },
@@ -1410,6 +1432,8 @@
             { key: 'searchArena', def: true, label: 'SEARCH SCRATCH ARENA', note: 'Range searches build their result lists in a reused scratch area that is rewound when nothing in it is still in use, instead of taking memory-pool blocks. Same game.' },
             { key: 'jobSystem', def: true, label: 'JOB SYSTEM WORKERS', note: 'On the multithreaded build, helper threads take slices of the game\'s per-unit work. Nothing uses it yet; the results are the same with it off. Same game.' },
             { key: 'jobSelfTest', def: false, label: 'JOB SYSTEM SELF-TEST (MEASURING)', note: 'Runs a small test job every tick and reports the job system\'s dispatch cost in the benchmark. Measuring only.' },
+            { key: 'snapJobs', def: false, label: 'SEARCH CELL LISTS ON HELPER THREADS', note: 'The per-frame lists of which units stand in which map squares work out every unit\'s squares on the job system\'s helper threads. Same game.' },
+            { key: 'cullJobs', def: false, label: 'AI ENEMY SCANS ON HELPER THREADS', note: 'The AI\'s batch of enemy scans first narrows down the candidates for every scanning unit at once on the helper threads. Same game.' },
             { key: 'typeCache', def: true, label: 'SCRIPT UNIT TYPES LOOKED UP ONCE', note: 'Script checks that count units of some types find those types once, not on every check. Same game.' },
             { key: 'fogStamps', def: true, label: 'FOG CIRCLE STAMPS', note: 'Units\' sight circles are applied from precomputed shapes, eight map squares at a time using the browser\'s SIMD instructions. Same game.' },
             { key: 'fogKeep', def: true, label: 'KEEP FOG STATUS', note: 'A unit that moves without leaving its map squares keeps its known fog state instead of working it out again each frame. Same game.' },
@@ -1417,6 +1441,7 @@
             { key: 'preloadAssets', def: true, label: 'PRELOAD UNIT MODELS AT GAME START', note: 'Models and textures of the things each side can build, of the map\'s objects, debris and effects are loaded while the game loads instead of the first time each appears, so a first unit or building no longer stalls the game. Same game; longer load.' },
             { key: 'clientDebris', def: true, label: 'NO DEBRIS OBJECTS (MATCH RULE)', note: 'Flying wreck pieces are no longer game objects with their own physics. Changes the game slightly; the host\'s setting is used in online games and replays.' },
             { key: 'preloadAnims', def: true, label: 'PRELOAD UNIT ANIMATIONS AT GAME START', note: 'With unit models preloaded, their animations (walking, firing, dying, building damage steps) load while the game loads too, so the first time a unit walks or dies the game doesn\'t pause to fetch the file. Same game; longer load, more memory.' },
+            { key: 'snapshot', def: false, label: 'ONE-TICK-BEHIND SNAPSHOT (MATCH RULE)', note: 'Systems that look at other units (first: collision checks) see where they were at the end of the last tick, from a copy, so they can run beside the systems that move units. Changes the game slightly; the host\'s setting is used in online games and replays.' },
             { key: 'destroyVec', def: true, label: 'DESTROY LIST AS AN ARRAY', note: 'Objects removed at the end of a frame are kept in one reused array instead of a linked list. Same game; fewer memory allocations.' },
             { key: 'healVec', def: false, label: 'HEALING LISTS AS ARRAYS', note: 'Player-wide auto-heal and airfield / carrier repair lists use reused arrays instead of linked lists. Same game; fewer memory allocations.' },
             { key: 'rappelVec', def: true, label: 'RAPPEL LISTS AS ARRAYS', note: 'A Chinook rope keeps its rappelling soldiers in an array instead of a linked list. Same game; fewer memory allocations.' },
@@ -1425,7 +1450,6 @@
             { key: 'laserPool', def: true, label: 'REUSE BEAM DRAWINGS', note: 'A finished laser beam or stream keeps its line drawings for the next beam of the same kind instead of building new ones. Drawing only; same game.' },
             { key: 'pairJobs', def: false, label: 'COLLISION PAIRS ON WORKERS', note: 'With the store collision pass, the pair search is split into chunks that helper threads share. Same game.' },
             { key: 'physJobs', def: true, label: 'PHYSICS STEP ON WORKERS', note: 'With the physics column pass, velocity integration is split into chunks that helper threads share. Same game.' },
-            { key: 'snapshot', def: false, label: 'ONE-TICK-BEHIND SNAPSHOT (MATCH RULE)', note: 'Systems that look at other units (first: collision checks) see where they were at the end of the last tick, from a copy, so they can run beside the systems that move units. Changes the game slightly; the host\'s setting is used in online games and replays.' },
             { key: 'clientHulks', def: false, label: 'NO WRECK OBJECTS (MATCH RULE)', note: 'Burnt-out vehicle wrecks are no longer game objects with their own physics and timers; they are only drawn. Changes the game slightly; the host\'s setting is used in online games and replays.' },
             { key: 'lazyStates', def: true, label: 'BUILD UNIT AI STATES WHEN FIRST USED', note: 'A new unit sets up each of its AI behaviours (move, attack, guard, dock and so on) the first time it needs it, instead of all of them when it is created. Same game; faster unit creation.' },
             { key: 'lazyCaption', def: false, label: 'MAKE BUILD-PROGRESS TEXT WHEN NEEDED', note: 'The percent-built text over a building is set up the first time it is shown, not for every new unit. Same game.' },
@@ -2109,6 +2133,20 @@
           if (errStr.includes('unwind') || errStr === 'unwind') {
             return; // Ignore Asyncify control flow unwinds
           }
+          // A wasm trap may be a job-system worker dying in a kernel (multithreaded build). The game thread's
+          // watchdog (GxJobs.cpp) then finishes that work itself within ~1 s and sets gxJobsRecoveredAt: no
+          // overlay in that case. Anything else still gets the overlay, 2 s later.
+          if (errStr.includes('RuntimeError') && window.crossOriginIsolated === true) {
+            const t = Date.now();
+            setTimeout(function () {
+              if ((window.gxJobsRecoveredAt || 0) >= t) {
+                console.warn('[GeneralsX] a job-system worker failed; the game thread took over its work');
+                return;
+              }
+              window.GeneralsX.showError(errStr);
+            }, 2000);
+            return;
+          }
           window.GeneralsX.showError(errStr);
         });
 
@@ -2191,13 +2229,13 @@
           (function () {
             var cats = [
               { name: 'MANAGER PATTERN', note: 'Unit data kept in one store, and each game system run as one pass over all its units, in unit order.',
-                keys: ['positionInStore', 'hotInStore', 'geomColumns', 'recruitIndex', 'aiWorldIndex', 'playerKindCounts', 'circleReuse', 'aiScripts', 'preloadAssets', 'destroyVec', 'healVec', 'rappelVec', 'spawnVec', 'productionVec', 'clientHulks', 'snapshot', 'pairJobs', 'physJobs', 'laserPool', 'clientDebris', 'updatePasses', 'moveAfterTick', 'physBulk', 'physSimd', 'storePairs', 'collideSimd', 'scanManager', 'rowKernels', 'simdSearch', 'fogStamps', 'fogKeep', 'weaponPass', 'weaponSkip', 'damageQueue', 'animStoreList', 'disabledList', 'dataBehaviors', 'weaponReload', 'splashSimd', 'damageTable', 'splashIlp', 'iterReuse', 'commandSetMap', 'multiSelectEarlyOut', 'beaconCount', 'selectTypeOnePass', 'tmplIndex', 'assistList', 'buildMoreIndex', 'eventIndex', 'splashFlat', 'bonusRows', 'chooseRows', 'fireBoneCache', 'fireFXQueue', 'robjPool', 'missileRows', 'simdPairs', 'simdBody', 'snapPatch', 'preloadAnims', 'lazyStates', 'lazyCaption'] },
+                keys: ['positionInStore', 'hotInStore', 'geomColumns', 'recruitIndex', 'aiWorldIndex', 'playerKindCounts', 'circleReuse', 'aiScripts', 'preloadAssets', 'laserPool', 'clientDebris', 'updatePasses', 'moveAfterTick', 'physBulk', 'physSimd', 'storePairs', 'collideSimd', 'scanManager', 'rowKernels', 'simdSearch', 'fogStamps', 'fogKeep', 'weaponPass', 'weaponSkip', 'damageQueue', 'animStoreList', 'disabledList', 'dataBehaviors', 'weaponReload', 'splashSimd', 'damageTable', 'splashIlp', 'iterReuse', 'commandSetMap', 'multiSelectEarlyOut', 'beaconCount', 'selectTypeOnePass', 'tmplIndex', 'assistList', 'buildMoreIndex', 'eventIndex', 'splashFlat', 'bonusRows', 'chooseRows', 'fireBoneCache', 'fireFXQueue', 'robjPool', 'missileRows', 'simdPairs', 'simdBody', 'snapPatch', 'preloadAnims', 'lazyStates', 'lazyCaption', 'ddiWheel', 'histRing', 'nameIds', 'effectRows', 'snapshot', 'destroyVec', 'healVec', 'rappelVec', 'spawnVec', 'productionVec', 'clientHulks', 'pairJobs', 'physJobs'] },
               { name: 'ROUTE PLANNING', note: 'How units find their way: shared route maps, route reuse and how much planning each frame does.',
-                keys: ['flowFields', 'lazyFields', 'gpuFlowFields', 'flowCover', 'coarseStart', 'groupRoute', 'routeQueue', 'routeCache', 'routeRefine', 'sharedRoutes', 'routeBudget', 'ignoreUnitsInPaths', 'openHeap', 'cellBits', 'cpopSegments', 'cpopSimd', 'locoSimd', 'orderQueue', 'pathTail', 'nodePool', 'failCache', 'searchKernel', 'lineKernel', 'passKernel', 'physKernel', 'drawSync', 'locoKernel', 'xfSame', 'triggerMask', 'xfNoColumns'] },
+                keys: ['flowFields', 'lazyFields', 'gpuFlowFields', 'flowCover', 'coarseStart', 'groupRoute', 'routeQueue', 'routeCache', 'routeRefine', 'sharedRoutes', 'routeBudget', 'ignoreUnitsInPaths', 'openHeap', 'cellBits', 'cpopSegments', 'cpopSimd', 'locoSimd', 'orderQueue', 'pathTail', 'nodePool', 'failCache', 'searchKernel', 'lineKernel', 'passKernel', 'physKernel', 'drawSync', 'locoKernel', 'xfSame', 'triggerMask', 'xfNoColumns', 'routeRing', 'pathScratch', 'moveJobs'] },
               { name: 'COMPUTATION', note: 'Cheaper game logic: searches, collisions, physics and bookkeeping.',
                 keys: ['enemySearchSkip', 'searchSlotSkip', 'denseCellMask', 'searchCache', 'laserFilters', 'lazyScans', 'collisionOrder', 'contactTable', 'contactArray', 'leanPairs', 'pairPlace', 'pairOffer', 'cellReuse', 'crushFirst', 'collideList', 'collideStagger', 'collideStagger3', 'physReuse', 'allyTable', 'sleepyKeys', 'fastDestroy', 'uiScanCache', 'fastInvSqrt'] },
               { name: 'MULTI-THREADING', note: 'Work moved to a second processor core. Multi-threaded build only.',
-                keys: ['boneWorker', 'boneAhead', 'particleWorker'] },
+                keys: ['boneWorker', 'boneAhead', 'particleWorker', 'fmaDraw', 'jobReload', 'jobWeaponStatus', 'splashSnap'] },
               { name: 'DRAWING', note: 'Fewer and cheaper draw calls, and work skipped that the screen would not show.',
                 keys: ['webgpu', 'multiDraw', 'multiLights', 'uiMerge', 'sortMaterials', 'groundCache', 'panCache', 'shroudFold', 'terrainCull', 'unitBatching', 'gpuSkinning', 'uiBatching', 'sortBatching', 'reuseLayouts', 'fastShaders', 'skipCompare', 'skipSameUploads', 'freeTextureCopies', 'boneCache', 'lightCache', 'clipSkip', 'animStagger', 'particleStagger', 'bilinear', 'mediump', 'desync'] },
               { name: 'LOADING, SOUND AND MEMORY', note: 'Files, shaders and sounds prepared ahead or in the background.',
@@ -2336,15 +2374,37 @@
         var st = (window.GeneralsX && window.GeneralsX.settings) || {};
         // The multithreaded build needs SharedArrayBuffer, i.e. a cross-origin isolated page.
         var mt = st.multithread !== false && window.crossOriginIsolated === true;
-        var load = function (url, fallback) {
+        // load(url, then...): on a load error, the next copy in the list (mt/rs/ -> mt/ -> normal)
+        var load = function (url) {
+          var rest = Array.prototype.slice.call(arguments, 1);
           var s = document.createElement('script');
           s.async = true;
           s.src = url;
-          if (fallback) s.onerror = function () { window.gxMultithread = false; load(fallback); };
+          if (rest.length) s.onerror = function () {
+            if (rest[0].indexOf('rs/') < 0) window.gxRelaxedSimd = false;
+            console.log('GXFMA load failed: ' + url + ', trying ' + rest[0]);
+            if (rest[0].indexOf('mt/') !== 0) window.gxMultithread = false;
+            load.apply(null, rest);
+          };
           document.body.appendChild(s);
         };
         window.gxMultithread = mt;
-        if (mt) load('mt/' + src, src); else load(src);
+        // fmaDraw (gxfmadraw.h): the relaxed-SIMD copy (rs/, mt/rs/) when the setting is on and the browser
+        // validates a tiny module using f32x4.relaxed_madd (0xfd 0x85 0x02); otherwise, or if it fails to load,
+        // the normal copy.
+        var rs = false;
+        try {
+          var o = (window.GeneralsX && window.GeneralsX.opt) || {};
+          rs = o.fmaDraw === true && typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array([
+            0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 19, 1, 17, 0,
+            65, 0, 253, 15, 65, 0, 253, 15, 65, 0, 253, 15, 253, 133, 2, 11]));
+        } catch (e) { rs = false; }
+        window.gxRelaxedSimd = rs;
+        console.log('GXFMA copy: ' + (rs ? 'relaxed' : 'normal') + (mt ? ' mt' : ' st'));
+        if (mt && rs) load('mt/rs/' + src, 'mt/' + src, src);
+        else if (mt) load('mt/' + src, src);
+        else if (rs) load('rs/' + src, src);
+        else load(src);
       })();
     </script>
   </body>

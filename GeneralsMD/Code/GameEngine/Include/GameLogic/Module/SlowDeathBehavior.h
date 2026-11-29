@@ -177,6 +177,8 @@ private:
 	static void gxKernelSimd( UpdateModulePtr *mods, Int begin, Int end, UnsignedInt now );
 	UpdateSleepTime gxApplyStep( UnsignedInt due );
 	static void gxKernel( UpdateModulePtr *mods, Int begin, Int end );
+	static void gxKernelRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: the job body (own rows only, no verify)
+	static void gxKernelSimdRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: kernelSimd's job body
 	static void gxApply( UpdateModulePtr *mods, Int count );
 
 	GxRow<struct GxSlowDeathBehaviorRow> m_gxSlowDeathBehaviorRow;	///< web port (round 5): this unit's row in TheGxSlowDeathBehaviors
@@ -186,7 +188,8 @@ private:
 
 // Web port (round 5, units are pure data): SlowDeathBehavior's per-unit state, one row per unit in TheGxSlowDeathBehaviors;
 // the module is a facade over its row (members read and write it through macros in its .cpp).
-struct GxSlowDeathBehaviorRow
+// phase 11: kernels write this row from worker threads; 64-byte aligned so two rows never share a cache line
+struct alignas(64) GxSlowDeathBehaviorRow
 {
 	UnsignedInt sinkFrame;
 	UnsignedInt midpointFrame;

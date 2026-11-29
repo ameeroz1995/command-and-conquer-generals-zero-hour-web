@@ -21,6 +21,7 @@
 #include "GameLogic/Armor.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GxMissileRows.h"
+#include "GameLogic/GxEffectRows.h"
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
@@ -379,7 +380,15 @@ void stepRow(Row &r, UnsignedInt now)
 		if (proxy)
 		{
 			ObjectID flare = proxy->calculateCountermeasureToDivertTo(*victim);
-			if (Object *f = flare != INVALID_ID ? TheGameLogic->findObjectByID(flare) : nullptr)
+			Coord3D flarePos;
+			if (flare != INVALID_ID && gxEffectFlareFind(flare, &flarePos))
+			{	// effectRows: a flare row, followed by position every tick (below)
+				r.goalPos = flarePos;
+				r.originalTargetPos = flarePos;
+				r.tracking = true;
+				r.victimID = flare;
+			}
+			else if (Object *f = flare != INVALID_ID ? TheGameLogic->findObjectByID(flare) : nullptr)
 			{
 				r.goalPos = *f->getPosition();
 				r.originalTargetPos = r.goalPos;
@@ -397,6 +406,8 @@ void stepRow(Row &r, UnsignedInt now)
 	Object *goalObj = r.tracking ? TheGameLogic->findObjectByID(r.victimID) : nullptr;
 	if (goalObj)
 		r.goalPos = *goalObj->getPosition();
+	else if (r.tracking && gxEffectIsFlareKey(r.victimID) && gxEffectFlareFind(r.victimID, &r.goalPos))
+		;	// effectRows: chasing a flare row
 	else if (r.tracking && r.state >= ATTACK_NOTURN)
 	{
 		endRow(r);	// airborneTargetGone: kill self, no detonation

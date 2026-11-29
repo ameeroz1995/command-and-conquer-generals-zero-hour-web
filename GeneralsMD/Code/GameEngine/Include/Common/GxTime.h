@@ -85,9 +85,18 @@ struct GxTimeState
 extern unsigned long long g_gxAllocs;	// GameMemory.cpp: every pool block and large block handed out
 inline GxTimeState &gxTime() { static GxTimeState s; return s; }
 inline bool gxTimingOn() { return (GLES3_Page_Switches4() & 65536) != 0; }
-inline void gxCount(GxCountId id, unsigned long long k = 1) { if (gxTimingOn()) gxTime().n[id] += k; }
+/// phase 11 (paths): a kernel chunk's own counters, one 64-byte aligned block per chunk. While a chunk runs, its
+/// thread's g_gxCountSink points at it and gxCount adds there (no shared counter written inside a kernel); the
+/// caller adds the chunks into gxTime() after the join (GxPathsKernels.h GxPkSinks).
+struct alignas(64) GxCountSink { unsigned long long n[GXC_COUNT]; };
+extern thread_local GxCountSink *g_gxCountSink;	// GameMemory.cpp
+inline void gxCount(GxCountId id, unsigned long long k = 1) { if (gxTimingOn()) { if (g_gxCountSink) g_gxCountSink->n[id] += k; else gxTime().n[id] += k; } }
 /// game allocator: counts a heap block taken inside a route search (GXT_PATHFIND scope)
 inline void gxCountPathAlloc(GxCountId id) { if (gxTimingOn() && gxTime().depth[GXT_PATHFIND] > 0) gxTime().n[id]++; }
+/// paths phase 12 arena (measuring only): the innermost marked function inside a route search; GameMemory.cpp
+/// tallies route-search blocks by it ("GXPATHSITE", printed with GXPATHPOOL)
+extern thread_local const char *g_gxPathSite;
+struct GxPathSite { const char *prev; explicit GxPathSite(const char *n) : prev(g_gxPathSite) { g_gxPathSite = n; } ~GxPathSite() { g_gxPathSite = prev; } };
 
 struct GxTimeScope
 {
@@ -238,7 +247,7 @@ inline void gxTimePrint(const char *tag)
 	for (int i = GXT_SEARCH; i < GXT_TIME_COUNT; ++i) k += snprintf(buf + k, sizeof(buf) - k, " %sAllocs %.1f/tick;", tn[i], (double)s.allocs[i] / s.ticks);
 	snprintf(buf + k, sizeof(buf) - k, " frames %d, p99 %.1f ms, over 100 ms %d", (int)f.size(), p99, over100);
 	printf("%s\n", buf);
-	if (gxCostOn() && strcmp(tag, "GXTIME") != 0) { gxCostPrint("GXMOD", s.mod, s.ticks, 60); gxCostPrint("GXSPAWN", s.spawn, s.ticks, 60); gxCostPrint("GXCOND", s.cond, s.ticks, 60); }
+	if (gxCostOn() && strcmp(tag, "GXTIME") != 0) { gxCostPrint("GXMOD", s.mod, s.ticks, 60); gxCostPrint("GXSPAWN", s.spawn, s.ticks, 60); gxCostPrint("GXCOND", s.cond, s.ticks, 60); extern void gxSearchCostPrint(unsigned long long ticks); gxSearchCostPrint(s.ticks); }
 	if (tag[0] == 'G' && tag[6] == 'E' && !s.states.empty())	// GXTIMEEND: ai's state cost table, top 30 by self time
 	{
 		std::vector<GxTimeState::Named> v = s.states;

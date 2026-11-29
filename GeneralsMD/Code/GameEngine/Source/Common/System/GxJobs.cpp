@@ -22,7 +22,7 @@
 #endif
 #ifdef __EMSCRIPTEN_PTHREADS__
 #include <emscripten/threading.h>
-#include <thread>
+#include <pthread.h>
 #endif
 #include "Common/GxUnitStore.h"	// GLES3_Page_Switches9 (stub on non-web builds)
 
@@ -54,6 +54,17 @@ static GxJobStat s_stat[GX_JOB_MAX_WORKERS + 1];
 static int s_workers = 0;		// started
 static bool s_warmed = false;
 
+// per-chunk state for the watchdog: 0 = free, 1 = claimed, 2 = done (grown on the caller, never shrunk)
+static std::atomic<unsigned char> *s_state = nullptr;
+static int s_stateCap = 0;
+// what each thread is running (for the stall warning): kernel and chunk, -1 = none
+struct alignas(GX_CACHE_LINE) GxJobNow { std::atomic<GxJobKernel> kernel{nullptr}; std::atomic<int> chunk{-1}; };
+static GxJobNow s_now[GX_JOB_MAX_WORKERS + 1];
+static bool s_dead = false;	// a dispatch stalled: workers are no longer used (serial from then on)
+static thread_local bool t_gxJobWorker = false;	// this thread is one of the workers
+static int s_crashTest = 0;	// setting jobCrashTest: a worker traps once in a self-test chunk
+enum { GX_JOB_STALL_MS = 1000 };	// a join waiting this long means a worker died or hangs
+
 static unsigned long long s_calls = 0;
 static double s_dispatchMs = 0.0, s_dispatchMax = 0.0;	// self-test empty-kernel dispatches only
 static unsigned long long s_testCalls = 0, s_testMismatch = 0;
@@ -61,18 +72,25 @@ static unsigned long long s_testCalls = 0, s_testMismatch = 0;
 static inline void runChunks(int self)
 {
 	const int chunks = s_chunks;
+	const GxJobKernel k = s_kernel;
 	for (int c; (c = s_next.fetch_add(1)) < chunks;)
 	{
 		const int b = c * s_chunk;
 		int e = b + s_chunk;
 		if (e > s_count) e = s_count;
-		s_kernel(s_ctx, b, e, c);
+		s_state[c].store(1);
+		s_now[self].kernel.store(k, std::memory_order_relaxed);
+		s_now[self].chunk.store(c, std::memory_order_relaxed);
+		k(s_ctx, b, e, c);
+		s_now[self].chunk.store(-1, std::memory_order_relaxed);
+		s_state[c].store(2);
 		++s_stat[self].chunks;
 		s_done.fetch_add(1);
 	}
 }
 
 #ifdef __EMSCRIPTEN_PTHREADS__
+static void *workerMain(void *arg);
 static void workerLoop(int self)
 {
 	uint32_t seen = s_gen.load();
@@ -114,6 +132,7 @@ static void workerLoop(int self)
 		++s_stat[self].wakes;
 	}
 }
+static void *workerMain(void *arg) { t_gxJobWorker = true; workerLoop((int)(intptr_t)arg); return nullptr; }
 #endif
 
 void gxJobsWarm()
@@ -123,20 +142,77 @@ void gxJobsWarm()
 #ifdef __EMSCRIPTEN_PTHREADS__
 	int want = EM_ASM_INT({
 		var st = (typeof window !== 'undefined' && window.GeneralsX && window.GeneralsX.settings) || {};	// numbers live in settings, not opt
-		var n = Number(st.jobWorkers || 0);
-		if (n > 0) return n | 0;
-		var hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
-		return Math.max(1, Math.min(3, ((hc / 2) | 0) - 1));
+		var n = Number(st.jobWorkers || 0) | 0;
+		if (n <= 0)
+		{
+			var hc = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
+			n = Math.max(1, Math.min(3, ((hc / 2) | 0) - 1));
+		}
+		return Number(st.jobCrashTest || 0) > 0 ? -n : n;	// negative: crash test on
 	});
+	if (want < 0)
+	{
+		s_crashTest = 1;
+		want = -want;
+	}
 	if (want > GX_JOB_MAX_WORKERS) want = GX_JOB_MAX_WORKERS;
+	// pthreads with a 1 MB stack (std::thread gets emscripten's 64 KB default, too small for a big kernel)
+	int started = 0;
 	for (int i = 0; i < want; ++i)
-		std::thread(workerLoop, i + 1).detach();
+	{
+		pthread_attr_t a;
+		pthread_attr_init(&a);
+		pthread_attr_setstacksize(&a, 1024 * 1024);
+		pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+		pthread_t t;
+		if (pthread_create(&t, &a, workerMain, (void *)(intptr_t)(started + 1)) == 0)
+			++started;
+		pthread_attr_destroy(&a);
+	}
+	want = started;
 	s_workers = want;
 	printf("GXJOBS started %d workers\n", want);
 #endif
 }
 
-int gxJobWorkers() { return gxJobSystemOn() ? s_workers : 0; }
+int gxJobWorkers() { return gxJobSystemOn() && !s_dead ? s_workers : 0; }
+
+// the watchdog: a join that waited GX_JOB_STALL_MS. Names what was running, finishes every chunk not marked done on
+// this thread (a claimed one runs again: kernels must be re-runnable per chunk, see GxJobs.h) and stops using the
+// workers for the rest of the session. The game goes on; with a crashed worker its results are the serial ones.
+static void gxJobsTellPage()
+{
+#ifdef __EMSCRIPTEN__
+	EM_ASM({ if (typeof window !== 'undefined') window.gxJobsRecoveredAt = Date.now(); });	// web_shell: no Engine fault overlay for this
+#endif
+}
+
+static void gxJobStall(GxJobKernel kernel, void *ctx, int count, int chunk, int chunks)
+{
+	s_dead = true;
+	gxJobsTellPage();
+	int claimed = 0, freeN = 0;
+	for (int c = 0; c < chunks; ++c)
+	{
+		const unsigned char st = s_state[c].load();
+		claimed += st == 1;
+		freeN += st == 0;
+	}
+	printf("GXJOBS WARNING: dispatch stalled %d ms (kernel %p, %d chunks of %d rows: done %d, claimed not done %d, free %d); "
+		"workers off for the rest of the session, the game thread finishes the job\n",
+		(int)GX_JOB_STALL_MS, (void *)kernel, chunks, chunk, s_done.load(), claimed, freeN);
+	for (int w = 1; w <= s_workers && w <= GX_JOB_MAX_WORKERS; ++w)
+		if (s_now[w].chunk.load() >= 0)
+			printf("GXJOBS WARNING: worker %d was in chunk %d of kernel %p\n", w, s_now[w].chunk.load(), (void *)s_now[w].kernel.load());
+	s_next.store(chunks);	// nobody claims more
+	for (int c = 0; c < chunks; ++c)
+		if (s_state[c].load() != 2)
+		{
+			const int b = c * chunk;
+			kernel(ctx, b, b + chunk < count ? b + chunk : count, c);
+			s_state[c].store(2);
+		}
+}
 
 void gxParallelFor(GxJobKernel kernel, void *ctx, int count, int chunk)
 {
@@ -144,7 +220,7 @@ void gxParallelFor(GxJobKernel kernel, void *ctx, int count, int chunk)
 	if (chunk <= 0) chunk = GX_JOB_CHUNK;
 	++s_calls;
 	const int chunks = gxJobChunks(count, chunk);
-	if (chunks == 1 || !gxJobSystemOn() || s_workers == 0)
+	if (chunks == 1 || !gxJobSystemOn() || s_workers == 0 || s_dead)
 	{
 		// serial: the same chunks in order on this thread
 		for (int c = 0; c < chunks; ++c)
@@ -155,10 +231,41 @@ void gxParallelFor(GxJobKernel kernel, void *ctx, int count, int chunk)
 		s_stat[0].chunks += chunks;
 		return;
 	}
+	if (chunks > s_stateCap)
+	{
+		// grown before the gen goes odd? no worker reads s_state outside a job, and none is in one now: the last
+		// call's join saw every chunk done and the wait for s_active below has not started; a late worker of the old
+		// job only does fetch_add on s_next (>= its chunks) and never touches s_state
+		int cap = s_stateCap ? s_stateCap : 64;
+		while (cap < chunks) cap *= 2;
+		std::atomic<unsigned char> *ns = new std::atomic<unsigned char>[cap];
+		delete[] s_state;
+		s_state = ns;
+		s_stateCap = cap;
+	}
 	// close the old job: no worker may still be reading the descriptor
 	const uint32_t g = s_gen.load();
 	s_gen.store(g + 1);	// odd: rewriting
-	while (s_active.load() != 0) {}
+	{
+		const double t0 = gxNowMs();
+		for (unsigned i = 0; s_active.load() != 0; ++i)
+			if ((i & 1023) == 1023 && gxNowMs() - t0 > GX_JOB_STALL_MS)
+			{
+				// a worker still inside the last job (it died there): run serially from now on
+				s_dead = true;
+				gxJobsTellPage();
+				s_gen.store(g + 2);
+				printf("GXJOBS WARNING: a worker never left the last job (%d active); workers off for the rest of the session\n", s_active.load());
+				for (int c = 0; c < chunks; ++c)
+				{
+					const int b = c * chunk;
+					kernel(ctx, b, b + chunk < count ? b + chunk : count, c);
+				}
+				return;
+			}
+	}
+	for (int c = 0; c < chunks; ++c)
+		s_state[c].store(0, std::memory_order_relaxed);
 	s_kernel = kernel;
 	s_ctx = ctx;
 	s_count = count;
@@ -172,7 +279,13 @@ void gxParallelFor(GxJobKernel kernel, void *ctx, int count, int chunk)
 		emscripten_futex_wake((volatile void *)&s_gen, INT_MAX);
 #endif
 	runChunks(0);
-	while (s_done.load() != chunks) {}
+	const double t0 = gxNowMs();
+	for (unsigned i = 0; s_done.load() != chunks; ++i)
+		if ((i & 1023) == 1023 && gxNowMs() - t0 > GX_JOB_STALL_MS)
+		{
+			gxJobStall(kernel, ctx, count, chunk, chunks);
+			break;
+		}
 }
 
 // ---- self-test (jobSelfTest, measuring only; touches no game state) --------------------------------------
@@ -189,8 +302,14 @@ void selfTestKernel(void *ctx, int b, int e, int c)
 	SelfTest &t = *static_cast<SelfTest *>(ctx);
 	uint32_t h = 2166136261u;
 	for (int i = b; i < e; ++i) { h ^= t.in[i]; h *= 16777619u; }
-	t.out[c].push_back(h);
-	t.out[c].push_back((uint32_t)b);
+	if (s_crashTest == 1 && t_gxJobWorker)
+	{
+		s_crashTest = 2;
+		__builtin_trap();	// jobCrashTest: this worker dies here, as collide's did
+	}
+	std::vector<uint32_t> &o = t.out.fresh(c);
+	o.push_back(h);
+	o.push_back((uint32_t)b);
 }
 
 void emptyKernel(void *, int, int, int) {}

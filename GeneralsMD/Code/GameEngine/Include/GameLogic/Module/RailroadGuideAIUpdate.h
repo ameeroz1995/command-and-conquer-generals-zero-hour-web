@@ -278,7 +278,7 @@ protected:
 public:
 	// web port (round 5, units are pure data): the per-unit state is a row of GxComponentPool<GxState>;
 	// this module object is the facade (INI, xfer, crc) holding its row handle.
-	struct GxState
+	struct alignas(64) GxState	// phase 11: one row per cache line(s): kernel chunks on two threads never write one line
 	{
 		UnsignedInt gxOpFrame; ///< web port: frame + 1 of the kernel result (0: none)
 		Int gxOp; ///< web port: the kernel result

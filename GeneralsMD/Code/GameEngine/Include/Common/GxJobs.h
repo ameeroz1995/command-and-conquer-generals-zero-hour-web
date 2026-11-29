@@ -5,15 +5,31 @@
 // pthreads (multithreaded build only) spin briefly between calls, then sleep on a futex (Atomics.wait); the
 // calling thread takes chunks too, so a call never waits on a worker that hasn't started yet.
 //
+// Kernel shape: a plain function `void k(void *ctx, int begin, int end, int chunkIndex)` (a capture-less lambda
+// converts to one; it is called through one function pointer, the same table index on every thread). Not allowed:
+// std::function, lambdas with captures, member function pointers, or anything that calls into JS (EM_ASM, printf,
+// emscripten_get_now is fine), the game's memory pools (newInstance / deleteInstance: not thread-safe), or
+// game objects' methods. malloc / new are thread-safe (mimalloc) but slow; prefer buffers sized on the caller.
+// Put everything the kernel needs in a plain struct and pass its address as ctx.
+//
 // Rules for kernels (so a kernel gives the same game on 1 thread or many):
 //  - read inputs from rows / columns only; write no globals and no shared state;
 //  - write results to the chunk's own output bucket (GxChunkOut) or to rows only that chunk owns;
 //  - no memory-pool or heap allocation inside a kernel except into the chunk's bucket (buckets are reused);
 //  - apply the outputs afterwards on the calling thread with GxChunkOut::apply, which walks the chunks in
-//    row order (rows in object-ID order give object-ID order).
+//    row order (rows in object-ID order give object-ID order);
+//  - a chunk must be re-runnable: running it twice gives what running it once gives (start its bucket with
+//    GxChunkOut::fresh, write whole rows). The watchdog below may run a chunk a dead worker had claimed.
+//
+// Watchdog: a join (or the wait for the last job's workers) that takes over 1 s means a worker died (a trap in a
+// kernel on a worker thread kills only that thread) or hangs. The game thread then prints a "GXJOBS WARNING" line
+// naming the kernel and the chunk each worker was in, runs every unfinished chunk itself, and uses no workers for
+// the rest of the session. The game never waits forever on a worker. Workers run with a 1 MB stack.
 //
 // Switches (ninth word): bit 26 jobSystem (on: workers take chunks; off: the caller runs every chunk itself,
 // same results), bit 27 jobSelfTest (measuring only: a synthetic kernel each tick, GXJOBS line at GXTIMEEND).
+// Setting jobCrashTest (number, measuring only): with jobSelfTest, a worker traps once inside a self-test chunk,
+// to show the watchdog keeps the game going.
 // Setting jobWorkers (a number in GeneralsX.settings, not a switch; 0 = auto: min(3, hardwareConcurrency / 2 - 1),
 // at least 1). The timing lanes are pinned to 4 cpus, so auto gives 1 worker there.
 #pragma once
@@ -83,6 +99,8 @@ template <class T> struct GxChunkOut
 		used = chunks;
 	}
 	std::vector<T> &operator[](int chunkIndex) { return buckets[chunkIndex].v; }
+	/// inside a kernel: the chunk's bucket, emptied (keeps a re-run chunk from adding its outputs twice)
+	std::vector<T> &fresh(int chunkIndex) { buckets[chunkIndex].v.clear(); return buckets[chunkIndex].v; }
 	/// after gxParallelFor, on the calling thread: fn(item) for every output, chunk 0 first (row order)
 	template <class F> void apply(F fn)
 	{

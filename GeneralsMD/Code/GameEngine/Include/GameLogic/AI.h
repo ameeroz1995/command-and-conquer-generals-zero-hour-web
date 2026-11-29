@@ -35,6 +35,7 @@
 #include "GameLogic/Damage.h"
 #include "Common/STLTypedefs.h"
 #include "ref_ptr.h"
+#include "Common/GxAiLists.h"
 
 class AIGroup;
 class AttackPriorityInfo;
@@ -1036,7 +1037,14 @@ private:
 
 	void recompute();									///< recompute various group info, such as speed, leader, etc
 
-	ListObjectPtr m_memberList;							///< the list of member Objects
+	GxMemberList m_memberList;							///< the list of member Objects (web port groupVec: a list or a vector with null slots)
+	Bool m_gxPending = false;								///< groupVec: has null slots and is in the compaction list
+public:
+	void gxCompact();											///< groupVec: close up null slots (no walk may be running)
+	void gxNotePending();									///< groupVec: put this group in the compaction list if it has null slots
+	void gxDropPending();									///< groupVec: take it out (destruction)
+	static void gxCompactAll();						///< groupVec: gxCompact every group with null slots (AI::update)
+private:
 	UnsignedInt	m_memberListSize;	 					///< the size of the list of member Objects
 
 	Real m_speed;														///< maximum speed of group (slowest member)

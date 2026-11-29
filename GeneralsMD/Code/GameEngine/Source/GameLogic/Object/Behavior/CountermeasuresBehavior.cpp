@@ -46,6 +46,8 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/GxEffectRows.h"	// web port: match rule effectRows
+#include "GameLogic/Module/PhysicsUpdate.h"
 
 // Web port (round 5, units are pure data): CountermeasuresBehavior's per-unit state is a row of TheGxCountermeasuresBehaviors;
 // GXROW_COUNTERMEASURESBEHAVIOR is this unit's row (the old m_ members), so logic and xfer/CRC order are unchanged.
@@ -164,6 +166,7 @@ ObjectID CountermeasuresBehavior::calculateCountermeasureToDivertTo( const Objec
 
 	Real closestFlareDist = 1e15f;
 	Object *closestFlare = nullptr;
+	ObjectID gxClosestID = INVALID_ID;	// web port: the closest flare's ID (a flare row has no object)
 
 	const int volleySize = data->m_volleySize;
 	int volleyFlaresCounted = 0;
@@ -174,14 +177,19 @@ ObjectID CountermeasuresBehavior::calculateCountermeasureToDivertTo( const Objec
 	//stop iterating after we've reached size of a single volley.
 	while( it != GXROW_COUNTERMEASURESBEHAVIOR.counterMeasures.rend() && volleyFlaresCounted < volleySize )
 	{
+		const ObjectID flareID = *it;
 		Object *obj = TheGameLogic->findObjectByID( *it++ );
-		if( obj )
+		Coord3D gxFlarePos;
+		const Bool gxRowFlare = !obj && gxEffectFlareFind( flareID, &gxFlarePos );	// web port: effectRows
+		if( obj || gxRowFlare )
 		{
-			Real weaponToFlareDist = ThePartitionManager->getDistanceSquared( obj, getObject(), FROM_CENTER_2D );
+			Real weaponToFlareDist = obj ? ThePartitionManager->getDistanceSquared( obj, getObject(), FROM_CENTER_2D )
+				: sqr( gxFlarePos.x - getObject()->getPosition()->x ) + sqr( gxFlarePos.y - getObject()->getPosition()->y );
 			if( weaponToFlareDist < closestFlareDist )
 			{
 				closestFlareDist = weaponToFlareDist;
 				closestFlare = obj;
+				gxClosestID = flareID;
 			}
 #if RETAIL_COMPATIBLE_CRC
 			// TheSuperHackers @info Original EA code did not work as intended and stopped on the first retrieved flare
@@ -193,11 +201,7 @@ ObjectID CountermeasuresBehavior::calculateCountermeasureToDivertTo( const Objec
 		}
 	}
 
-	if( closestFlare )
-	{
-		return closestFlare->getID();
-	}
-	return INVALID_ID;
+	return gxClosestID;	// closestFlare's ID, or a flare row's
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -228,7 +232,7 @@ UpdateSleepTime CountermeasuresBehavior::update()
 	for (CountermeasuresVec::iterator it = GXROW_COUNTERMEASURESBEHAVIOR.counterMeasures.begin(); it != GXROW_COUNTERMEASURESBEHAVIOR.counterMeasures.end(); /*nothing*/ )
 	{
 		Object *obj = TheGameLogic->findObjectByID( *it );
-		if( !obj )
+		if( !obj && !gxEffectFlareFind( *it, nullptr ) )	// web port: a live flare row stays
 		{
 			it = GXROW_COUNTERMEASURESBEHAVIOR.counterMeasures.erase( it );
 			GXROW_COUNTERMEASURESBEHAVIOR.activeCountermeasures--;
@@ -344,6 +348,29 @@ void CountermeasuresBehavior::launchVolley()
 		vel.scale( velocity * data->m_volleyVelocityFactor );
 
 		const ThingTemplate *thing = TheThingFactory->findTemplate( data->m_flareTemplateName );
+		// web port, match rule effectRows: the flare is a row (the aircraft's velocity plus the launch push over
+		// the flare's mass, as transferVelocityTo + applyMotiveForce give the object on its first physics step)
+		if( thing && gxEffectRowsOn() && gxEffectFlareEligible( thing ) )
+		{
+			Coord3D v = *physics->getVelocity();
+			const PhysicsBehaviorModuleData *pd = nullptr;
+			const ModuleInfo &mi = thing->getBehaviorModuleInfo();
+			for( Int m = 0; m < mi.getCount(); ++m )
+				if( mi.getNthName( m ) == "PhysicsBehavior" )
+					pd = (const PhysicsBehaviorModuleData *)mi.getNthData( m );
+			const Real mass = pd && pd->m_mass > 0.0f ? pd->m_mass : 1.0f;
+			v.x += vel.x / mass;
+			v.y += vel.y / mass;
+			v.z += vel.z / mass;
+			const ObjectID flareID = gxEffectFlareSpawn( thing, obj->getControllingPlayer()->getDefaultTeam(), *obj->getPosition(), obj->getOrientation(), v );
+			if( flareID != INVALID_ID )
+			{
+				GXROW_COUNTERMEASURESBEHAVIOR.activeCountermeasures++;
+				GXROW_COUNTERMEASURESBEHAVIOR.availableCountermeasures--;
+				GXROW_COUNTERMEASURESBEHAVIOR.counterMeasures.push_back( flareID );
+				continue;
+			}
+		}
 		if( thing )
 		{
 			Object *flare = TheThingFactory->newObject( thing, obj->getControllingPlayer()->getDefaultTeam() );

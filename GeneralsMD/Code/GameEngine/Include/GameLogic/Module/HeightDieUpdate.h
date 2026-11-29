@@ -81,7 +81,7 @@ protected:
 
 
 	// Round 5: the per-unit state, one row per module (GxComponentPool<Row>, Common/GxComponentPool.h)
-	struct Row
+	struct alignas(64) Row	// one cache line per row: kernel chunks write disjoint lines (phase 11 groundwork)
 	{
 		Bool m_hasDied;							///< TRUE once we have triggered death
 		Bool m_particlesDestroyed;	///< TRUE once we destroy attached systems (so we do it only once)

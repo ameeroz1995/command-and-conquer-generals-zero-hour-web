@@ -57,6 +57,7 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/Weapon.h"
+#include "Common/GxAiJobs.h"
 
 // Web port (round 5, units are pure data): OpenContain's per-unit state is a row of TheGxOpenContains;
 // GXROW_OPENCONTAIN is this unit's row (the old m_ members), so logic and xfer/CRC order are unchanged.
@@ -239,14 +240,17 @@ void OpenContain::gxApplyStep( UnsignedInt due )
 		pruneDeadWanters();
 }
 
-// Phase 11 groundwork (collide): reads each container's own row (doorCloseCountdown) and the frame number;
-// writes that row's playerEnteredMask, doorCloseCountdown, gxDue, gxKernelFrame only. Worker-safe over disjoint
-// module ranges. The apply step (model condition, pruneDeadWanters) is update(), on main in the units' turns.
-// False sharing: rows live in GxComponentPool<GxOpenContainRow> by pool slot, not in pass order, so only rows
-// at the edge of two threads' ranges can share a cache line (rows are larger than a line).
+// kernel over [begin, end) (phase 11 job-safe), every container kind:
+//   reads: the frame, the containKernelsOff / updatePasses match rules, each module's row (doorCloseCountdown);
+//   writes: its own row only (playerEnteredMask, doorCloseCountdown, gxDue, gxKernelFrame).
+// apply: gxApplyStep in the module's own update (model condition, pruning wanters), main thread.
 void OpenContain::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	if (!GameLogic::gxKernelSwitch(GXRULE_CONTAIN_KERNELS_OFF)) return;	// match rule containKernelsOff
+	gxAiRun<UpdateModulePtr, &OpenContain::gxKernelRange>(GXAJ_CONTAIN, mods, begin, end);	// jobContain (tenth word bit 18)
+}
+void OpenContain::gxKernelRange( UpdateModulePtr *mods, Int begin, Int end )
+{
 	const UnsignedInt now = TheGameLogic->getFrame();	// read only: fixed for the frame
 	for (Int k = begin; k < end; ++k)
 	{

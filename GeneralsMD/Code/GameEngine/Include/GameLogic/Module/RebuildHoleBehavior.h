@@ -112,6 +112,7 @@ protected:
 	void newWorkerRespawnProcess( Object *existingWorker );		///< start the worker respawn process (again if existingWorker is non nullptr)
 
 	static void gxKernel( UpdateModulePtr *mods, Int begin, Int end );	///< round 5 addendum: steps the worker wait counter
+	static void gxKernelRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: the job body (own rows only)
 
 	GxRow<struct GxRebuildHoleBehaviorRow> m_gxRebuildHoleBehaviorRow;	///< web port (round 5): this unit's row in TheGxRebuildHoleBehaviors
 	friend struct GxRebuildHoleBehaviorRow;
@@ -121,7 +122,8 @@ protected:
 
 // Web port (round 5, units are pure data): RebuildHoleBehavior's per-unit state, one row per unit in TheGxRebuildHoleBehaviors;
 // the module is a facade over its row (members read and write it through macros in its .cpp).
-struct GxRebuildHoleBehaviorRow
+// phase 11: kernels write this row from worker threads; 64-byte aligned so two rows never share a cache line
+struct alignas(64) GxRebuildHoleBehaviorRow
 {
 	ObjectID workerID;
 	ObjectID reconstructingID;

@@ -176,6 +176,7 @@ public:
 	void friend_onSuccess( StateID toStateID );	///< define which state to move to after successful completion
 	void friend_onFailure( StateID toStateID );	///< define which state to move to after failure
 	void friend_onCondition( StateTransFuncPtr test, StateID toStateID, void* userData, const char* description = nullptr );	///< define when to change state
+	void friend_setConditions( const StateConditionInfo *conditions );	///< web port (aiInline): point at defineState's static table instead of copying it
 	StateReturnType friend_checkForTransitions( StateReturnType status );	///< given a return code, handle state transitions
 	StateReturnType friend_checkForSleepTransitions( StateReturnType status );	///< given a return code, handle state transitions
 
@@ -232,6 +233,7 @@ struct GxStateRow
 	StateID successStateID;
 	StateID failureStateID;
 	std::vector<State::TransitionInfo> transitions;
+	const StateConditionInfo *gxConds = nullptr;	///< web port (aiInline, ninth word bit 22): the static, null-terminated condition table, used in place of transitions
 	StateMachine* machine;
 	AsciiString name;
 };

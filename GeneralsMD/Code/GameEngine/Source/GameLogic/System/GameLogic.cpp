@@ -414,6 +414,7 @@ void GameLogic::reset()
 	m_gxDisabledListValid = false;
 	++m_gxListEpoch;	// #11
 	{ extern void gxMissileRowsReset(); gxMissileRowsReset(); }	// missileRows: rows and their stand-ins go with the game
+	{ extern void gxEffectRowsReset(); gxEffectRowsReset(); }	// effectRows: the same for fields and flares
 
 	m_pauseFrame = 0;
 	m_gamePaused = FALSE;
@@ -4652,6 +4653,7 @@ void GameLogic::update()
 	// match rule missileRows (combat): every missile row flies one tick (GxMissileRows.cpp); nothing to do
 	// while the rule is off (no rows)
 	{ extern void gxMissileRowsPass(); gxMissileRowsPass(); }
+	{ extern void gxEffectRowsPass(); gxEffectRowsPass(); }	// effectRows: fields fire, flares fly
 	// match rule damageQueue (combat): the tick's weapon damage applied in victim-ID order. Called
 	// unguarded: the queue is empty when the rule is off.
 	{ extern void gxApplyDamageQueue(); gxApplyDamageQueue(); }
