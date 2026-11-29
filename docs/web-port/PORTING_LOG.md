@@ -5450,3 +5450,17 @@ Level within noise. batchScan on is timed once query's pass lands.
   24.8/29.1/20.5 vs off 24.2/28.8/22.2: on faster overall (-6.9 ms summed over the six phases).
 - Defaults: physJobs ON (rides on physSimd / physBulk, both off by default), pairJobs OFF. The earlier "hang" was the
   destructor bug fixed in 48c38be, not the job switches.
+
+## Phase 13 D step 1: laserPool (tenth word bit 3) ON (2026-11-29, collide; client only, same game)
+- Creation split first (soa-52 moduleCost GXSPAWNPH, battle to frame 1200, 9098 creations): per creation the Object
+  takes 55.9 us / 43.6 allocs, its drawable 346.1 us / 29.1 allocs, onCreate + register + init 13.5 us / 2.6 allocs:
+  the drawable is ~6x the object, so D covers the drawable first (main).
+- laserPool: a destroyed W3DLaserDraw keeps its SegmentedLineClass array and texture reference per module data
+  (up to 64 sets); the next beam of that module data re-runs the constructor's setters on them, adds them to the
+  scene, hides them and calls Reset_Line() (the scroll state of a new line).
+- soa-53 gates with it on: referee, collide-hulks, merge8-ai7 (36004, mt) match. bench_visual on collide-hulks at
+  frames 3000-15000: off vs on 0.06 / 0.20 / 0.60 / 0.64 / 0.62 % pixels differ, off vs off 0 / 0.22 / 0.66 / 0.76 /
+  1.03 % (particle timing noise; the frame-3000 diff is a cluster of particle puffs, no beam line).
+- moduleCost (same run, A off / B on): ECMDisableStream 69.6 -> 64.7 us and 27.0 -> 21.2 allocs per creation,
+  AvengerLaserBeam 73.8 -> 66.1 us and 28.1 -> 21.3 allocs. Battle pairs (draw:false): work ms 30.3/46.2/22.9 ->
+  29.9/45.8/22.6 and on 27.9/30.7/20.7 vs off 27.1/30.3/20.4: level.

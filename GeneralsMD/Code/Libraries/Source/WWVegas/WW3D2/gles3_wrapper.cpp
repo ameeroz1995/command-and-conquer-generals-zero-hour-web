@@ -68,7 +68,7 @@ static int g_PageSwitches8 = (int)0x2618B20Du;	// merge9: default-on bits of eve
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches9 = (int)0x07003013u;	// merge9: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches10 = 17;	// tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+static int g_PageSwitches10 = 25;	// tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
 int GLES3_Page_Switches10() { return g_PageSwitches10; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
@@ -527,7 +527,7 @@ void GLES3_Begin_Scene() {
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
                  | (o.pairJobs === true ? 4 : 0)   // bit 2 (collide): with storePairs + collideSimd, the broad phase's pair kernel chunks run on the job system (PartitionManager.cpp; same pairs, same game)
-                 | (o.laserPool === true ? 8 : 0)   // bit 3 (collide): a destroyed beam's line render objects are reused by the next beam of its kind (W3DLaserDraw.cpp; client only, same game)
+                 | (o.laserPool === false ? 0 : 8)   // bit 3 (collide): a destroyed beam's line render objects are reused by the next beam of its kind (W3DLaserDraw.cpp; client only, same game)
                  | (o.physJobs === false ? 0 : 16)   // bit 4 (collide): with physSimd, the physics integration chunks run on the job system (PhysicsUpdate.cpp; same game)
                  | (o.productionVec === true ? 2 : 0)   // bit 1 (collide): a new producer keeps its finished / cancelled production entries for reuse instead of freeing them (ProductionUpdate.cpp; reset to the fresh state, same game)
                  | (o.spawnVec === false ? 0 : 1);   // bit 0 (collide): a new spawner's (Stinger site, drones, slaves) spawn and replacement lists are kept vectors (SpawnBehavior.cpp, GxListOrVec.h; same order, same game)
