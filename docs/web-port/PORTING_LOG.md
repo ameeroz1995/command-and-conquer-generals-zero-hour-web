@@ -5844,3 +5844,12 @@ Level within noise. batchScan on is timed once query's pass lands.
   pass always prepares the flat segments), cpopSimd (4th word bit 18; the scalar flat walk and its verify deleted),
   xfSame (8th word bit 9).
 - Gates on paths-p18b (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks.
+
+## 2026-11-30 — paths, phase 18 batch 3: drawing switches
+- Permanent (1st word unless noted; bits left unused): fastShaders (bit 4), skipSameUploads (bit 5, the texture
+  upload hash in d3d8.h), unitBatching (bit 12), skipCompare (bit 13), gpuSkinning (bit 14), uiBatching (bit 15),
+  sortBatching (bit 16), freeTextureCopies (bit 19), reuseLayouts (bit 24), rowDraw (3rd word bit 13: client debris
+  is always drawn from rows; its drawable path is deleted).
+- Gates on paths-p18c (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks. bench_visual
+  (referee, paths-p18b vs paths-p18c): 54-80 of 1,773,615 pixels differ per shot, two specks in the top strip;
+  nothing moves.

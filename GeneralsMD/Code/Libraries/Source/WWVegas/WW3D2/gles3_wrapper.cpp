@@ -660,7 +660,6 @@ void GLES3_Begin_Scene() {
                  | (o.uiMerge === false ? 0 : 268435456)   // bit 28: consecutive interface pictures with one texture drawn together (render2d.cpp)
                  | (o.lightDrawableUpdate === false ? 0 : 1024)   // bit 10: off-screen units skip their per-frame visual update on 3 frames of 4 when nothing with a visible end is under way (GameClient.cpp, Drawable.cpp; drawing only)
                  | (o.lightSounds === false ? 0 : 2048)   // bit 11: sounds of off-screen units follow them every 6th call; deaths still stop them at once (MilesAudioManager.cpp; sound only)
-                 | (o.rowDraw === false ? 0 : 8192)   // bit 13: debris and projectile rows drawn from pooled models, no per-piece Drawable (GXRowDraw.cpp; drawing only)
                  | (o.rowFade === true ? 16384 : 0)   // bit 14 (off: see-through pieces are drawn one by one, +2.5 ms in strikes): rows (debris, projectiles) fade out through the see-through pass instead of sinking (GXRowDraw.cpp, W3DScene.cpp; drawing only)
                  | (o.rowAlpha === false ? 0 : 32768)   // bit 15: fading rows stay in the batched unit draw, each with its own opacity (WebGPU only; dx8renderer.cpp, gles3_webgpu.cpp, W3DScene.cpp; drawing only)
                  | (o.lightOffscreen === false ? 0 : 33554432)   // bit 25: units and particle systems off screen do less per-frame visual work (W3DView.cpp, ParticleSys.cpp; drawing only)
@@ -695,23 +694,16 @@ void GLES3_Begin_Scene() {
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             var gc = Module.gxGroundCache !== 0 && o.groundCache !== false && !!st && st.antialias === false;
             return (Module.gxShroudFold === 0 || o.shroudFold === false ? 0 : 1) | (Module.gxTerrainCull === 0 || o.terrainCull === false ? 0 : 2)
-                 | (pace ? 4 : 0) | (gc ? 8 : 0) | (o.fastShaders === false ? 0 : 16) | (o.skipSameUploads === false ? 0 : 32)
+                 | (pace ? 4 : 0) | (gc ? 8 : 0)   // bits 4 (fastShaders) and 5 (skipSameUploads): permanent since phase 18, unused
                  | (o.asyncSounds === false ? 0 : 64)
                  // Pan cache (experiment, off unless switched on): bit 7, and in bits 8-11 how many
                  // frames one real ground draw serves while the camera moves (Module.gxPanFrames, 3).
                  | (o.panCache === true ? 128 : 0) | ((Math.max(2, Math.min(8, Module.gxPanFrames | 0 || 3))) << 8)
-                 | (o.unitBatching === false ? 0 : 4096) // bit 12: identical unit parts drawn together (dx8renderer.cpp)
-                 | (o.skipCompare === false ? 0 : 8192) // bit 13: always-changing buffers are sent without comparing (d3d8.h)
-                 | (o.gpuSkinning === false ? 0 : 16384)  // bit 14: skinned meshes animated in the vertex shader (dx8renderer.cpp)
-                 | (o.uiBatching === false ? 0 : 32768)  // bit 15: unit status bars collected into one draw (W3DDisplay.cpp)
-                 | (o.sortBatching === false ? 0 : 65536)  // bit 16: see-through draws with the same state merged (sortingrenderer.cpp)
                  | (o.uiScanCache === false ? 0 : 262144)  // bit 18: the command bar's object searches answered once per logic frame (Player.cpp)
-                 | (o.freeTextureCopies === false ? 0 : 524288)  // bit 19: texture copies the graphics chip already has are dropped (d3d8.h)
                  | (o.fastDestroy === false ? 0 : 1048576)  // bit 20: destroyed objects' updates found from the object (GameLogic.cpp)
                  | (Module.gxVerify === 1 ? 2097152 : 0)  // bit 21: test only: run old and new code side by side and count differences
                  | (o.asyncShaders === false ? 0 : 4194304)  // bit 22: new shaders compile in the background, the general one draws meanwhile
                  | (o.fastInvSqrt === true ? 8388608 : 0)  // bit 23: fast inverse square root (single player only; changes the simulation slightly)
-                 | (o.reuseLayouts === false ? 0 : 16777216)  // bit 24: one vertex layout per buffer setup, re-pointed when the offset changes
                  | (o.gpuFlowFields === true ? 67108864 : 0)  // bit 26: the flow fields are built on the GPU (exact integer relaxation)
                  | (o.ignoreUnitsInPaths === true ? 134217728 : 0)  // bit 27: path planning ignores other units (single player)
                  | (o.enemySearchSkip === false ? 0 : 268435456)  // bit 28: enemy searches skip map squares with no possible enemy (PartitionManager.cpp; same game)
@@ -1272,7 +1264,6 @@ bool GLES3_Set_Shroud_Fold(GLuint tex, const float* d3d_matrix) {
     // freed), refuse, so the engine draws the separate shroud pass instead of no shroud.
     if (tex && GLES3_Free_Program_Slots() < 64) tex = 0;
     if (GXW_On()) tex = 0; // not on WebGPU yet: the engine draws the shroud pass
-    if (!(g_PageSwitches & 16)) tex = 0; // specialised shaders switched off: only they can fold
     g_State.shroud_tex = tex;
     if (!tex) return false;
     if (d3d_matrix) memcpy(g_State.shroud_matrix, d3d_matrix, sizeof(g_State.shroud_matrix));
@@ -1404,16 +1395,16 @@ static void GLES3_Layouts_Clear() {
 // switch, one layout per buffer setup is kept and only re-pointed when the offset changes.
 
 bool GLES3_Bind_Layout(GLuint vbo, GLuint ibo, unsigned int fvf, unsigned int stride, unsigned int base) {
-    const bool reuse = (g_PageSwitches & 16777216) != 0;
-    GLES3_LayoutKey k = { vbo, ibo, fvf, stride, reuse ? 0u : base };
+    // (reuseLayouts, permanent since phase 18: one layout per buffer setup, re-pointed when the offset moves)
+    GLES3_LayoutKey k = { vbo, ibo, fvf, stride, 0u };
     static GLES3_LayoutKey last_key = {};
     static GLuint last_vao = 0;
-    if (last_vao && last_vao == g_BoundVAO && k == last_key && (!reuse || g_LayoutBase[last_vao] == base)) return true; // same layout as the last draw
+    if (last_vao && last_vao == g_BoundVAO && k == last_key && g_LayoutBase[last_vao] == base) return true; // same layout as the last draw
     auto it = g_Layouts.find(k);
     if (it != g_Layouts.end()) {
         Bind_VAO(it->second, ibo);
         last_key = k; last_vao = it->second;
-        if (reuse) {
+        {
             unsigned int& b = g_LayoutBase[it->second];
             if (b != base) {	// same buffers, new offset: the caller re-points the attributes
                 b = base;
@@ -1428,7 +1419,7 @@ bool GLES3_Bind_Layout(GLuint vbo, GLuint ibo, unsigned int fvf, unsigned int st
     GLuint vao = 0;
     glGenVertexArrays(1, &vao);
     g_Layouts.emplace(k, vao);
-    if (reuse) g_LayoutBase[vao] = base;
+    g_LayoutBase[vao] = base;
     Bind_VAO(vao, ~0u);
     last_key = k; last_vao = vao;
     GLES3_Bind_Array_Buffer(vbo);
@@ -2134,7 +2125,7 @@ void GLES3_Draw_Triangles_Instanced(unsigned int prim_type,
 static GLES3_FFKey g_SlotKey[GLES3_PROGRAM_SLOTS]; // the setup of each specialised program slot
 const int* gx_multi_counts = nullptr; const int* gx_multi_offsets = nullptr; unsigned int gx_multi_count = 0;
 const float* gx_multi_matrices = nullptr; const float* gx_multi_uv = nullptr; const float* gx_multi_lights = nullptr;
-bool GLES3_Multi_Draw_Available() { return g_MultiDraw && !GXW_On() && (g_PageSwitches & 16); }
+bool GLES3_Multi_Draw_Available() { return g_MultiDraw && !GXW_On(); }	// (fastShaders, permanent)
 EM_JS(void, gx_js_multi_draw, (const int* counts, const int* offsets, int n), {
   var e = GLctx.gxMD || (GLctx.gxMD = GLctx.getExtension('WEBGL_multi_draw'));
   e.multiDrawElementsWEBGL(0x0004, HEAP32, counts >> 2, 0x1403, HEAP32, offsets >> 2, n);
@@ -2692,7 +2683,6 @@ void GLES3_Precompile_Programs() {
 }
 
 unsigned int GLES3_ShaderManager::Program_Slot(const GLES3_PipelineState& state, unsigned int hash) {
-    if (!(g_PageSwitches & 16)) return hash; // performance switch: the general (interpreting) shaders
     const bool ps = (hash & 32) != 0;
     const int stages = ps ? 0 : (int)((hash >> 6) & 7);
     const bool pre = (hash & 8) != 0;
