@@ -468,10 +468,8 @@ void GLES3_Begin_Scene() {
         double sc = EM_ASM_DOUBLE({ Module.gxFps = $0; Module.gxWorkMs = $1; Module.gxGCHits = $2; Module.gxGCCaptures = $3; Module.gxGCPlain = $4; Module.gxGCSlides = $5; Module.gxGCWhy = $6; return Module.gxRenderScale || 1; }, fps, gx_work_ms_1s, gx_gc_hits, gx_gc_captures, gx_gc_plain, gx_gc_slides, gx_gc_why);
         g_PageSwitches2 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
-            return (o.contactTable === false ? 0 : 1)   // bit 0: touching-pair table sized for big battles (PartitionManager.cpp)
                  | (o.sleepyKeys === false ? 0 : 2)   // bit 1: update queue keeps each wake-up time next to its entry (GameLogic.cpp)
                  | (o.openHeap === false ? 0 : 4)   // bit 2: route search candidates in a heap instead of a sorted list (AIPathfind.cpp)
-                 | (o.contactArray === false ? 0 : 8)   // bit 3: touching pairs kept in flat arrays, nothing allocated per pair (PartitionManager.cpp; same game)
                  | (o.cellBits === false ? 0 : 32)   // bit 5: route searches read a bitmap of occupied cells (AIPathfind.cpp; same game)
                  | (o.lazyFields === false ? 0 : 64)   // bit 6: flow fields computed only as far as the units asking (AIPathfind.cpp; same routes)
                  | (o.coarseStart === false ? 0 : 128)   // bit 7: match rule coarseStart, units follow the zone-level route while their full route is queued (AIUpdate.cpp)
@@ -484,8 +482,6 @@ void GLES3_Begin_Scene() {
                  | (o.animStagger === true ? 8388608 : 0)   // bit 23 (off: no measured gain): still, small-on-screen units animate every 2nd drawn frame (animobj.cpp; drawing only)
                  | (o.soundStagger === false ? 0 : 33554432)   // bit 25: playing 3D sounds follow their unit every 3rd frame (MilesAudioManager.cpp; sound only)
                  | (o.particleStagger === false ? 0 : 1073741824)   // bit 30: particle systems step every 2nd frame with double steps (ParticleSys.cpp; drawing only)
-                 | (o.cellReuse === false ? 0 : 256)   // bit 8: a moved unit still on the same map squares is moved to the front of their lists, not refilled (PartitionManager.cpp; same game)
-                 | (o.leanPairs === false ? 0 : 512)   // bit 9: touching-pair offers read no unit data and use a 4x smaller table (PartitionManager.cpp; same game)
                  | (o.collideStagger === true ? 1024 : 0)   // bit 10: ground units check collisions every 2nd frame (PartitionManager.cpp; match rule)
                  | (o.collideStagger3 === true ? 2048 : 0)   // bit 11: ... every 3rd frame (wins over bit 10)
                  | (o.physReuse === false ? 0 : 67108864)   // bit 26: physics reuses its ground height for the airborne check (PhysicsUpdate.cpp; same game)
@@ -495,7 +491,6 @@ void GLES3_Begin_Scene() {
                  | (o.denseCellMask === false ? 0 : 262144)   // bit 18: range searches read each cell's player mask from one dense array (PartitionManager.cpp; same game)
                  | (o.searchCache === false ? 0 : 524288)   // bit 19: range searches turn far entries away by a cached position (PartitionManager.cpp; same game)
                  | (o.blockMask === false ? 0 : 16777216)   // bit 24: range searches skip 8x8 blocks of map squares with no wanted player (PartitionManager.cpp; same game)
-                 | (o.pairPlace === false ? 0 : 268435456)   // bit 28: touching pairs clearly apart by their kept places are done without reading the units (PartitionManager.cpp; same game)
                  | (o.pairOffer === true ? 536870912 : 0);   // bit 29: match rule spatialPairs: clearly-apart neighbours are not offered as pairs (PartitionManager.cpp; changes the game)
         });
         g_PageSwitches4 = EM_ASM_INT({
@@ -518,8 +513,6 @@ void GLES3_Begin_Scene() {
                  | (o.cpopSimd === false ? 0 : 262144)   // bit 18: with cpopSegments, the closest route segment found 8 segments per loop with wasm SIMD (AIPathfind.cpp; same game)
                  | (o.tickTiming === true ? 65536 : 0)   // bit 16 (measuring only, off): per-tick logic / system ms, work counters, frame p99 as GXTIME lines (Common/GxTime.h)
                  | (o.physSimd === true ? 1 : 0)   // bit 0: with physBulk, physics integration for all due units in one SIMD pass over the store columns (PhysicsUpdate.cpp; rides on match rule physBulk)
-                 | (o.collideSimd === false ? 0 : 2)   // bit 1: with storePairs, the broad phase's distance cut 4 units per instruction over per-cell blocks (PartitionManager.cpp; same pairs as storePairs)
-                 | (o.simdPairs === false ? 0 : 131072)   // bit 17: with pairOffer, the clearly-apart neighbour test 4 at a time with wasm SIMD (PartitionManager.cpp; same game)
                  | (o.simdBody === false ? 0 : 1073741824)   // bit 30 (query): with simdSearch, the search body's enemy test and 2D distance 8 at a time with wasm SIMD (same game)
                  | (o.snapPatch === false ? 0 : -2147483648);   // bit 31 (query): scanManager's per-cell lists patched where units crossed a cell edge, not rebuilt, later in a tick (same game)
         });
@@ -620,7 +613,6 @@ void GLES3_Begin_Scene() {
                  | (o.stateNoMap === true ? 1073741824 : 0)   // bit 30 (ai): states with an array slot are not also in the state map (StateMachine.cpp; same game)
                  | (o.mergeBuf === true ? (1 << 31) : 0)   // bit 31 (ai): gxPassMerge sorts and merges through a kept buffer (GameLogic.cpp; same game)
                  | (o.fastRemove === true ? 8 : 0)   // bit 3 (ai): unit group and radar removal by stored node / back link (AIGroup.cpp, Radar.cpp; same game)
-                 | (o.circleReuse === false ? 0 : 16777216)   // bit 24 (collide): shroud-cover / threat / value affects regenerate one scratch DiscreteCircle per call site instead of a new edge vector per call (PartitionManager.cpp, DiscreteCircle.cpp; same game)
                  | (o.searchTable === false ? 0 : 256);   // bit 8 (query): the scan manager's per-tick answers in a flat table with reused entries, not a map rebuilt each tick (PartitionManager.cpp; same game)
         });
         g_PageSwitches5 = EM_ASM_INT({
@@ -676,8 +668,6 @@ void GLES3_Begin_Scene() {
                  | (o.routeCache === true ? 1048576 : 0)   // bit 20: match rule routeCache, recent routes reused (AIPathfind.cpp)
                  | (o.routeRefine === true ? 2097152 : 0)   // bit 21: match rule routeRefine, detailed search only for the next stretch (AIPathfind.cpp)
                  | (o.flowCover === true ? 4194304 : 0)   // bit 22: match rule flowCover, flow fields for moves over 8 cells (AIPathfind.cpp)
-                 | (o.crushFirst === false ? 0 : 16)   // bit 4: crush tests compare crush levels before the ally lookup (Object.cpp; same game)
-                 | (o.collideList === false ? 0 : 32)   // bit 5: each unit lists its collide modules once instead of asking every module per collision (Object.cpp; same game)
                  | (o.storePairs === true ? 64 : 0)   // bit 6: match rule storePairs, collision broad phase over the unit store's cells (PartitionManager.cpp)
                  | (o.positionInStore ? 128 : 0)   // bit 7: positions live in the unit store (Thing.h / GxUnitStore; same game; fixed per object when it enters the store)
                  | (o.disabledList === false ? 0 : 256)   // bit 8: end-of-tick disabled check visits a list of disabled objects, not every object (GameLogic.cpp; same game)
@@ -712,7 +702,6 @@ void GLES3_Begin_Scene() {
                  | (o.sortBatching === false ? 0 : 65536)  // bit 16: see-through draws with the same state merged (sortingrenderer.cpp)
                  | (o.uiScanCache === false ? 0 : 262144)  // bit 18: the command bar's object searches answered once per logic frame (Player.cpp)
                  | (o.freeTextureCopies === false ? 0 : 524288)  // bit 19: texture copies the graphics chip already has are dropped (d3d8.h)
-                 | (o.fastDestroy === false ? 0 : 1048576)  // bit 20: destroyed objects' updates found from the object (GameLogic.cpp)
                  | (Module.gxVerify === 1 ? 2097152 : 0)  // bit 21: test only: run old and new code side by side and count differences
                  | (o.asyncShaders === false ? 0 : 4194304)  // bit 22: new shaders compile in the background, the general one draws meanwhile
                  | (o.fastInvSqrt === true ? 8388608 : 0)  // bit 23: fast inverse square root (single player only; changes the simulation slightly)
@@ -721,7 +710,6 @@ void GLES3_Begin_Scene() {
                  | (o.gpuFlowFields === true ? 67108864 : 0)  // bit 26: the flow fields are built on the GPU (exact integer relaxation)
                  | (o.ignoreUnitsInPaths === true ? 134217728 : 0)  // bit 27: path planning ignores other units (single player)
                  | (o.enemySearchSkip === false ? 0 : 268435456)  // bit 28: enemy searches skip map squares with no possible enemy (PartitionManager.cpp; same game)
-                 | (o.collisionOrder === false ? 0 : 536870912)  // bit 29: collision pairs: the cheap status test before the shape test (same game)
                  | (o.allyTable === false ? 0 : 1073741824); // bit 30: who-is-an-ally answers from a table (Player.cpp; same game)
         });
         g_RenderScale = sc < 0.25 ? 0.25 : sc > 1.0 ? 1.0 : sc;

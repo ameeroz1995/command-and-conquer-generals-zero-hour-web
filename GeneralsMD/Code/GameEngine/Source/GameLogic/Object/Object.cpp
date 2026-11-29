@@ -1213,21 +1213,12 @@ void Object::setScriptStatus( ObjectScriptStatusBit bit, Bool set )
 //=============================================================================
 Bool Object::canCrushOrSquish(Object *otherObj, CrushSquishTestType testType ) const
 {
-	// web port (switch crushFirst, third word bit 4; same game): a crush-only test can only answer
+	// web port (crushFirst, permanent since phase 18; same game): a crush-only test can only answer
 	// true when my crusher level is above its crushable level, so decide that before the ally
 	// lookup (getRelationship changes nothing, the answer is false either way)
-	if (testType == TEST_CRUSH_ONLY && otherObj && (GLES3_Page_Switches3() & 16)
+	if (testType == TEST_CRUSH_ONLY && otherObj
 		&& getCrusherLevel() <= otherObj->getCrushableLevel())
 	{
-#ifdef __EMSCRIPTEN__
-		if (GLES3_Page_Switches() & 2097152)	// verify mode: the full test must say false too
-		{
-			static Int s_checked = 0, s_bad = 0;
-			++gx_verify_checked;
-			if (gxCanCrushOrSquishFull(otherObj, testType)) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY crushFirst mismatch: %u vs %u\n", getID(), otherObj->getID()); }
-			if (++s_checked % 20000 == 0) printf("GXVERIFY crushFirst checked %d, mismatches %d\n", s_checked, s_bad);
-		}
-#endif
 		return false;
 	}
 	return gxCanCrushOrSquishFull(otherObj, testType);
@@ -2652,67 +2643,28 @@ void Object::gxTrigSync()
 //-------------------------------------------------------------------------------------------------
 void Object::onCollide( Object *other, const Coord3D *loc, const Coord3D *normal )
 {
-	// web port (switch collideList, third word bit 5; same game): walk only the collide modules,
+	// web port (collideList, permanent since phase 18; same game): walk only the collide modules,
 	// listed once (in behaviour order) instead of asking every behaviour each collision.
 	// getCollide() is fixed per module and the behaviour list never changes after creation.
-	if (GLES3_Page_Switches3() & 32)
+	if (!m_gxObj->m_gxCollides)
 	{
-		if (!m_gxObj->m_gxCollides)
-		{
-			Int n = 0;
-			for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
-				if ((*m)->getCollide())
-					++n;
-			m_gxObj->m_gxCollides = gxRowCollidesTake(getTemplate(), n + 1);	// objectRows: kept per template, else new []
-			n = 0;
-			for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
-				if (CollideModuleInterface* c = (*m)->getCollide())
-					m_gxObj->m_gxCollides[n++] = c;
-			m_gxObj->m_gxCollides[n] = nullptr;
-		}
-#ifdef __EMSCRIPTEN__
-		else if (GLES3_Page_Switches() & 2097152)	// verify mode: the list still matches the behaviours
-		{
-			static Int s_checked = 0, s_bad = 0;
-			CollideModuleInterface** c = m_gxObj->m_gxCollides;
-			Bool ok = true;
-			for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
-				if (CollideModuleInterface* cm = (*m)->getCollide())
-					ok = ok && *c && *c++ == cm;
-			ok = ok && *c == nullptr;
-			++gx_verify_checked;
-			if (!ok) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY collideList mismatch: object %u\n", getID()); }
-			if (++s_checked % 20000 == 0) printf("GXVERIFY collideList checked %d, mismatches %d\n", s_checked, s_bad);
-		}
-#endif
-		for (CollideModuleInterface** c = m_gxObj->m_gxCollides; *c; ++c)
-		{
-			// check each time thru the loop, in case a collide module sets it
-			if( getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) )
-				break;
-			(*c)->onCollide(other, loc, normal);
-		}
-		return;
+		Int n = 0;
+		for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
+			if ((*m)->getCollide())
+				++n;
+		m_gxObj->m_gxCollides = gxRowCollidesTake(getTemplate(), n + 1);	// objectRows: kept per template, else new []
+		n = 0;
+		for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
+			if (CollideModuleInterface* c = (*m)->getCollide())
+				m_gxObj->m_gxCollides[n++] = c;
+		m_gxObj->m_gxCollides[n] = nullptr;
 	}
-
-	for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
+	for (CollideModuleInterface** c = m_gxObj->m_gxCollides; *c; ++c)
 	{
-		CollideModuleInterface* collide = (*m)->getCollide();
-		if (!collide)
-			continue;
-
 		// check each time thru the loop, in case a collide module sets it
 		if( getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) )
-		{
-#ifdef DEBUG_CRC
-			//DEBUG_LOG(("Object::onCollide() - OBJECT_STATUS_NO_COLLISIONS set"));
-#endif
 			break;
-		}
-#ifdef DEBUG_CRC
-		//DEBUG_LOG(("Object::onCollide() - calling collide module"));
-#endif
-		collide->onCollide(other, loc, normal);
+		(*c)->onCollide(other, loc, normal);
 	}
 }
 
