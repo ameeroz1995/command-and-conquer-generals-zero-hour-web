@@ -552,8 +552,6 @@ void GLES3_Begin_Scene() {
                  | (o.clientHulks === true ? 8 : 0)   // bit 3 (collide): match rule clientHulks (rule word 2 bit 2): vehicle husks / wrecks are not game objects; the drawing side shows them (ObjectCreationList.cpp; changes the game, the host / replay decide)
                  | (o.snapshot === true ? 32 : 0)   // bit 5 (collide, off: with storePairs + physBulk it crashed the battle, 2026-11-29): match rule snapshot (rule word 2 bit 3): declared readers see the unit store's geometry one tick behind (GxSnapshot.h; changes the game, the host / replay decide)
                  | (o.rappelVec === false ? 0 : 16)   // bit 4 (collide): a Chinook rope's rappeller list is a vector for each new rope (ChinookAIUpdate.cpp; same order, same game)
-                 | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
-                 | (o.searchArena === false ? 0 : 33554432)   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
                  | (o.robjPool === false ? 0 : 4096)   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
                  | (o.preloadAnims === false ? 0 : 1)   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
@@ -644,8 +642,7 @@ void GLES3_Begin_Scene() {
                  | (o.nodePool === false ? 0 : 262144)   // bit 18: freed route points and routes reused from a stack before the pool's blobs (GameMemory.cpp; same game)
                  | (o.pathTail === false ? 0 : 131072)   // bit 17: a route point is linked after the kept tail instead of walking the route to its end (AIPathfind.cpp; same game)
                  | (o.orderQueue === false ? 0 : 65536)   // bit 16: match rule orderQueue, a group order does no route search on its tick; the kinds' routes are searched in the route queue (AIGroup.cpp)
-                 | (o.locoSimd === false ? 0 : 2)   // bit 1 (value 2): match rule locoSimd, locomotor headings by a fixed polynomial atan2, 4 movers per wasm SIMD op (Locomotor.cpp, GxLocoAngle.h)
-                 | (o.iterPool === false ? 0 : 536870912);   // bit 29 (query): search result lists reuse their entries instead of allocating one per unit found (SimpleObjectIterator.cpp; same game)
+                 | (o.locoSimd === false ? 0 : 2);   // bit 1 (value 2): match rule locoSimd, locomotor headings by a fixed polynomial atan2, 4 movers per wasm SIMD op (Locomotor.cpp, GxLocoAngle.h)
         });
         g_PageSwitches3 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

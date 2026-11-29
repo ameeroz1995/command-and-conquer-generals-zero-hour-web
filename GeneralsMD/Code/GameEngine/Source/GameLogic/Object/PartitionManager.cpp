@@ -7141,19 +7141,6 @@ void PartitionManager::doShroudReveal(Real centerX, Real centerY, Real radius, P
 }
 
 //-----------------------------------------------------------------------------
-// web port (switch iterPool, fifth word bit 29): undone sightings go to a free list and the next queued
-// unlook reuses one (reset() gives it the constructor's state), so a moving unit allocates none.
-static std::vector<SightingInfo *> s_gxFreeSightings;
-static inline bool gxReuseSightings()
-{
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches5();
-	return (GLES3_Page_Switches5() & 536870912) != 0;
-#else
-	return false;
-#endif
-}
-
 void PartitionManager::processPendingUndoShroudRevealQueue( Bool considerTimestamp )
 {
 	//Keep going until the front one is in the future.  UndoShroudReveal on each one you process.
@@ -7164,20 +7151,7 @@ void PartitionManager::processPendingUndoShroudRevealQueue( Bool considerTimesta
 	else
 		compareTime = UINT_MAX;
 
-	while( !m_pendingUndoShroudReveals.empty() && (m_pendingUndoShroudReveals.front()->m_data < compareTime) )
-	{
-		SightingInfo *thisInfo = m_pendingUndoShroudReveals.front();
-
-		undoShroudReveal( thisInfo->m_where.x, thisInfo->m_where.y, thisInfo->m_howFar, thisInfo->m_forWhom );
-
-		if (gxReuseSightings())
-			s_gxFreeSightings.push_back(thisInfo);
-		else
-			deleteInstance(thisInfo);
-		m_pendingUndoShroudReveals.pop();
-	}
-
-	// unlookRing: the same pop-while-due over the ring (the queue above is empty when the switch is on)
+	// web port (unlookRing, permanent since phase 18): the queue is a ring of plain entries
 	const UnsignedInt mask = (UnsignedInt)m_gxUnlookRing.size() - 1;
 	while (m_gxUnlookCount && m_gxUnlookRing[m_gxUnlookHead].due < compareTime)
 	{
@@ -7189,11 +7163,6 @@ void PartitionManager::processPendingUndoShroudRevealQueue( Bool considerTimesta
 }
 
 //-----------------------------------------------------------------------------
-static inline bool gxUnlookRingOn()
-{
-	return (GLES3_Page_Switches9() & 16777216) != 0;	// ninth word bit 24
-}
-
 void PartitionManager::gxUnlookPush(const GxUnlook &u)
 {
 	const UnsignedInt cap = (UnsignedInt)m_gxUnlookRing.size();
@@ -7224,12 +7193,6 @@ void PartitionManager::processEntirePendingUndoShroudRevealQueue()
 //-----------------------------------------------------------------------------
 void PartitionManager::resetPendingUndoShroudRevealQueue()
 {
-	while( !m_pendingUndoShroudReveals.empty() )
-	{
-		SightingInfo *thisInfo = m_pendingUndoShroudReveals.front();
-		deleteInstance(thisInfo);
-		m_pendingUndoShroudReveals.pop();
-	}
 	m_gxUnlookHead = m_gxUnlookCount = 0;	// unlookRing
 }
 
@@ -7267,35 +7230,14 @@ void PartitionManager::undoShroudReveal(Real centerX, Real centerY, Real radius,
 void PartitionManager::queueUndoShroudReveal(Real centerX, Real centerY, Real radius, PlayerMaskType playerMask)
 {
 	UnsignedInt now = TheGameLogic->getFrame();
-	if (gxUnlookRingOn())
-	{
-		GxUnlook u;
-		u.where.x = centerX;
-		u.where.y = centerY;
-		u.where.z = 0.0f;	// as SightingInfo::reset leaves it
-		u.howFar = radius;
-		u.forWhom = playerMask;
-		u.due = now + TheGlobalData->m_unlookPersistDuration;
-		gxUnlookPush(u);
-		return;
-	}
-	SightingInfo *newInfo;
-	if (!s_gxFreeSightings.empty() && gxReuseSightings())
-	{
-		newInfo = s_gxFreeSightings.back();
-		s_gxFreeSightings.pop_back();
-		newInfo->reset();
-	}
-	else
-		newInfo = newInstance(SightingInfo);
-
-	newInfo->m_where.x = centerX;
-	newInfo->m_where.y = centerY;
-	newInfo->m_howFar = radius;
-	newInfo->m_forWhom = playerMask;
-	newInfo->m_data = now + TheGlobalData->m_unlookPersistDuration;
-
-	m_pendingUndoShroudReveals.push(newInfo);
+	GxUnlook u;
+	u.where.x = centerX;
+	u.where.y = centerY;
+	u.where.z = 0.0f;	// as SightingInfo::reset leaves it
+	u.howFar = radius;
+	u.forWhom = playerMask;
+	u.due = now + TheGlobalData->m_unlookPersistDuration;
+	gxUnlookPush(u);
 }
 
 //-----------------------------------------------------------------------------
@@ -7888,7 +7830,7 @@ void PartitionManager::xfer( Xfer *xfer )
 
 	if( version >= 2 )
 	{
-		Int queueSize = m_pendingUndoShroudReveals.size() + m_gxUnlookCount;	// unlookRing: both, queue first
+		Int queueSize = (Int)m_gxUnlookCount;	// unlookRing (permanent since phase 18): the ring, same save format
 		xfer->xferInt(&queueSize);
 		// This xfer thing is still cool.  On save, I just wrote the number of elements.  On load, the first line
 		// above was a decoy, and the second found out the size.
@@ -7901,38 +7843,23 @@ void PartitionManager::xfer( Xfer *xfer )
 //			DEBUG_ASSERTCRASH(m_pendingUndoShroudReveals.empty(), ("At load, we appear to not be in a reset state.") );
 
 			// I have to split this up though, since on Load I need to make new instances.
-			const Bool ring = gxUnlookRingOn();
+			SightingInfo *newInfo = newInstance(SightingInfo);
 			for( Int infoIndex = 0; infoIndex < queueSize; infoIndex++ )
 			{
-				SightingInfo *newInfo = newInstance(SightingInfo);
+				newInfo->reset();
 				xfer->xferSnapshot(newInfo);
-				if (ring)
-				{
-					// unlookRing: same save format, held by value
-					GxUnlook u;
-					u.where = newInfo->m_where;
-					u.howFar = newInfo->m_howFar;
-					u.forWhom = newInfo->m_forWhom;
-					u.due = newInfo->m_data;
-					gxUnlookPush(u);
-					deleteInstance(newInfo);
-				}
-				else
-					m_pendingUndoShroudReveals.push(newInfo);
+				// unlookRing: same save format, held by value
+				GxUnlook u;
+				u.where = newInfo->m_where;
+				u.howFar = newInfo->m_howFar;
+				u.forWhom = newInfo->m_forWhom;
+				u.due = newInfo->m_data;
+				gxUnlookPush(u);
 			}
+			deleteInstance(newInfo);
 		}
 		else
 		{
-			// And on Save, I need to loop through, but not destroy anything, so I pop-push n times, cycling through the queue once
-			// (No random access on queues, and speed not a concern in saveload)
-			const Int fromQueue = (Int)m_pendingUndoShroudReveals.size();
-			for( Int infoIndex = 0; infoIndex < fromQueue; infoIndex++ )
-			{
-				SightingInfo *saveInfo = m_pendingUndoShroudReveals.front();
-				xfer->xferSnapshot(saveInfo);
-				m_pendingUndoShroudReveals.pop();
-				m_pendingUndoShroudReveals.push(saveInfo);
-			}
 			if (m_gxUnlookCount)
 			{
 				// unlookRing: each entry written through a SightingInfo, so the format is unchanged
