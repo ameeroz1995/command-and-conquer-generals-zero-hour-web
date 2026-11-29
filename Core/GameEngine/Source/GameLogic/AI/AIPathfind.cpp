@@ -203,6 +203,30 @@ static UnsignedInt s_gxEligibleAt[PATHFIND_QUEUE_LEN];	// first frame a queued r
 static UnsignedInt s_gxBurstFrame = 0; static Int s_gxBurstCount = 0;	// requests queued this frame
 static std::vector<ObjectID> s_gxCoarseWaiting;	// units whose coarse start waits for its turn
 void gxDeferCoarseStart(ObjectID id) { s_gxCoarseWaiting.push_back(id); }
+// web port (switch routeRing, ninth word bit 6, phase 12 ring #6): the two waiting lists are FIFOs read
+// from a head index (no erase from the front each frame), and "already queued?" is a per-ID count of
+// entries in the request queue and in the overflow list instead of a walk over both. Same answers.
+static inline Bool gxRouteRingOn() { extern int GLES3_Page_Switches9(); return (GLES3_Page_Switches9() & 64) != 0; }
+static size_t s_gxOverflowHead = 0, s_gxCoarseHead = 0;	// first live entry (routeRing); 0 with the switch off
+static std::vector<unsigned short> s_gxInQueue, s_gxInOverflow;	// per ObjectID: entries in the queue / overflow
+static Bool s_gxQCountsValid = false;	// false: rebuild from the queue and the overflow before use
+static inline unsigned short &gxQCount(std::vector<unsigned short> &v, ObjectID id)
+{
+	if ((size_t)id >= v.size()) v.resize(((size_t)id + 1) * 2, 0);
+	return v[(size_t)id];
+}
+static inline void gxQCountAdd(std::vector<unsigned short> &v, ObjectID id, Int d)
+{
+	if (id == INVALID_ID || !s_gxQCountsValid) return;
+	gxQCount(v, id) = (unsigned short)(gxQCount(v, id) + d);
+}
+// drop the entries before the head once they are most of the list (keeps the order; never shrinks capacity)
+template <class T> static inline void gxFifoTrim(std::vector<T> &v, size_t &head)
+{
+	if (head == 0) return;
+	if (head >= v.size()) { v.clear(); head = 0; }
+	else if (head >= 256 && head * 2 >= v.size()) { v.erase(v.begin(), v.begin() + head); head = 0; }
+}
 static const Int GX_RELEASE_PER_FRAME = 64, GX_COARSE_PER_FRAME = 32;	// web port (match rule routeQueue): requests waiting for a queue slot
 constexpr const UnsignedInt PATHFIND_CELLS_PER_FRAME = 5000; // Number of cells we will search pathfinding per frame.
 constexpr const UnsignedInt CELL_INFOS_TO_ALLOCATE = 30000;
@@ -4452,6 +4476,7 @@ void Pathfinder::reset()
 	frameToShowObstacles = 0;
 	s_gxOverflow.clear();
 	s_gxCoarseWaiting.clear();
+	s_gxOverflowHead = s_gxCoarseHead = 0; s_gxQCountsValid = false;	// web port (routeRing)
 	for (Int i = 0; i < PATHFIND_QUEUE_LEN; ++i) s_gxEligibleAt[i] = 0;
 	{ extern void gxRouteCacheClear(); gxRouteCacheClear(); }
 	DEBUG_LOG(("Pathfind cell is %d bytes, PathfindCellInfo is %d bytes", sizeof(PathfindCell), sizeof(PathfindCellInfo)));
@@ -6414,7 +6439,36 @@ Bool Pathfinder::adjustToPossibleDestination(Object *obj, const LocomotorSet& lo
 }
 
 
+// web port (switch routeRing): counts rebuilt from the queue's live slots and the overflow's live entries
+static void gxRebuildQueueCounts(const ObjectID *q, Int head, Int tail)
+{
+	std::fill(s_gxInQueue.begin(), s_gxInQueue.end(), (unsigned short)0);
+	std::fill(s_gxInOverflow.begin(), s_gxInOverflow.end(), (unsigned short)0);
+	for (Int slot = head; slot != tail; slot = (slot + 1 >= PATHFIND_QUEUE_LEN) ? 0 : slot + 1)
+		if (q[slot] != INVALID_ID) ++gxQCount(s_gxInQueue, q[slot]);
+	for (size_t k = s_gxOverflowHead; k < s_gxOverflow.size(); ++k)
+		if (s_gxOverflow[k].id != INVALID_ID) ++gxQCount(s_gxInOverflow, s_gxOverflow[k].id);
+	s_gxQCountsValid = true;
+}
+static unsigned long long s_gxRingChecked = 0, s_gxRingBad = 0; static UnsignedInt s_gxRingPrinted = 0;
+static void gxVerifyQueued(Bool walked, Bool counted)
+{
+	++s_gxRingChecked;
+	if (walked != counted) ++s_gxRingBad;
+	const UnsignedInt f = TheGameLogic->getFrame();
+	if (f % 300 == 0 && f != s_gxRingPrinted) { s_gxRingPrinted = f; printf("GXVERIFY routeRing checked %llu, mismatches %llu\n", s_gxRingChecked, s_gxRingBad); }
+}
+static Bool gxOverflowHas(ObjectID id, Bool ring, Bool verify, Bool counted)
+{
+	if (ring && !verify) return counted;
+	Bool found = false;
+	for (size_t k = s_gxOverflowHead; k < s_gxOverflow.size() && !found; ++k) found = s_gxOverflow[k].id == id;
+	if (verify) gxVerifyQueued(found, counted);
+	return found;
+}
+
 /**
+
  * Queues an object to do a pathfind.
  * It will call the object's ai update->doPathfind() during processPathfindQueue().
  */
@@ -6433,22 +6487,39 @@ Bool Pathfinder::queueForPath(ObjectID id)
 	}
 #endif
 
+	// web port (switch routeRing): per-ID counts answer "already queued?"; verify mode also walks
+	const Bool gxRing = gxRouteRingOn();
+	if (!gxRing) s_gxQCountsValid = false;
+	else if (!s_gxQCountsValid) gxRebuildQueueCounts(m_queuedPathfindRequests, m_queuePRHead, m_queuePRTail);
+	const Bool gxRingVerify = gxRing && (GLES3_Page_Switches() & 2097152) != 0;
+	const Bool gxInQ = gxRing && (size_t)id < s_gxInQueue.size() && s_gxInQueue[(size_t)id] != 0;
+	const Bool gxInO = gxRing && (size_t)id < s_gxInOverflow.size() && s_gxInOverflow[(size_t)id] != 0;
+
 	/* Check & see if we are already queued. */
+	if (gxRing && !gxRingVerify) {
+		if (gxInQ) return true;
+	} else {
 	Int slot = m_queuePRHead;
+	Bool gxFound = false;
 	while (slot != m_queuePRTail) {
 		if (m_queuedPathfindRequests[slot] == id) {
-			return true;
+			gxFound = true;
+			break;
 		}
 		slot++;
 		if (slot >= PATHFIND_QUEUE_LEN) {
 			slot = 0;
 		}
 	}
+	if (gxRingVerify) gxVerifyQueued(gxFound, gxInQ);
+	if (gxFound) return true;
+	}
 
 	// web port (match rule routeQueue): while requests wait for a slot, new ones queue behind them
-	if (!s_gxOverflow.empty() && gxMatchRule(GXRULE_ROUTE_QUEUE)) {
-		for (size_t k = 0; k < s_gxOverflow.size(); ++k) if (s_gxOverflow[k].id == id) return true;
+	if (s_gxOverflow.size() > s_gxOverflowHead && gxMatchRule(GXRULE_ROUTE_QUEUE)) {
+		if (gxOverflowHas(id, gxRing, gxRingVerify, gxInO)) return true;
 		s_gxOverflow.push_back(GxQueued{ id, TheGameLogic->getFrame() });
+		gxQCountAdd(s_gxInOverflow, id, 1);
 		return true;
 	}
 
@@ -6460,14 +6531,16 @@ Bool Pathfinder::queueForPath(ObjectID id)
 	if (nextSlot==m_queuePRHead) {
 		// web port (match rule routeQueue): keep the request for when a slot frees up
 		if (gxMatchRule(GXRULE_ROUTE_QUEUE)) {
-			for (size_t k = 0; k < s_gxOverflow.size(); ++k) if (s_gxOverflow[k].id == id) return true;
+			if (gxOverflowHas(id, gxRing, gxRingVerify, gxInO)) return true;
 			s_gxOverflow.push_back(GxQueued{ id, TheGameLogic->getFrame() });
+			gxQCountAdd(s_gxInOverflow, id, 1);
 			return true;
 		}
 		DEBUG_CRASH(("Ran out of pathfind queue slots."));
 		return false;
 	}
 	m_queuedPathfindRequests[m_queuePRTail] = id;
+	gxQCountAdd(s_gxInQueue, id, 1);	// web port (routeRing)
 	{	// web port (match rule routeQueue): at most 64 requests from one frame become eligible per frame
 		const UnsignedInt now = TheGameLogic->getFrame();
 		if (s_gxBurstFrame != now) { s_gxBurstFrame = now; s_gxBurstCount = 0; }
@@ -6709,14 +6782,24 @@ void Pathfinder::processPathfindQueue()
 	// half the route-search work per frame, so queued units get their routes a little later.
 	const Int gxCellsPerFrame = AIUpdateInterface::gxAiRule(16384) ? PATHFIND_CELLS_PER_FRAME / 2 : PATHFIND_CELLS_PER_FRAME;
 	const Bool gxStagger = gxMatchRule(GXRULE_ROUTE_QUEUE);
+	if (gxTimingOn()) {	// web port (measuring only): route-search pool blocks by pool, every 900 frames
+		static UnsignedInt s_gxPoolPrinted = 0; const UnsignedInt f = TheGameLogic->getFrame();
+		if (f % 900 == 0 && f != s_gxPoolPrinted) { s_gxPoolPrinted = f; extern void gxPrintPathPools(unsigned int); gxPrintPathPools(f); }
+	}
+	const Bool gxRing = gxRouteRingOn();	// web port (switch routeRing)
+	if (!gxRing) s_gxQCountsValid = false;
+	else if (!s_gxQCountsValid) gxRebuildQueueCounts(m_queuedPathfindRequests, m_queuePRHead, m_queuePRTail);
 	if (gxStagger) {	// coarse starts waiting for their turn, in request order
-		size_t k = 0;
-		for (; k < s_gxCoarseWaiting.size() && k < (size_t)GX_COARSE_PER_FRAME; ++k) {
+		// (routeRing: read from the head index; a start may defer another unit, which joins the back)
+		size_t k = s_gxCoarseHead;
+		for (Int n = 0; k < s_gxCoarseWaiting.size() && n < GX_COARSE_PER_FRAME; ++k, ++n) {
 			Object *o = TheGameLogic->findObjectByID(s_gxCoarseWaiting[k]);
 			AIUpdateInterface *ai = o ? o->getAIUpdateInterface() : nullptr;
 			if (ai) ai->gxStartCoarseDeferred();
 		}
-		s_gxCoarseWaiting.erase(s_gxCoarseWaiting.begin(), s_gxCoarseWaiting.begin() + k);
+		s_gxCoarseHead = k;
+		if (gxRing) gxFifoTrim(s_gxCoarseWaiting, s_gxCoarseHead);
+		else { s_gxCoarseWaiting.erase(s_gxCoarseWaiting.begin(), s_gxCoarseWaiting.begin() + s_gxCoarseHead); s_gxCoarseHead = 0; }
 	}
 	if (gxStagger && gxMatchRule(GXRULE_ROUTE_CACHE)) {
 		// web port (match rules routeQueue + routeCache): the route manager first serves, in queue
@@ -6736,6 +6819,7 @@ void Pathfinder::processPathfindQueue()
 					gxRouteCacheLookup(this, o, ai->getLocomotorSet(), o->getPosition(), ai->gxRequestedDest(), radius, center, &hit);
 					if (hit) {
 						m_queuedPathfindRequests[slot] = INVALID_ID;
+						gxQCountAdd(s_gxInQueue, id, -1);	// web port (routeRing)
 						ai->doPathfind(this);
 					}
 				}
@@ -6758,6 +6842,7 @@ void Pathfinder::processPathfindQueue()
 			}
 		}
 		Object *obj = TheGameLogic->findObjectByID(m_queuedPathfindRequests[m_queuePRHead]);
+		gxQCountAdd(s_gxInQueue, m_queuedPathfindRequests[m_queuePRHead], -1);	// web port (routeRing)
 		m_queuedPathfindRequests[m_queuePRHead] = INVALID_ID;
 		if (obj) {
 			AIUpdateInterface *ai = obj->getAIUpdateInterface();
@@ -6787,17 +6872,21 @@ void Pathfinder::processPathfindQueue()
 	}	
 #endif
 	// web port (match rule routeQueue): requests that found the queue full join it, oldest first
-	if (!s_gxOverflow.empty()) {
-		size_t k = 0;
+	if (s_gxOverflow.size() > s_gxOverflowHead) {
+		size_t k = s_gxOverflowHead;
 		for (; k < s_gxOverflow.size(); ++k) {
 			Int nextSlot = m_queuePRTail + 1;
 			if (nextSlot >= PATHFIND_QUEUE_LEN) nextSlot = 0;
 			if (nextSlot == m_queuePRHead) break;
 			m_queuedPathfindRequests[m_queuePRTail] = s_gxOverflow[k].id;
+			gxQCountAdd(s_gxInOverflow, s_gxOverflow[k].id, -1);	// web port (routeRing): overflow -> queue
+			gxQCountAdd(s_gxInQueue, s_gxOverflow[k].id, 1);
 			s_gxEligibleAt[m_queuePRTail] = 0;
 			m_queuePRTail = nextSlot;
 		}
-		s_gxOverflow.erase(s_gxOverflow.begin(), s_gxOverflow.begin() + k);
+		s_gxOverflowHead = k;
+		if (gxRing) gxFifoTrim(s_gxOverflow, s_gxOverflowHead);
+		else { s_gxOverflow.erase(s_gxOverflow.begin(), s_gxOverflow.begin() + s_gxOverflowHead); s_gxOverflowHead = 0; }
 	}
 #if defined(RTS_DEBUG)
 	doDebugIcons();
@@ -12276,6 +12365,7 @@ void Pathfinder::crc( Xfer *xfer )
 	CRCDEBUG_LOG(("m_queuePRHead: %8.8X", ((XferCRC *)xfer)->getCRC()));
 	xfer->xferInt(&m_queuePRTail);
 	CRCDEBUG_LOG(("m_queuePRTail: %8.8X", ((XferCRC *)xfer)->getCRC()));
+	if (xfer->getXferMode() == XFER_LOAD) s_gxQCountsValid = false;	// web port (routeRing): rebuilt on next use
 
 	xfer->xferInt(&m_numWallPieces);
 	CRCDEBUG_LOG(("m_numWallPieces: %8.8X", ((XferCRC *)xfer)->getCRC()));

@@ -1694,12 +1694,28 @@ Int MemoryPool::freeBlob(MemoryPoolBlob *blob) {
 // web port: every pool block and every large dynamic block handed out (tickTiming reads the change
 // across each logic tick, GameEngine.cpp)
 unsigned long long g_gxAllocs = 0;
+// web port (measuring only, tickTiming; paths phase 12 arena): pool blocks taken inside route
+// searches, by pool name; printed by the pathfinder as "GXPATHPOOL"
+static const char *s_gxPathPoolName[48]; static unsigned long long s_gxPathPoolN[48]; static int s_gxPathPools = 0;
+static void gxTallyPathPool(const char *name)
+{
+  if (!gxTimingOn() || gxTime().depth[GXT_PATHFIND] == 0) return;
+  for (int i = 0; i < s_gxPathPools; ++i) if (s_gxPathPoolName[i] == name) { ++s_gxPathPoolN[i]; return; }
+  if (s_gxPathPools < 48) { s_gxPathPoolName[s_gxPathPools] = name; s_gxPathPoolN[s_gxPathPools++] = 1; }
+}
+void gxPrintPathPools(unsigned int frame)
+{
+  printf("GXPATHPOOL f%u:", frame);
+  for (int i = 0; i < s_gxPathPools; ++i) printf(" %s %llu", s_gxPathPoolName[i] ? s_gxPathPoolName[i] : "?", s_gxPathPoolN[i]);
+  printf("\n");
+}
 
 void *
 MemoryPool::allocateBlockDoNotZeroImplementation(DECLARE_LITERALSTRING_ARG1) {
   ++g_gxAllocs; // web port: allocation count for tickTiming (Common/GxTime.h)
   ScopedCriticalSection scopedCriticalSection(TheMemoryPoolCriticalSection);
   gxCountPathAlloc(GXC_PATH_ALLOCS); // web port: GXTIME (tickTiming)
+  gxTallyPathPool(m_poolName); // web port: GXPATHPOOL (tickTiming)
 
   if (m_firstBlobWithFreeBlocks != nullptr &&
       !m_firstBlobWithFreeBlocks->hasAnyFreeBlocks()) {
@@ -2265,6 +2281,7 @@ void *DynamicMemoryAllocator::allocateBytesDoNotZeroImplementation(
   } else {
     // too big for our pools -- just go right to the metal.
     gxCountPathAlloc(GXC_PATH_BIG_ALLOCS); // web port: GXTIME (tickTiming)
+    gxTallyPathPool("(raw)"); // web port: GXPATHPOOL
     ++g_gxAllocs; // web port: tickTiming (pool-sized ones are counted by their pool)
     MemoryPoolSingleBlock *block =
         MemoryPoolSingleBlock::rawAllocateSingleBlock(

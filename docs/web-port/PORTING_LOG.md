@@ -5080,3 +5080,19 @@ Level within noise. batchScan on is timed once query's pass lands.
   measured gain. Stays OFF.
 - JetAIUpdate (GXJET, measuring only): its own work is ~0.17 ms/tick with timers on (~0.08 real); 77% of the
   module's time is the AIUpdateInterface base update (ai's state machines). No jet kernel (main agreed).
+
+## 2026-11-29 — paths, phase 12 ring #6: routeRing ON (route waiting lists without reshuffling)
+- routeRing (ninth word bit 6, ON, same game): the coarse-waiting list and the overflow list are read from a
+  head index (trimmed once the head passes half the list, or cleared when empty) instead of erasing the front
+  each frame; "is this unit already queued / in overflow?" reads per-ObjectID counts instead of walking the
+  queue. Counts are rebuilt on load and after reset (AIPathfind.cpp). Verify mode walks as before and compares.
+- GXPATHPOOL (measuring only, tickTiming): blocks taken inside route searches, by pool (GameMemory.cpp).
+  Battle, per tick: ~134 small dynamic blocks (dmaPool_16 .. 1024, a few raw); PathPool / PathNodePool take
+  none after start-up (nodePool). These std::vector / new blocks are the target of the per-tick path arena.
+- Gates on paths-rr1 (mt, routeRing on): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; merge8-ai7
+  verify: routeRing 75,390 checks, 0 mismatches (heap4 1.67 M, 0).
+- Measure (routeRing on, tickTiming): allocs 1887/tick, pathAllocs 167.8/tick, pathfind 4.28 ms/tick.
+- Timing (no-draw battle, mt, tickTiming off, swapped pairs, load 4-10), work ms/tick armies / strikes / aftermath:
+  off 27.7 / 35.1 / 21.4 and 34.6 / 44.9 / 27.0; on 28.0 / 34.2 / 20.4 and 30.8 / 39.0 / 25.6. Frames > 100 ms
+  off 7 / 4 and 11 / 7, on 7 / 5 and 7 / 6. Gain in both strikes and aftermath. ON. merge8-ai7 timing pairs
+  were held up by load 15-27 from other lanes (offA 14.0 ms/frame at load 14); they follow.
