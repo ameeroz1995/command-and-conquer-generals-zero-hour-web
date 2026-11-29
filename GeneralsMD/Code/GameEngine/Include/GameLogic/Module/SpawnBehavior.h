@@ -197,6 +197,7 @@ private:
 	Bool gxStep();
 	UpdateSleepTime gxApplyStep( Bool due );
 	static void gxKernel( UpdateModulePtr *mods, Int begin, Int end );
+	static void gxKernelRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: the job body (own rows only)
 	static void gxApply( UpdateModulePtr *mods, Int count );
 
 	GxRow<struct GxSpawnBehaviorRow> m_gxSpawnBehaviorRow;	///< web port (round 5): this unit's row in TheGxSpawnBehaviors
@@ -223,7 +224,8 @@ private:
 
 // Web port (round 5, units are pure data): SpawnBehavior's per-unit state, one row per unit in TheGxSpawnBehaviors;
 // the module is a facade over its row (members read and write it through macros in its .cpp).
-struct GxSpawnBehaviorRow
+// phase 11: kernels write this row from worker threads; 64-byte aligned so two rows never share a cache line
+struct alignas(64) GxSpawnBehaviorRow
 {
 	const ThingTemplate* spawnTemplate;
 	Int oneShotCountdown;

@@ -5168,6 +5168,26 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Battle, draw off, tickTiming off (off, on, on, off): strikes work 41.1 / 42.6 off vs 39.7 / 39.5 on ms
   (-6%), armies 32.4 / 36.1 vs 31.3 / 30.4, aftermath 25.7 / 25.3 vs 24.2 / 22.4; load 7.5-10.
 - merge8-ai7 18000 timing: logic 5.978 / 5.233 off vs 5.515 / 5.830 on ms/tick (level, load 8-10).
+
+## 2026-11-29 (ai): phase 12 ai lists ON (ninth word bits 18-22, exact)
+- crcRing (18, ring #7): the replay CRC queue is one reused buffer with a head index (Recorder.cpp).
+- jetTargeters (19, ring #8): a jet's targeted-by list is an inline vector of 4, same order, same xfer bytes.
+- sellVec (20, ring #12): the build assistant's sell list is a vector, same order and xfer bytes; a sale
+  added during the walk is placed at the front and the walk index moves on, as with the list.
+- groupVec (21, ring #11): AI group members are a vector (GxMemberList, GxAiLists.h); a removed member leaves
+  a null slot that walks skip, so erase and append during a walk behave as the list did. Slots are closed up
+  at the start of AI::update (gxCompactAll), which also re-points fastRemove's per-object group iterators.
+- aiInline (22, item 3): states point at their static condition table instead of copying it per unit
+  (all 18 tables checked static); transitions are tested in the same order.
+- Each container reads its switch when it is made, so a mid-game toggle only affects new ones.
+- Gates on ai-p12a (mt): referee matches on (verify: 154182 checked, 0 mismatches) and off; merge8-ai7 36004
+  matches on (348 s) and off (355 s).
+- Allocations (tickTiming on): battle 1887.9 -> 1880.9 /tick (aiAllocs 1229.6 -> 1225.0); merge8-ai7
+  536.5 -> 529.9 (aiAllocs 145.5 -> 143.2).
+- Battle, draw off, tickTiming off (off, on, on, off), work ms: strikes 40.1 / 37.1 off vs 37.5 / 38.0 on;
+  aftermath 24.2 / 23.0 vs 23.3 / 22.0; armies 29.2 / 30.1 vs 31.2 / 31.6 (worse, open). p99 strikes
+  53.7 / 50.0 vs 51.5 / 50.4; frames > 100 ms strikes 6 / 5 vs 4 / 5. Load 7-13.
+- merge8-ai7 18000 timing: logic 6.198 / 5.369 off vs 5.461 / 5.404 on ms/tick (level; first off run cold).
 ## 2026-11-28 (collide): phase 13 part D, creation spikes: preloadAssets (eighth word bit 0, ON)
 - Part A numbers (soa-26, moduleCost): creation 1.83 ms/tick in the battle, units 40-110 ms each with 290-755
   allocations; in merge8-ai7.rep buildings are the spikes (GLAScudStorm 186 ms / 35583 allocations, AmericaWarFactory
@@ -5332,6 +5352,20 @@ Level within noise. batchScan on is timed once query's pass lands.
 - (2026-11-29, main's ask) Moved to the ninth word, bit 0 (GLES3_Page_Switches9, cherry-picked 09cc68f): eighth-word
   bit 5 is query's laserCells. Still ON.
 
+## 2026-11-29 (ai): phase 11 groundwork, AI kernels ready for the job system (same game, no switch)
+- Each ai kernel declares its reads and writes above it: OpenContain (all 13 container kinds),
+  RebuildHoleBehavior, SlowDeathBehavior (+ kernelSimd), SpawnBehavior, the minefield system and batchScan's
+  mood-scan kernel. All write only their own rows.
+- batchScan's gxMoodScanKernel pushed onto the shared tick list from inside the loop: split into
+  gxMoodScanRange (kernel: own row only, marks gxScanNew) and gxMoodScanApply (main thread, list = object-ID
+  order, appends the marked units in the same order). The wrapper keeps the single call site.
+- SlowDeath's verify-mode record of the time scale (s_gxTimeScale) is written by the range starting at 0
+  only. Verify mode's row copies and mismatch counters stay main-thread only (the hook runs kernels
+  serially in verify mode).
+- Gates on ai-p11a (mt): referee (verify) matches, merge8-ai7 36004 matches (489 s).
+- False sharing: the six rows these kernels write (AIUpdateInterface, OpenContain, RebuildHoleBehavior,
+  SlowDeathBehavior, SpawnBehavior, Minefield) are alignas(64), so rows written by different threads never
+  share a line whatever the chunk split. No kernel writes a shared counter or list, so no per-thread outputs.
 
 ## Phase 12 query: unlookRing (ninth word bit 24) + searchArena (bit 25), both ON (query-89)
 - unlookRing: PartitionManager's delayed un-look queue (RINGBUFFER_SWEEP #1) is a power-of-two ring of plain
@@ -5403,3 +5437,27 @@ Level within noise. batchScan on is timed once query's pass lands.
   1361 MB off vs 1445 MB on (not explained yet). No gain: both OFF. The work they move is 0.1-0.25 ms/tick, about
   one fork/join's worth plus wake latency, so they can't show on a ~25 ms tick.
 - Snapshot: both read live columns; neither is a snapshot reader yet (collide's GxSnapshot.h is not on merge9).
+## 2026-11-29 (ai): phase 11, ai kernels on gxParallelFor (tenth word bits 18-23, same game)
+- Common/GxAiJobs.h: gxAiRun<P, K>(switch, items, begin, end) runs a kernel's range body through
+  gxParallelFor when its switch is on, else on the game thread. Verify mode keeps every kernel on the game
+  thread (row copies, mismatch counters).
+- Switches: jobContain 18 (13 container kinds), jobRebuildHole 19, jobSlowDeath 20 (scalar and kernelSimd),
+  jobSpawn 21, jobMinefield 22, jobMoodScan 23. Each kernel has an entry (switch tests, verify, s_gxTimeScale
+  on the game thread) and a range body writing its own rows only.
+- jobMoodScan: a contained unit's scan arguments reach Weapon::computeBonus, which fills shared per-frame
+  caches (bonusRows vectors, damageTable map), so such units are marked (gxScanDefer) and worked out by the
+  apply step on the game thread, in list order: same batch, same order.
+- Gates on ai-p11b (mt, all six on): referee matches; referee with verify (kernels serial) 163462 checked,
+  0 mismatches; merge8-ai7 36004 matches (384 s).
+- Ceiling (battle, tickTiming on): aiKernels 1.927 ms/tick all off vs 1.832 all on (of logic ~52).
+- Battle, exclusive (6 cores), draw off, tickTiming off, jobSystem on both arms (off, on, on, off), work ms:
+  jobSlowDeath (load 2-13): armies 20.5 / 22.4 vs 21.2 / 20.2, strikes 23.0 / 24.7 vs 24.3 / 23.3,
+  aftermath 16.4 / 16.6 vs 16.2 / 15.5: ON. jobContain (load 4-5): level (armies 20.9 / 25.0 vs 23.1 / 22.7),
+  OFF. jobMoodScan, jobSpawn, jobRebuildHole, jobMinefield: timed at load 7-29, too noisy; OFF, re-timed below.
+- Re-time at load < 8 (ai-p11d, exclusive, jobSlowDeath on in both arms; off, on, on, off), work ms:
+  jobMoodScan (load 6-8): armies 23.9 / 25.9 vs 22.9 / 27.4, strikes 28.2 / 30.3 vs 27.6 / 30.7, aftermath
+  18.2 / 18.2 vs 17.7 / 21.5: level. jobSpawn (3-7): 32.2 / 23.4 vs 22.3 / 21.2 armies (first off run an
+  outlier), strikes 31.4 / 24.5 vs 25.8 / 26.6: level. jobRebuildHole (3-4): armies 20.7 / 21.5 vs 28.1 / 21.7,
+  strikes 23.8 / 25.3 vs 27.6 / 25.7: level to worse. jobMinefield (3-5): strikes 26.3 / 26.8 vs 26.1 / 28.6:
+  level. All four stay OFF: their kernels are a few tens of rows each (aiKernels is 1.9 ms/tick in all),
+  far below the 1-2 ms run-to-run spread.

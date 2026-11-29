@@ -66,8 +66,10 @@ static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of eve
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches8 = (int)0x2618B20Du;	// merge9: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches9 = (int)0x00003001u;	// merge9: default-on bits of every lane, computed from the Settings defaults
+static int g_PageSwitches9 = (int)0x007C3001u;	// merge9 + ai phase 12 bits 18-22: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
+static int g_PageSwitches10 = 0;	// tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+int GLES3_Page_Switches10() { return g_PageSwitches10; }	// non-web builds: callers use a local stub returning 0
 static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
 static int g_PageSwitches5 = (int)0x30FFFFF3u;	// merge8: default-on bits of every lane, computed from the Settings defaults
@@ -521,6 +523,16 @@ void GLES3_Begin_Scene() {
                  | (o.simdBody === false ? 0 : 1073741824)   // bit 30 (query): with simdSearch, the search body's enemy test and 2D distance 8 at a time with wasm SIMD (same game)
                  | (o.snapPatch === false ? 0 : -2147483648);   // bit 31 (query): scanManager's per-cell lists patched where units crossed a cell edge, not rebuilt, later in a tick (same game)
         });
+        g_PageSwitches10 = EM_ASM_INT({
+            var o = (window.GeneralsX && window.GeneralsX.opt) || {};
+            return 0   // tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+                 | (o.jobContain === true ? 262144 : 0)   // bit 18 (ai, phase 11): container door countdowns as job chunks (OpenContain.cpp; same game)
+                 | (o.jobRebuildHole === true ? 524288 : 0)   // bit 19 (ai, phase 11): rebuild-hole wait counters as job chunks (RebuildHoleBehavior.cpp; same game)
+                 | (o.jobSlowDeath === false ? 0 : 1048576)   // bit 20 (ai, on, phase 11): slow-death steps as job chunks (SlowDeathBehavior.cpp; same game)
+                 | (o.jobSpawn === true ? 2097152 : 0)   // bit 21 (ai, phase 11): spawn wait counters as job chunks (SpawnBehavior.cpp; same game)
+                 | (o.jobMinefield === true ? 4194304 : 0)   // bit 22 (ai, phase 11): minefield upgrade test as job chunks (GenerateMinefieldBehavior.cpp; same game)
+                 | (o.jobMoodScan === true ? 8388608 : 0);   // bit 23 (ai, phase 11): batchScan's mood-scan collection as job chunks, contained units on the game thread (AIUpdate.cpp; same game)
+        });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
@@ -529,6 +541,11 @@ void GLES3_Begin_Scene() {
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
                  | (o.robjPool === false ? 0 : 4096)   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
                  | (o.preloadAnims === false ? 0 : 1)   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
+                 | (o.crcRing === false ? 0 : 262144)   // bit 18 (ai, on, phase 12 ring #7): replay CRC queue in a reused buffer with a head index (Recorder.cpp; exact)
+                 | (o.jetTargeters === false ? 0 : 524288)   // bit 19 (ai, on, ring #8): a jet's targeted-by list as an inline vector of 4, same order (JetAIUpdate.cpp; exact)
+                 | (o.sellVec === false ? 0 : 1048576)   // bit 20 (ai, on, ring #12): the sell list as a vector, same order (BuildAssistant.cpp; exact)
+                 | (o.groupVec === false ? 0 : 2097152)   // bit 21 (ai, on, ring #11): AI group members as a vector with tombstones, same order (AIGroup.cpp; exact)
+                 | (o.aiInline === false ? 0 : 4194304)   // bit 22 (ai, on, phase 12 item 3): states point at their static condition table instead of a vector copy (StateMachine.cpp; exact)
                  | (o.jobSystem === false ? 0 : 67108864)   // bit 26 (query): job-system workers take kernel chunks on the multithreaded build; off: the game thread runs every chunk (GxJobs.cpp; same game)
                  | (o.jobSelfTest === true ? 134217728 : 0)
                  | (o.snapJobs === true ? 268435456 : 0)   // bit 28 (query): with the job system, the range searches' per-tick cell lists compute every unit's cell box as one kernel (PartitionManager.cpp; same game)

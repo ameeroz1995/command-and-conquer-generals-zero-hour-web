@@ -49,6 +49,7 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/Weapon.h"
+#include "Common/GxAiJobs.h"
 
 // Web port (round 5, units are pure data): SlowDeathBehavior's per-unit state is a row of TheGxSlowDeathBehaviors;
 // GXROW_SLOWDEATHBEHAVIOR is this unit's row (the old m_ members), so logic and xfer/CRC order are unchanged.
@@ -570,12 +571,23 @@ void SlowDeathBehavior::gxKernelSimd( UpdateModulePtr *mods, Int begin, Int end,
 }
 #endif
 
+// kernel over [begin, end) (phase 11 job-safe outside verify mode):
+//   reads: the frame, the LOD slow-death scale, the kernelSimd / verify switches, each module's INI data
+//          (sink rate, LOD effects) and its row;
+//   writes: its own row only (sink/midpoint/destruction frames, accelerated scale, gxDue, gxKernelFrame,
+//          gxSnap in verify mode). s_gxTimeScale (verify mode's record of the scale) is written by this
+//          entry on the game thread, before any chunk runs.
+//   Phase 11 (jobSlowDeath, tenth word bit 20): outside verify mode the steps run as job chunks
+//   (gxKernelRange / gxKernelSimdRange). Verify mode keeps a static copy of the rows and counts
+//   mismatches, so it runs here on the game thread.
+// apply: SlowDeathBehavior::gxApply (registered with the kernel; verify check) and gxApplyStep in the
+//        module's own update, main thread.
 void SlowDeathBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();	// read only: fixed for the frame
 	const Real timeScale = TheGameLODManager->getSlowDeathScale();
 	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
-	s_gxTimeScale = timeScale;
+	s_gxTimeScale = timeScale;	// game thread, before the chunks
 #ifdef __EMSCRIPTEN__
 	if (timeScale == 1.0f && (GLES3_Page_Switches4() & 512))	// kernelSimd
 	{
@@ -585,8 +597,12 @@ void SlowDeathBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 			before.clear();
 			for (Int k = begin; k < end; ++k) before.push_back(static_cast<SlowDeathBehavior *>(mods[k])->gxRow());
 		}
+		if (!gxVerify)
+		{
+			gxAiRun<UpdateModulePtr, &SlowDeathBehavior::gxKernelSimdRange>(GXAJ_SLOW_DEATH, mods, begin, end);
+			return;
+		}
 		gxKernelSimd(mods, begin, end, now);
-		if (gxVerify)
 		{
 			// the scalar step on the rows as they were must give the same rows and results
 			for (Int k = begin; k < end; ++k)
@@ -608,6 +624,11 @@ void SlowDeathBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 		return;
 	}
 #endif
+	if (!gxVerify)
+	{
+		gxAiRun<UpdateModulePtr, &SlowDeathBehavior::gxKernelRange>(GXAJ_SLOW_DEATH, mods, begin, end);
+		return;
+	}
 	for (Int k = begin; k < end; ++k)
 	{
 		SlowDeathBehavior *m = static_cast<SlowDeathBehavior *>(mods[k]);
@@ -621,6 +642,25 @@ void SlowDeathBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 		}
 	}
 }
+// phase 11 job bodies (own rows only; the frame and the LOD scale are read, fixed for the tick)
+void SlowDeathBehavior::gxKernelRange( UpdateModulePtr *mods, Int begin, Int end )
+{
+	const UnsignedInt now = TheGameLogic->getFrame();
+	const Real timeScale = TheGameLODManager->getSlowDeathScale();
+	for (Int k = begin; k < end; ++k)
+	{
+		SlowDeathBehavior *m = static_cast<SlowDeathBehavior *>(mods[k]);
+		GxSlowDeathBehaviorRow &r = m->gxRow();
+		r.gxDue = m->gxStep(now, timeScale);
+		r.gxKernelFrame = now;
+	}
+}
+#ifdef __EMSCRIPTEN__
+void SlowDeathBehavior::gxKernelSimdRange( UpdateModulePtr *mods, Int begin, Int end )
+{
+	gxKernelSimd(mods, begin, end, TheGameLogic->getFrame());
+}
+#endif
 void SlowDeathBehavior::gxApply( UpdateModulePtr *mods, Int count )
 {
 	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
