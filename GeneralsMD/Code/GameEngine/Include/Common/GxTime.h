@@ -87,6 +87,10 @@ inline bool gxTimingOn() { return (GLES3_Page_Switches4() & 65536) != 0; }
 inline void gxCount(GxCountId id, unsigned long long k = 1) { if (gxTimingOn()) gxTime().n[id] += k; }
 /// game allocator: counts a heap block taken inside a route search (GXT_PATHFIND scope)
 inline void gxCountPathAlloc(GxCountId id) { if (gxTimingOn() && gxTime().depth[GXT_PATHFIND] > 0) gxTime().n[id]++; }
+/// paths phase 12 arena (measuring only): the innermost marked function inside a route search; GameMemory.cpp
+/// tallies route-search blocks by it ("GXPATHSITE", printed with GXPATHPOOL)
+extern const char *g_gxPathSite;
+struct GxPathSite { const char *prev; explicit GxPathSite(const char *n) : prev(g_gxPathSite) { g_gxPathSite = n; } ~GxPathSite() { g_gxPathSite = prev; } };
 
 struct GxTimeScope
 {

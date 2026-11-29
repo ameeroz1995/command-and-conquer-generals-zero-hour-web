@@ -1698,9 +1698,18 @@ unsigned long long g_gxAllocs = 0;
 // web port (measuring only, tickTiming; paths phase 12 arena): pool blocks taken inside route
 // searches, by pool name; printed by the pathfinder as "GXPATHPOOL"
 static const char *s_gxPathPoolName[48]; static unsigned long long s_gxPathPoolN[48]; static int s_gxPathPools = 0;
+const char *g_gxPathSite = nullptr;	// Common/GxTime.h GxPathSite
+static const char *s_gxPathSiteName[48]; static unsigned long long s_gxPathSiteN[48]; static int s_gxPathSites = 0;
+static void gxTallyPathSite()
+{
+  const char *site = g_gxPathSite ? g_gxPathSite : "(unmarked)";
+  for (int i = 0; i < s_gxPathSites; ++i) if (s_gxPathSiteName[i] == site) { ++s_gxPathSiteN[i]; return; }
+  if (s_gxPathSites < 48) { s_gxPathSiteName[s_gxPathSites] = site; s_gxPathSiteN[s_gxPathSites++] = 1; }
+}
 static void gxTallyPathPool(const char *name)
 {
   if (!gxTimingOn() || gxTime().depth[GXT_PATHFIND] == 0) return;
+  gxTallyPathSite();
   for (int i = 0; i < s_gxPathPools; ++i) if (s_gxPathPoolName[i] == name) { ++s_gxPathPoolN[i]; return; }
   if (s_gxPathPools < 48) { s_gxPathPoolName[s_gxPathPools] = name; s_gxPathPoolN[s_gxPathPools++] = 1; }
 }
@@ -1708,6 +1717,9 @@ void gxPrintPathPools(unsigned int frame)
 {
   printf("GXPATHPOOL f%u:", frame);
   for (int i = 0; i < s_gxPathPools; ++i) printf(" %s %llu", s_gxPathPoolName[i] ? s_gxPathPoolName[i] : "?", s_gxPathPoolN[i]);
+  printf("\n");
+  printf("GXPATHSITE f%u:", frame);
+  for (int i = 0; i < s_gxPathSites; ++i) printf(" %s %llu", s_gxPathSiteName[i], s_gxPathSiteN[i]);
   printf("\n");
 }
 

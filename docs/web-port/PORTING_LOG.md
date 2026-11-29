@@ -5347,3 +5347,21 @@ Level within noise. batchScan on is timed once query's pass lands.
   off 27.7 / 35.1 / 21.4 and 34.6 / 44.9 / 27.0; on 28.0 / 34.2 / 20.4 and 30.8 / 39.0 / 25.6. Frames > 100 ms
   off 7 / 4 and 11 / 7, on 7 / 5 and 7 / 6. Gain in both strikes and aftermath. ON. merge8-ai7 timing pairs
   were held up by load 15-27 from other lanes (offA 14.0 ms/frame at load 14); they follow.
+- routeRing merge8-ai7 timing (36,004 frames, mt, tickTiming off, load 6-14): 14.0 / 13.25 ms per frame off,
+  13.69 on (the second "on" run lost its lane to another job): level. Stays ON from the battle pairs.
+
+## 2026-11-29 — paths, phase 12 arena: pathScratch ON (route-search lists keep their storage)
+- GXPATHSITE (measuring only, tickTiming): route-search blocks by the innermost marked function (GxPathSite in
+  Common/GxTime.h, tally in GameMemory.cpp). Battle, 1800 frames: heapPush 143 k (the open list's heap: 63%),
+  flowField 96 k (incl. start-up field builds), findPath 46 k, prependCells 7.6 k, internalFindPath 6 k.
+- Cause of heapPush: releaseOpenList swapped the heap into a local vector, so every search grew it again
+  from nothing (16 .. 1024-byte blocks, doubling).
+- pathScratch (ninth word bit 7, ON, same game): releaseOpenList walks the heap in place and clears it (it
+  keeps its storage); findPath's refine points and the flow-field walk's cells use shared lists leased to one
+  user at a time (a nested user gets a local list, as before). Only where the storage lives changes.
+- Gates on paths-ps3 (mt, on): referee.rep 9000 and merge8-ai7.rep 36,004 frames match.
+- Allocations (battle, tickTiming): pathAllocs 164.4 -> 60.8 per tick, all allocs 1196 -> 1091 per tick;
+  heapPush blocks 143,424 -> 11. Pathfind 4.41 -> 4.37 ms/tick.
+- Timing (no-draw battle, mt, tickTiming off, swapped pairs, load 3-9), work ms/tick armies / strikes / aftermath:
+  off 21.8 / 24.9 / 17.8 and 21.6 / 24.5 / 16.9; on 21.6 / 25.1 / 17.3 and 22.3 / 24.7 / 17.4: level. Frames > 100 ms
+  3 / 0 / 0 and 3 / 1 / 0 off, 3 / 1 / 0 and 3 / 0 / 0 on. ON for the allocations (-104 per tick) at no cost.
