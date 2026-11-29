@@ -30,6 +30,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/GxUnitStore.h"
 #include "Common/GxTime.h"
+#include "GameLogic/Module/GxPathsKernels.h"	// phase 11: gxPkFor, GxPkSinks
 #include "Common/GxMatchRules.h"
 #include "GameLogic/GxLocoAngle.h"
 
@@ -1145,7 +1146,7 @@ void AIUpdateInterface::gxMovementPassStep()
 // its route is computed for the whole list before any unit moves, then the apply loop moves them in
 // object-ID order. Per slot, valid for this frame, used only if the unit's route and position are
 // still the ones the kernel saw (otherwise doLocomotor computes it again).
-struct GxCpopRow
+struct alignas(64) GxCpopRow	// phase 11: a row per cache line(s), so kernels on two threads never write one line
 {
 	UnsignedInt frame;
 	const Path *path;
@@ -1158,23 +1159,29 @@ struct GxCpopRow
 };
 static std::vector<GxCpopRow> s_gxCpop;	// by store slot
 
-// kernel over slots list[begin, end)
-// reads: store obj; per unit its AI goal type, route, locomotor set, position; the pathfinder grid
-//        (cells, obstacle and unit-goal marks: nobody moves during this phase)
-// writes: its own s_gxCpop row and its own route's point-on-path cache (Path::m_cpop*)
-// no allocation, events, RNG or object changes (cpopSegments, off, builds its segment list on first
-// use: that allocates, so it is the one exception)
-static void gxMoveKernel(const int *list, int begin, int end, UnsignedInt frame)
+// what the move pass's kernels share: the slot list, the frame, the chunks' counters
+struct GxMoveCtx { const int *list; UnsignedInt frame; GxPkSinks *sinks; };
+
+// kernel over slots list[begin, end) (GxPkKernel)
+// reads: store obj; per unit its AI goal type, route, locomotor set, position, KINDOF / dead flags; the route's
+//        nodes and flat segments (built before the kernel: gxPrepareSegs); the pathfinder grid
+// writes: its own s_gxCpop row and its own route's point-on-path cache (Path::m_cpop*; every route has one
+//         owner, AIUpdateInterface::friend_setPath / destroyPath); counters to its chunk's sink
+// no allocation, events, RNG, object changes or shared writes (verify mode's GXVERIFY tallies excepted: verify
+// runs serially)
+static void gxMoveKernel(void *ctxp, int begin, int end, int chunk)
 {
+	const GxMoveCtx &ctx = *static_cast<const GxMoveCtx *>(ctxp);
+	GxPkSinkScope sink(ctx.sinks->at(chunk));
 	for (int i = begin; i < end; ++i)
 	{
-		const int s = list[i];
+		const int s = ctx.list[i];
 		Object *obj = TheGxUnitStore.obj[s];
 		if (!obj || obj->isDestroyed())
 			continue;
 		AIUpdateInterface *ai = obj->getAI();
 		if (ai)
-			ai->gxMoveKernelStep(s_gxCpop[s], frame);
+			ai->gxMoveKernelStep(s_gxCpop[s], ctx.frame);
 	}
 }
 
@@ -1206,51 +1213,63 @@ Bool AIUpdateInterface::gxTakeKernelPoint(const Coord3D &pos, ClosestPointOnPath
 }
 
 // match rule locoSimd: the locomotor's heading atan2(goal - position) of every unit the route kernel
-// just served, 4 per wasm SIMD op (gxLocoAtan2x4, the same floats as the scalar gxLocoAtan2)
-static void gxLocoAngleKernel(const int *list, int n, UnsignedInt frame)
+// just served, 4 per wasm SIMD op (gxLocoAtan2x4, the same floats as the scalar gxLocoAtan2, checked in
+// verify mode), so how the served rows group into fours does not change any angle.
+// Kernel over slots list[begin, end) (GxPkKernel). reads: its own s_gxCpop rows (frame, pos, posOnPath);
+// writes: their angle fields; counters to its chunk's sink. Works in blocks of up to 16 served rows on the stack.
+static void gxLocoAngleKernel(void *ctxp, int begin, int end, int chunk)
 {
-	static std::vector<int> s_rows;
-	static std::vector<Real> s_dy, s_dx, s_a;
-	s_rows.clear(); s_dy.clear(); s_dx.clear();
-	for (int i = 0; i < n; ++i)
+	const GxMoveCtx &ctx = *static_cast<const GxMoveCtx *>(ctxp);
+	GxPkSinkScope sink(ctx.sinks->at(chunk));
+	int rows[16];
+	alignas(16) Real dy[16], dx[16], a[16];
+	int i = begin;
+	while (i < end)
 	{
-		GxCpopRow &row = s_gxCpop[list[i]];
-		if (row.frame != frame)
-			continue;
-		s_rows.push_back(list[i]);
-		s_dy.push_back(row.info.posOnPath.y - row.pos.y);	// as the locomotor computes it
-		s_dx.push_back(row.info.posOnPath.x - row.pos.x);
-	}
-	const int m = (int)s_rows.size();
-	s_a.resize(m);
-	int k = 0;
+		int m = 0;
+		for (; i < end && m < 16; ++i)
+		{
+			const GxCpopRow &row = s_gxCpop[ctx.list[i]];
+			if (row.frame != ctx.frame)
+				continue;
+			rows[m] = ctx.list[i];
+			dy[m] = row.info.posOnPath.y - row.pos.y;	// as the locomotor computes it
+			dx[m] = row.info.posOnPath.x - row.pos.x;
+			++m;
+		}
+		int k = 0;
 #ifdef __EMSCRIPTEN__
-	for (; k + 4 <= m; k += 4)
-		wasm_v128_store(&s_a[k], gxLocoAtan2x4(wasm_v128_load(&s_dy[k]), wasm_v128_load(&s_dx[k])));
-	gxCount(GXC_LOCO_SIMD_ANGLES, k);
+		for (; k + 4 <= m; k += 4)
+			wasm_v128_store(&a[k], gxLocoAtan2x4(wasm_v128_load(&dy[k]), wasm_v128_load(&dx[k])));
+		gxCount(GXC_LOCO_SIMD_ANGLES, k);
 #endif
-	for (; k < m; ++k)
-		s_a[k] = gxLocoAtan2(s_dy[k], s_dx[k]);
-	for (int j = 0; j < m; ++j)
-	{
-		GxCpopRow &row = s_gxCpop[s_rows[j]];
-		row.angleFrame = frame; row.angleDy = s_dy[j]; row.angleDx = s_dx[j]; row.angle = s_a[j];
+		for (; k < m; ++k)
+			a[k] = gxLocoAtan2(dy[k], dx[k]);
+		for (int j = 0; j < m; ++j)
+		{
+			GxCpopRow &row = s_gxCpop[rows[j]];
+			row.angleFrame = ctx.frame; row.angleDy = dy[j]; row.angleDx = dx[j]; row.angle = a[j];
+		}
 	}
 }
 
 // switch locoKernel (eighth word bit 8): the two terrain checks every ground locomotor's
 // moveTowardsPosition makes at the unit's position (valid movement terrain for its locomotor, the layer
 // height under it), for every unit the route kernel just served, before any of them moves.
-// Reads the pathfinder grid and the terrain (nobody moves during this phase); writes its own rows.
-static void gxLocoGroundKernel(const int *list, int n, UnsignedInt frame)
+// Kernel over slots list[begin, end) (GxPkKernel). reads: its own s_gxCpop rows, the unit's locomotor and
+// layer, the pathfinder grid and the terrain heights (nobody moves during this phase); writes: its own rows'
+// ground fields. No counters, allocation or shared writes.
+static void gxLocoGroundKernel(void *ctxp, int begin, int end, int)
 {
-	for (int i = 0; i < n; ++i)
+	const GxMoveCtx &ctx = *static_cast<const GxMoveCtx *>(ctxp);
+	const UnsignedInt frame = ctx.frame;
+	for (int i = begin; i < end; ++i)
 	{
-		GxCpopRow &row = s_gxCpop[list[i]];
+		GxCpopRow &row = s_gxCpop[ctx.list[i]];
 		row.groundFrame = ~0u;
 		if (row.frame != frame)
 			continue;
-		Object *obj = TheGxUnitStore.obj[list[i]];
+		Object *obj = TheGxUnitStore.obj[ctx.list[i]];
 		AIUpdateInterface *ai = obj ? obj->getAI() : nullptr;
 		const Locomotor *loco = ai ? ai->getCurLocomotor() : nullptr;
 		if (!loco)
@@ -1336,12 +1355,28 @@ void gxRunMovementPass()
 			s_gxCpop.resize(TheGxUnitStore.size() + 256, none);
 		}
 		GxTimeScope gxTimeKernel(GXT_MOVE_KERNEL);
-		gxMoveKernel(s_list.data(), 0, (int)s_list.size(), TheGameLogic->getFrame());
+		// prepare, main thread: every route's flat segments, so the kernel never allocates (cpopSegments)
+		extern int GLES3_Page_Switches3();
+		if (GLES3_Page_Switches3() & 1)
+			for (size_t i = 0; i < s_list.size(); ++i)
+			{
+				Object *obj = TheGxUnitStore.obj[s_list[i]];
+				AIUpdateInterface *ai = obj && !obj->isDestroyed() ? obj->getAI() : nullptr;
+				if (ai && ai->getPath())
+					ai->getPath()->gxPrepareSegs();
+			}
+		// kernels (one fork/join each once the job core lands; serial chunks in row order for now)
+		static GxPkSinks s_sinks;
+		GxMoveCtx ctx = { s_list.data(), TheGameLogic->getFrame(), &s_sinks };
+		const int n = (int)s_list.size();
+		s_sinks.prepare(gxPkChunks(n));
+		gxPkFor(gxMoveKernel, &ctx, n);
 		if (gxMatchRule(GXRULE_LOCO_SIMD))
-			gxLocoAngleKernel(s_list.data(), (int)s_list.size(), TheGameLogic->getFrame());
+			gxPkFor(gxLocoAngleKernel, &ctx, n);
 		extern int GLES3_Page_Switches8();
 		if (GLES3_Page_Switches8() & 256)
-			gxLocoGroundKernel(s_list.data(), (int)s_list.size(), TheGameLogic->getFrame());
+			gxPkFor(gxLocoGroundKernel, &ctx, n);
+		s_sinks.merge();
 	}
 	// apply, in object-ID order: locomotion, physics forces, positions, grid marks
 	for (size_t i = 0; i < s_list.size(); ++i)

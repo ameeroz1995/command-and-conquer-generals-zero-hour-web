@@ -988,6 +988,34 @@ static Int gxCpopSimd(const Real *sx, const Real *sy, const Real *dx, const Real
  *
  * return along-path distance to the end will be returned as function result
  */
+// web port (cpopSegments): the optimized segments of the route, as computePointOnPath's walk visits them
+void Path::gxPrepareSegs()
+{
+	if (m_gxSegsValid || m_path == nullptr)
+		return;
+	m_gxSegs.clear();
+	Coord2D d; Real l;
+	const PathNode *p = m_path;
+	for (const PathNode *n = p->getNextOptimized(&d, &l); n != nullptr; n = n->getNextOptimized(&d, &l)) {
+		GxSeg g; g.prev = p; g.node = n; g.prevPos = *p->getPosition(); g.nodePos = *n->getPosition();
+		g.dir = d; g.len = l; g.last = n->getNextOptimized() == nullptr;
+		m_gxSegs.push_back(g);
+		p = n;
+	}
+	const size_t ns = m_gxSegs.size();
+	m_gxSx.resize(ns); m_gxSy.resize(ns); m_gxDx.resize(ns); m_gxDy.resize(ns); m_gxLen.resize(ns); m_gxCum.resize(ns + 1);
+	Real cum = 0.0f;
+	for (size_t q = 0; q < ns; ++q)
+	{
+		const GxSeg &g = m_gxSegs[q];
+		m_gxSx[q] = g.prevPos.x; m_gxSy[q] = g.prevPos.y; m_gxDx[q] = g.dir.x; m_gxDy[q] = g.dir.y; m_gxLen[q] = g.len;
+		m_gxCum[q] = cum; cum += g.len;
+	}
+	m_gxCum[ns] = cum;
+	m_gxSegsValid = TRUE;
+	gxCount(GXC_CPOP_REBUILDS); gxCount(GXC_CPOP_REBUILD_SEGS, ns);	// web port: GXTIME
+}
+
 void Path::computePointOnPath(
 	const Object* obj,
 	const LocomotorSet& locomotorSet,
@@ -1041,29 +1069,8 @@ void Path::computePointOnPath(
 	const Bool gxSegs = FALSE, gxVerifySegs = FALSE;
 #endif
 	if (gxSegs) {
-		if (!m_gxSegsValid) {	// the optimized segments, as the loop below walks them
-			m_gxSegs.clear();
-			Coord2D d; Real l;
-			const PathNode *p = m_path;
-			for (const PathNode *n = p->getNextOptimized(&d, &l); n != nullptr; n = n->getNextOptimized(&d, &l)) {
-				GxSeg g; g.prev = p; g.node = n; g.prevPos = *p->getPosition(); g.nodePos = *n->getPosition();
-				g.dir = d; g.len = l; g.last = n->getNextOptimized() == nullptr;
-				m_gxSegs.push_back(g);
-				p = n;
-			}
-			const size_t ns = m_gxSegs.size();
-			m_gxSx.resize(ns); m_gxSy.resize(ns); m_gxDx.resize(ns); m_gxDy.resize(ns); m_gxLen.resize(ns); m_gxCum.resize(ns + 1);
-			Real cum = 0.0f;
-			for (size_t q = 0; q < ns; ++q)
-			{
-				const GxSeg &g = m_gxSegs[q];
-				m_gxSx[q] = g.prevPos.x; m_gxSy[q] = g.prevPos.y; m_gxDx[q] = g.dir.x; m_gxDy[q] = g.dir.y; m_gxLen[q] = g.len;
-				m_gxCum[q] = cum; cum += g.len;
-			}
-			m_gxCum[ns] = cum;
-			m_gxSegsValid = TRUE;
-			gxCount(GXC_CPOP_REBUILDS); gxCount(GXC_CPOP_REBUILD_SEGS, ns);	// web port: GXTIME
-		}
+		if (!m_gxSegsValid)	// the optimized segments, as the loop below walks them
+			gxPrepareSegs();
 		const Int ns = (Int)m_gxSegs.size();
 		const Bool gxSimd = (GLES3_Page_Switches4() & 262144) != 0 && ns > 0;	// switch cpopSimd (fourth word bit 18)
 		if (gxSimd)

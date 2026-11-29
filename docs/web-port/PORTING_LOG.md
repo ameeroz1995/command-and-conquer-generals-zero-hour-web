@@ -5365,3 +5365,22 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Timing (no-draw battle, mt, tickTiming off, swapped pairs, load 3-9), work ms/tick armies / strikes / aftermath:
   off 21.8 / 24.9 / 17.8 and 21.6 / 24.5 / 16.9; on 21.6 / 25.1 / 17.3 and 22.3 / 24.7 / 17.4: level. Frames > 100 ms
   3 / 0 / 0 and 3 / 1 / 0 off, 3 / 1 / 0 and 3 / 0 / 0 on. ON for the allocations (-104 per tick) at no cost.
+
+## 2026-11-29 — paths, phase 11 groundwork (no job core yet; same game, gates only)
+- Range kernels in the job core's shape (query's draft GxJobKernel: ctx, begin, end, chunkIndex), run by
+  gxPkFor in 256-row chunks one after another on the calling thread (GxPathsKernels.h); it becomes
+  gxParallelFor when the core lands.
+- Move pass (AIUpdate.cpp): gxMoveKernel, gxLocoAngleKernel, gxLocoGroundKernel are range kernels with their
+  reads / writes above them. Split out of the kernel: the routes' flat segment lists (cpopSegments) are
+  built on the main thread first (Path::gxPrepareSegs, the same list computePointOnPath built), so the kernel
+  never allocates; the angle kernel's static lists are gone (blocks of 16 rows on the stack; SIMD and scalar
+  angles are the same floats, as verify mode checks). Each route has one owner, so the point-on-path cache a
+  kernel writes is its own row's.
+- False sharing: GxCpopRow and the eight paths module rows run by ai's per-kind hook (DeployStyle, Jet, Missile,
+  Railroad, AnimationSteering, Dock, Float, QueueProductionExit GxState) are alignas(64); kernel counters go to
+  one alignas(64) GxCountSink per chunk (thread_local g_gxCountSink, merged after the join); the route-search
+  site marker is thread_local.
+- Not paths' to split: the physics bulk pass (collide's physBulk; physKernel rides on it, OFF). Route searches
+  write shared grid info and stay on main.
+- Gates on paths-p11a (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match. Counters still add up
+  (moveKernelPoints 465.6 = moveKernelTaken 465.6 per tick).

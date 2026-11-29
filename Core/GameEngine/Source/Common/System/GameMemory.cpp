@@ -1698,7 +1698,8 @@ unsigned long long g_gxAllocs = 0;
 // web port (measuring only, tickTiming; paths phase 12 arena): pool blocks taken inside route
 // searches, by pool name; printed by the pathfinder as "GXPATHPOOL"
 static const char *s_gxPathPoolName[48]; static unsigned long long s_gxPathPoolN[48]; static int s_gxPathPools = 0;
-const char *g_gxPathSite = nullptr;	// Common/GxTime.h GxPathSite
+thread_local const char *g_gxPathSite = nullptr;	// Common/GxTime.h GxPathSite (per thread: kernels may set it)
+thread_local GxCountSink *g_gxCountSink = nullptr;	// Common/GxTime.h (phase 11: a kernel chunk's counters)
 static const char *s_gxPathSiteName[48]; static unsigned long long s_gxPathSiteN[48]; static int s_gxPathSites = 0;
 static void gxTallyPathSite()
 {

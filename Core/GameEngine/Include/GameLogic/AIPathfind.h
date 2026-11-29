@@ -173,6 +173,9 @@ public:
 
 	/// Given a location, return nearest location on path, and along-path dist to end as function result
 	void computePointOnPath( const Object *obj, const LocomotorSet& locomotorSet, const Coord3D& pos, ClosestPointOnPathInfo& out);
+	/// web port (cpopSegments; phase 11): build the flat segment list now if it is stale. The move pass calls it on
+	/// the main thread before its kernel, so the kernel never allocates (same list as a build inside computePointOnPath)
+	void gxPrepareSegs();
 
 	/// Given a location, return nearest location on path, and along-path dist to end as function result
 	void peekCachedPointOnPath( Coord3D& pos ) const {pos = m_cpopOut.posOnPath;}
