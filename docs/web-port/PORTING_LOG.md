@@ -5433,3 +5433,9 @@ Level within noise. batchScan on is timed once query's pass lands.
   same with snapshot off is clean (soa-49), as are storePairs alone and physBulk + physSimd alone. The job switches
   (pairJobs / physJobs) were not the cause: the crash shows with them off and with jobSystem off.
 - The automatic default (on when cross-origin isolated, 4+ cores) is withdrawn: snapshot is off until the crash is found.
+- Root cause (2026-11-29): not the snapshot. Six AI module destructors (DeliverPayload, Dozer, Jet, SupplyTruck,
+  Worker, Railroad; round 5 rows, f1da7a6) released their GxState row and then read it; ~DeliverPayloadAIUpdate
+  deleted a state machine through the freed row ("null function", stack captured over DevTools). Fixed in 48c38be
+  (release last). soa-50: the crash setup (tickTiming + storePairs + physBulk + physSimd + snapshot) runs the whole
+  battle, no errors; referee, collide-snap, collide-hulks and merge8-ai7 (36004, mt) match. A scan of all 43
+  destructors that release a row finds no other case. Snapshot stays off until main decides.
