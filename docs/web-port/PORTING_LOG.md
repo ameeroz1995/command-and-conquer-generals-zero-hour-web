@@ -5382,3 +5382,24 @@ Level within noise. batchScan on is timed once query's pass lands.
   4625 runs 0 mismatches, the page logged "a job-system worker failed; the game thread took over its work".
 - Gates (query-93c, mt, with query's snapJobs / cullJobs work in the tree): referee 9000 and merge8-ai7 36004 match,
   GXVERIFY 0 mismatches. (collide's physJobs "null function" turned out to be a game-thread crash, not the core.)
+
+## Phase 11 query: snapJobs (ninth word bit 28) and cullJobs (bit 29) on gxParallelFor, both OFF (no gain); class-bit skip (exact, no switch)
+- Measured first (query-91m, moduleCost on, ranking only): the scanManager cell-list build costs boxes+count 0.131,
+  class bits 0.122, scatter 0.049, copies 0.014, prefix 0.002 ms/tick (1462 slots, 3536 cells); patch 0.236; bsCull 0.066.
+- Class-bit skip: the per-cell / per-COI class bits (laserCells / stealthCells) are only read with one of those
+  switches on. With both off gxClassOf returns 0 and the build / patch class loops are skipped. Exact. Tick timers
+  (2-core lane): snapBuild 0.34 -> 0.21-0.23, snapPatch 0.24 -> 0.12-0.15 ms/tick.
+- snapJobs: the build's per-slot box / radius pass as one kernel (the per-ID cache, the only Object reads, filled on
+  the game thread first; counting stays serial in slot order). Same lists.
+- cullJobs: before the scan pass, every scanner's batchScan store cull as one kernel (one chunk per scanner, every
+  player's bit but the scanner's own); each scan keeps the survivors its own mask allows. Used only while the store is
+  unchanged (epoch + size). Battle: 57% of batch calls take it (the rest are batch calls outside the pass).
+  Verify (battle, query-92): 20,000 lists checked, 0 mismatches against each scan's own cull.
+  merge8-ai7 never reaches the batchScan path (its rules), so the replay gates don't exercise cullJobs.
+- Gates (query-92 and query-93c, mt): referee 9000 and merge8-ai7 36004 match, GXVERIFY 0 mismatches.
+- Work pairs (query-93c, battle, mt, exclusive = 6 cores, jobSystem on both arms, tickTiming off, load < 6 / < 8):
+  snapJobs strikes off 24.5 / 25.3, on 24.9 / 26.0; armies off 20.5 / 23.5, on 23.0 / 21.6.
+  cullJobs strikes off 26.2 / 24.2, on 25.3 / 25.8; armies off 22.0 / 21.0, on 22.9 / 22.0; heap at battle end
+  1361 MB off vs 1445 MB on (not explained yet). No gain: both OFF. The work they move is 0.1-0.25 ms/tick, about
+  one fork/join's worth plus wake latency, so they can't show on a ~25 ms tick.
+- Snapshot: both read live columns; neither is a snapshot reader yet (collide's GxSnapshot.h is not on merge9).

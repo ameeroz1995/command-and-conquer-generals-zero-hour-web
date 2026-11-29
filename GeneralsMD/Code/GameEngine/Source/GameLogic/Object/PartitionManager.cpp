@@ -109,6 +109,7 @@
 
 #ifdef PM_CACHE_TERRAIN_HEIGHT
 #include "Common/MapObject.h"
+#include "Common/GxJobs.h"	// web port (phase 11): snapJobs, cullJobs
 #endif
 
 // web port: performance switches (gles3_wrapper.cpp) and verify counters
@@ -1378,9 +1379,12 @@ const std::type_info *g_gxLaserFilterType = nullptr;	// PartitionFilterPointDefe
 // a detector scan may skip a cell holding none. The stealthed status changes only through
 // Object::setStatus (and the constructor / a load), which recount the object's COIs (gxRefreshClass).
 const std::type_info *g_gxStealthFilterType = nullptr;	// PartitionFilterStealthedOrStealthGarrisoned
+// web port: the class bits are read only with laserCells or stealthCells on; with both off every object's
+// class is 0 and the per-cell class loops are skipped (they cost ~0.12 ms/tick in the build alone).
+static inline bool gxClassesOn() { return (GLES3_Page_Switches8() & (32 | (Int)0x80000000)) != 0; }
 UnsignedByte gxClassOf(const Object *o)
 {
-	if (!o)
+	if (!o || !gxClassesOn())
 		return 0;
 	UnsignedByte c = o->isAnyKindOf(g_gxLaserKinds) ? 1 : 0;
 	if (o->testStatus(OBJECT_STATUS_STEALTHED))
@@ -4631,6 +4635,18 @@ static std::vector<UnsignedInt> s_gxSnapStamp;			// per slot: last search that l
 static std::vector<Real> s_gxSnapR;	// per slot: max(bounding circle, bounding sphere) radius, as the COIs' cached place
 static UnsignedInt s_gxSnapSearch = 0, s_gxSnapFrame = ~0u, s_gxSnapEpoch = 0;
 struct GxScanRequest { UnsignedInt frame; Real range; UnsignedInt qualifiers; };
+// switch cullJobs (ninth word bit 29; same game): before the scan pass, every scanner's batchScan cull runs as
+// one job-system kernel (one chunk per scanner) with every player's bit but the scanner's own; each scan then keeps the survivors its own
+// mask allows. Same slots in the same order: the cull's tests are per slot, and the mask test is the cull's own.
+// Used only while the store is the one the kernel read (same epoch and size: no slot moved or was added).
+struct GxPrecull { Real px, py, lim0, range; const Object *o; UnsignedInt mask; };
+static std::vector<GxPrecull> s_gxPrecull;
+static GxChunkOut<Int> s_gxPrecullOut;
+static std::vector<Int> s_gxPrecullN;
+static Int s_gxPrecullCur = -1, s_gxPrecullSize = -1;
+static UnsignedInt s_gxPrecullEpoch = 0;
+static inline bool gxCullJobs() { return (GLES3_Page_Switches9() & 536870912) != 0; }	// ninth word bit 29
+static void gxPrecullPass(const std::vector<int> &scanners, const std::unordered_map<Int, GxScanRequest> &req, UnsignedInt frame);
 static std::unordered_map<Int, GxScanRequest> s_gxScanRequests;	// by object ID: the last plain enemy scan asked for
 struct GxCachedSearch { ObjectID closest; Real dist; Coord3D vec; std::vector<std::pair<ObjectID, Real> > list; };
 // The tick's answers: open addressing over keys, entries reused across ticks (their lists keep their
@@ -4797,6 +4813,8 @@ static inline __attribute__((always_inline)) void gxSnapBox(const GxUnitStore &S
 	box[0] = x0; box[1] = y0; box[2] = x1; box[3] = y1;
 }
 
+static inline bool gxSnapJobs() { return (GLES3_Page_Switches9() & 268435456) != 0; }	// ninth word bit 28
+
 static void gxBuildStoreSnapshot(Int cellCountX, Int cellCountY)
 {
 	GxTimeScope gxT(GXT_SNAP);	// tickTiming
@@ -4812,6 +4830,44 @@ static void gxBuildStoreSnapshot(Int cellCountX, Int cellCountY)
 	box.resize(4 * n);
 	s_gxBaseId.resize(n);
 	const Bool cachedR = (GLES3_Page_Switches4() & 0x80000000u) != 0;	// loop-invariant switch read hoisted
+	if (cachedR && gxSnapJobs())
+	{
+		// switch snapJobs (ninth word bit 28; same game): the per-ID cache is filled here on the game thread
+		// (the only part that reads Objects), then every slot's box and radius are one job-system kernel that
+		// reads the store columns and the cache only and writes its own slots' box / s_gxSnapR. Counting stays
+		// here, in slot order, so the lists are the same.
+		for (Int s = 0; s < n; ++s)
+		{
+			s_gxBaseId[s] = S.id[s];
+			Object *o = S.obj[s];
+			const Int id = S.id[s];
+			if (!o || (id < (Int)s_gxIdPd.size() && s_gxIdPd[id]))
+				continue;
+			if (id >= (Int)s_gxIdPd.size())
+			{
+				s_gxIdPd.resize(max<size_t>(id + 1, s_gxIdPd.size() * 2), 0);
+				s_gxIdSphere.resize(s_gxIdPd.size(), 0.0f);
+			}
+			s_gxIdPd[id] = o->friend_getPartitionData() != nullptr ? 1 : -1;	// as gxSnapBox's cached branch
+			s_gxIdSphere[id] = o->getGeometryInfo().getBoundingSphereRadius();
+		}
+		struct BoxJob { const GxUnitStore *S; Int cx, cy; Int *box; };
+		BoxJob job = { &S, cellCountX, cellCountY, box.data() };
+		gxParallelFor([](void *ctx, int b, int e, int) {
+			const BoxJob &j = *static_cast<BoxJob *>(ctx);
+			for (int s = b; s < e; ++s)
+				gxSnapBox(*j.S, s, j.cx, j.cy, &j.box[4 * s], TRUE);
+		}, &job, n);
+		for (Int s = 0; s < n; ++s)
+		{
+			if (box[4 * s] < 0)
+				continue;
+			for (Int y = box[4 * s + 1]; y <= box[4 * s + 3]; ++y)
+				for (Int x = box[4 * s]; x <= box[4 * s + 2]; ++x)
+					++s_gxSnapStart[y * cellCountX + x + 1];
+		}
+	}
+	else
 	for (Int s = 0; s < n; ++s)
 	{
 		s_gxBaseId[s] = S.id[s];
@@ -4836,7 +4892,7 @@ static void gxBuildStoreSnapshot(Int cellCountX, Int cellCountY)
 				s_gxSnapSlots[fill[y * cellCountX + x]++] = s;
 	}
 	s_gxSnapClass.assign(cells, 0);
-	for (Int s = 0; s < n; ++s)
+	for (Int s = 0, sEnd = gxClassesOn() ? n : 0; s < sEnd; ++s)	// all 0 with laserCells and stealthCells off
 	{
 		const UnsignedByte c = box[4 * s] >= 0 ? gxClassOf(S.obj[s]) : 0;
 		if (c)
@@ -4984,8 +5040,9 @@ static Bool gxPatchStoreSnapshot(Int cellCountX, Int cellCountY)
 		s_gxSnapBeg[c] = beg;
 		s_gxSnapEnd[c] = (Int)s_gxSnapSlots.size();
 		unsigned char cls = 0;
-		for (Int k = beg; k < s_gxSnapEnd[c]; ++k)
-			cls |= gxClassOf(S.obj[s_gxSnapSlots[k]]);
+		if (gxClassesOn())	// all 0 with laserCells and stealthCells off
+			for (Int k = beg; k < s_gxSnapEnd[c]; ++k)
+				cls |= gxClassOf(S.obj[s_gxSnapSlots[k]]);
 		s_gxSnapClass[c] = cls | s_gxSnapClassBase[c];	// base: may hold marks of class changes since the build (more is safe)
 	}
 	s_gxCurBox.assign(s_gxBaseBox.begin(), s_gxBaseBox.begin() + 4 * s_gxBaseN);
@@ -5273,6 +5330,9 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 		const std::vector<int> scanners = TheGxUnitStore.pass(GXB_SCAN);	// a copy: the pass may add to the store
 		extern bool gxMatchRule(unsigned int rule);
 		const Bool gxBatchPass = gxMatchRule(67108864 /* GXRULE_BATCH_SCAN */);
+		const Bool gxPre = gxBatchPass && gxCullJobs();
+		if (gxPre)
+			gxPrecullPass(scanners, s_gxScanRequests, frame);	// switch cullJobs: every scanner's cull at once
 		for (size_t i = 0; i < scanners.size(); ++i)
 		{
 			Object *o = TheGxUnitStore.obj[scanners[i]];
@@ -5286,7 +5346,9 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 			// batchScan (the AI's match rule GXRULE_BATCH_SCAN): the pass's walks take the batch path (same answers)
 			s_gxBatchMe = gxBatchPass ? o : nullptr;
 			s_gxBatchRange = r->second.range;
+			s_gxPrecullCur = gxPre ? (Int)i : -1;
 			TheAI->findClosestEnemy(o, r->second.range, r->second.qualifiers, nullptr, nullptr);
+			s_gxPrecullCur = -1;
 			s_gxBatchMe = nullptr;
 			s_gxInScanPass = false;
 		}
@@ -5811,6 +5873,117 @@ Object *PartitionManager::gxClosestImpl(const Object *obj, const Coord3D *pos, R
 static std::vector<Int> s_gxBatchSurv;
 static unsigned s_gxBatchChecked, s_gxBatchBad, s_gxBatchFallbacks, s_gxBatchNested;
 
+/// batchScan's store cull for one seeker: the slots [b, e) that could be enemies (player bit in gxMask; none =
+/// bit MAX_PLAYER_COUNT) with a place within lim0 + their radius, ascending, written to surv; returns how many.
+/// Reads the store's place / player columns only (any thread). cullJobs runs it for a whole scan pass at once.
+static inline __attribute__((always_inline)) Int gxBatchCullRange(const GxUnitStore &S, Int b, Int n, Real px, Real py, Real lim0, UnsignedInt gxMask, Int *__restrict surv)
+{
+	const UnsignedInt none = 1u << MAX_PLAYER_COUNT;
+	Int nSurv = 0;
+	Int s = b;
+#ifdef __wasm_simd128__
+	const v128_t sx = wasm_f32x4_splat(px), sy = wasm_f32x4_splat(py), sl = wasm_f32x4_splat(lim0), big = wasm_f32x4_splat(100000.0f);
+	const v128_t em = wasm_i32x4_splat((Int)gxMask), vn = wasm_i32x4_splat((Int)none), z = wasm_i32x4_splat(0);
+	#define GX_CULL4(b) ([&]() -> UnsignedInt { \
+		const v128_t vr = wasm_v128_load(&S.placeR[s + b]), pb = wasm_v128_load(&S.playerBit[s + b]); \
+		const v128_t en = wasm_i32x4_ne(wasm_v128_and(wasm_v128_bitselect(vn, pb, wasm_i32x4_eq(pb, z)), em), z); \
+		const v128_t dx = wasm_f32x4_sub(wasm_v128_load(&S.placeX[s + b]), sx), dy = wasm_f32x4_sub(wasm_v128_load(&S.placeY[s + b]), sy); \
+		const v128_t lim = wasm_f32x4_add(sl, vr), d2 = wasm_f32x4_add(wasm_f32x4_mul(dx, dx), wasm_f32x4_mul(dy, dy)); \
+		return (UnsignedInt)wasm_i32x4_bitmask(wasm_v128_and(wasm_v128_and(en, wasm_f32x4_lt(vr, big)), wasm_v128_not(wasm_f32x4_gt(d2, wasm_f32x4_mul(lim, lim))))); }())
+	for (; s + 8 <= n; s += 8)
+	{
+		for (UnsignedInt m = GX_CULL4(0) | (GX_CULL4(4) << 4); m; m &= m - 1)
+			surv[nSurv++] = s + __builtin_ctz(m);
+	}
+	#undef GX_CULL4
+#endif
+	for (; s < n; ++s)
+	{
+		const UnsignedInt pb = S.playerBit[s];
+		const Real dx = S.placeX[s] - px, dy = S.placeY[s] - py, lim = lim0 + S.placeR[s];
+		surv[nSurv] = s;
+		nSurv += (((pb ? pb : none) & gxMask) != 0) & (S.placeR[s] < 100000.0f) & !(dx * dx + dy * dy > lim * lim);
+	}
+	return nSurv;
+}
+
+static Bool gxPrecullTake(const Object *obj, Real maxDist, Int n, UnsignedInt gxMask, Int *surv, Int *nSurv)
+{
+	const Int i = s_gxPrecullCur;
+	if (i < 0 || i >= (Int)s_gxPrecull.size() || s_gxPrecull[i].o != obj || s_gxPrecull[i].range != maxDist
+		|| n != s_gxPrecullSize || TheGxUnitStore.epoch() != s_gxPrecullEpoch)
+		return FALSE;
+	const GxUnitStore &S = TheGxUnitStore;
+	const UnsignedInt none = 1u << MAX_PLAYER_COUNT;
+	const std::vector<Int> &v = s_gxPrecullOut[i];
+	Int k = 0;
+	for (Int j = 0, m = s_gxPrecullN[i]; j < m; ++j)
+	{
+		const Int sl = v[j];
+		const UnsignedInt pb = S.playerBit[sl];
+		surv[k] = sl;
+		k += ((pb ? pb : none) & gxMask) != 0;
+	}
+	*nSurv = k;
+	if (GLES3_Page_Switches() & 2097152)	// verify: the scan's own cull gives the same list
+	{
+		static Int *chk = nullptr; static Int cap = 0;
+		if (cap < n + 8) { delete[] chk; cap = n + 8; chk = new Int[cap]; }
+		const GxPrecull &q = s_gxPrecull[i];
+		const Int m = gxBatchCullRange(S, 0, n, q.px, q.py, q.lim0, gxMask, chk);
+		static unsigned checked = 0, bad = 0;
+		++checked;
+		if (m != k || memcmp(chk, surv, sizeof(Int) * k) != 0)
+			++bad;
+		if (checked % 5000 == 0 || (bad && bad < 4 && (m != k || memcmp(chk, surv, sizeof(Int) * k) != 0)))
+			printf("GXVERIFY cullJobs lists checked %u, mismatches %u\n", checked, bad);
+	}
+	return TRUE;
+}
+
+static void gxPrecullPass(const std::vector<int> &scanners, const std::unordered_map<Int, GxScanRequest> &req, UnsignedInt frame)
+{
+	GxTimeScope gxT(GXT_BATCH_CULL);
+	const GxUnitStore &S = TheGxUnitStore;
+	const Int n = S.size(), m = (Int)scanners.size();
+	s_gxPrecull.resize(m);
+	s_gxPrecullN.assign(m, 0);
+	s_gxPrecullOut.prepare(m);
+	for (Int i = 0; i < m; ++i)
+	{
+		GxPrecull &q = s_gxPrecull[i];
+		q.o = nullptr;
+		Object *o = S.obj[scanners[i]];
+		if (!o || o->isEffectivelyDead())
+			continue;
+		std::unordered_map<Int, GxScanRequest>::const_iterator r = req.find(o->getID());
+		if (r == req.end() || r->second.frame + 1 != frame)
+			continue;
+		// the seeker's own inputs, read here on the game thread exactly as gxBatchClosest reads them
+		const Coord3D *p = o->getPosition();
+		const Real myR = max(o->getBoundingCircleRadius(), o->getGeometryInfo().getBoundingSphereRadius());
+		const Real maxDist = r->second.range;
+		q.px = p->x; q.py = p->y; q.range = maxDist;
+		q.lim0 = sqrtf(maxDist * maxDist) + myR + 1.0f;
+		q.o = o;
+		// every player but the scanner's own (never its own enemy; verify compares with the scan's own cull)
+		const UnsignedInt own = S.playerBit[scanners[i]];
+		q.mask = own ? ~own : 0xffffffffu;
+		s_gxPrecullOut[i].resize(n + 8);
+	}
+	gxParallelFor([](void *, int b, int e, int) {
+		const GxUnitStore &S = TheGxUnitStore;
+		for (int i = b; i < e; ++i)
+		{
+			const GxPrecull &q = s_gxPrecull[i];
+			if (q.o)
+				s_gxPrecullN[i] = gxBatchCullRange(S, 0, S.size(), q.px, q.py, q.lim0, q.mask, s_gxPrecullOut[i].data());
+		}
+	}, nullptr, m, 1);
+	s_gxPrecullSize = n;
+	s_gxPrecullEpoch = S.epoch();
+}
+
 Object *PartitionManager::gxBatchClosest(const Object *obj, Real maxDist, PartitionFilter **filters, UnsignedInt gxFlags, UnsignedInt gxMask,
 	Bool snap, Real *distOut, Coord3D *vecOut)
 {
@@ -5846,31 +6019,10 @@ Object *PartitionManager::gxBatchClosest(const Object *obj, Real maxDist, Partit
 		const Int n = S.size();
 		if ((Int)s_gxBatchSurv.size() < n + 8)
 			s_gxBatchSurv.resize(n + 8);
-		Int *__restrict surv = s_gxBatchSurv.data();
-		Int s = 0;
-#ifdef __wasm_simd128__
-		const v128_t sx = wasm_f32x4_splat(px), sy = wasm_f32x4_splat(py), sl = wasm_f32x4_splat(lim0), big = wasm_f32x4_splat(100000.0f);
-		const v128_t em = wasm_i32x4_splat((Int)gxMask), vn = wasm_i32x4_splat((Int)none), z = wasm_i32x4_splat(0);
-		#define GX_CULL4(b) ([&]() -> UnsignedInt { \
-			const v128_t vr = wasm_v128_load(&S.placeR[s + b]), pb = wasm_v128_load(&S.playerBit[s + b]); \
-			const v128_t en = wasm_i32x4_ne(wasm_v128_and(wasm_v128_bitselect(vn, pb, wasm_i32x4_eq(pb, z)), em), z); \
-			const v128_t dx = wasm_f32x4_sub(wasm_v128_load(&S.placeX[s + b]), sx), dy = wasm_f32x4_sub(wasm_v128_load(&S.placeY[s + b]), sy); \
-			const v128_t lim = wasm_f32x4_add(sl, vr), d2 = wasm_f32x4_add(wasm_f32x4_mul(dx, dx), wasm_f32x4_mul(dy, dy)); \
-			return (UnsignedInt)wasm_i32x4_bitmask(wasm_v128_and(wasm_v128_and(en, wasm_f32x4_lt(vr, big)), wasm_v128_not(wasm_f32x4_gt(d2, wasm_f32x4_mul(lim, lim))))); }())
-		for (; s + 8 <= n; s += 8)
-		{
-			for (UnsignedInt m = GX_CULL4(0) | (GX_CULL4(4) << 4); m; m &= m - 1)
-				surv[nSurv++] = s + __builtin_ctz(m);
-		}
-		#undef GX_CULL4
-#endif
-		for (; s < n; ++s)
-		{
-			const UnsignedInt pb = S.playerBit[s];
-			const Real dx = S.placeX[s] - px, dy = S.placeY[s] - py, lim = lim0 + S.placeR[s];
-			surv[nSurv] = s;
-			nSurv += (((pb ? pb : none) & gxMask) != 0) & (S.placeR[s] < 100000.0f) & !(dx * dx + dy * dy > lim * lim);
-		}
+		if (gxPrecullTake(obj, maxDist, n, gxMask, s_gxBatchSurv.data(), &nSurv))
+			;	// cullJobs: this pass's cull, done for every scanner at once
+		else
+			nSurv = gxBatchCullRange(S, 0, n, px, py, lim0, gxMask, s_gxBatchSurv.data());
 	}
 	gxCount(GXC_BATCH_SEEKERS);
 

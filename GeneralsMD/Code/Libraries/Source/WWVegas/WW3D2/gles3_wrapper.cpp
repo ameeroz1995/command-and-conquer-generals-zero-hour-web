@@ -530,7 +530,9 @@ void GLES3_Begin_Scene() {
                  | (o.robjPool === false ? 0 : 4096)   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
                  | (o.preloadAnims === false ? 0 : 1)   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
                  | (o.jobSystem === false ? 0 : 67108864)   // bit 26 (query): job-system workers take kernel chunks on the multithreaded build; off: the game thread runs every chunk (GxJobs.cpp; same game)
-                 | (o.jobSelfTest === true ? 134217728 : 0);   // bit 27 (query): measuring only: a synthetic job each tick, dispatch cost in the GXJOBS line (GxJobs.cpp)
+                 | (o.jobSelfTest === true ? 134217728 : 0)
+                 | (o.snapJobs === true ? 268435456 : 0)   // bit 28 (query): with the job system, the range searches' per-tick cell lists compute every unit's cell box as one kernel (PartitionManager.cpp; same game)
+                 | (o.cullJobs === true ? 536870912 : 0);   // bit 29 (query): with the job system, the AI scan pass culls the unit store for every scanner at once as one kernel (PartitionManager.cpp; same game)   // bit 27 (query): measuring only: a synthetic job each tick, dispatch cost in the GXJOBS line (GxJobs.cpp)
         });
         g_PageSwitches8 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
