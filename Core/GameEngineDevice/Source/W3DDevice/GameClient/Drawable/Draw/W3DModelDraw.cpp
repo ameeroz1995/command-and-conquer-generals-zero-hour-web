@@ -38,6 +38,7 @@
 
 #include "Common/crc.h"
 #include "Common/GxUnitStore.h"
+#include "Common/GxTime.h"
 #include "Common/CRCDebug.h"
 #include "Common/GameState.h"
 #include "Common/GlobalData.h"
@@ -50,6 +51,7 @@
 #include "GameClient/FXList.h"
 #include "GameClient/GameClient.h"	// TheGameClient (fireFXQueue drain)
 #include "GameClient/Shadow.h"
+#include "GameClient/View.h"
 #include "GameLogic/GameLogic.h"		// for real-time frame
 #include "GameLogic/Object.h"
 #include "GameLogic/WeaponSet.h"
@@ -394,6 +396,21 @@ void ModelConditionInfo::preloadAssets( TimeOfDay timeOfDay, Real scale )
 	if( m_modelName.isEmpty() == FALSE )
 	{
 		TheDisplay->preloadModelAssets( m_modelName );
+	}
+
+	// web port: preloadAnims (ninth word bit 0, collide): the state's animations load here too, so a
+	// unit's first walk / death / attack animation doesn't stop the game for a synchronous file read
+	// (~20 ms a file). Drawing only (the asset manager keeps them): same game.
+	extern int GLES3_Page_Switches9();
+	if( GLES3_Page_Switches9() & 1 )
+	{
+		for( W3DAnimationVector::const_iterator it = m_animations.begin(); it != m_animations.end(); ++it )
+		{
+			if( it->getName().isEmpty() )
+				continue;
+			HAnimClass *anim = it->getAnimHandle();
+			REF_PTR_RELEASE( anim );
+		}
 	}
 
 	// this can be called from the client, which is problematic
@@ -1135,6 +1152,15 @@ void W3DModelDrawModuleData::preloadAssets( TimeOfDay timeOfDay, Real scale ) co
 
 		it->preloadAssets( timeOfDay, scale );
 
+	}
+
+	// web port: preloadAnims (ninth word bit 0): transitions between states (e.g. a building's damage
+	// steps) have their own models and animations
+	extern int GLES3_Page_Switches9();
+	if( GLES3_Page_Switches9() & 1 )
+	{
+		for( TransitionMap::iterator it = m_transitionMap.begin(); it != m_transitionMap.end(); ++it )
+			it->second.preloadAssets( timeOfDay, scale );
 	}
 
 }
@@ -3866,10 +3892,20 @@ Int W3DModelDraw::getCurrentBonePositions(
 }
 
 //-------------------------------------------------------------------------------------------------
+// web port (measuring only, tickTiming; paths phase 13 e4): the draw module's share of a transform
+// reaction, "GXDRXF" every 900 frames: render-object transform, tread tracks, and tracks on screen
+static double s_gxDrMs[2]; static unsigned long long s_gxDrN[3]; static UnsignedInt s_gxDrPrinted = 0;
 void W3DModelDraw::reactToTransformChange( const Matrix3D* oldMtx,
 																					 const Coord3D* oldPos,
 																					 Real oldAngle )
 {
+	const bool gxOn = gxTimingOn(); double gxT0 = 0.0;
+	if (gxOn)
+	{
+		const UnsignedInt f = TheGameLogic->getFrame();
+		if (f % 900 == 0 && f != s_gxDrPrinted) { s_gxDrPrinted = f; printf("GXDRXF f%u: model transforms %llu in %.0f ms, track edges %llu in %.0f ms (%llu on screen)\n", f, s_gxDrN[0], s_gxDrMs[0], s_gxDrN[1], s_gxDrMs[1], s_gxDrN[2]); }
+		gxT0 = emscripten_get_now();
+	}
 
 	// set the position of our render object
 	if( m_renderObject )
@@ -3877,6 +3913,15 @@ void W3DModelDraw::reactToTransformChange( const Matrix3D* oldMtx,
 		Matrix3D mtx = *getDrawable()->getTransformMatrix();
 		adjustTransformMtx(mtx);
 		m_renderObject->Set_Transform(mtx);
+	}
+	if (gxOn) { const double t = emscripten_get_now(); s_gxDrMs[0] += t - gxT0; gxT0 = t; if (m_renderObject) ++s_gxDrN[0]; }
+	struct GxDrEnd { bool on; double t0; ~GxDrEnd() { if (on) s_gxDrMs[1] += emscripten_get_now() - t0; } } gxEnd = { gxOn && m_trackRenderObject != nullptr, gxT0 };
+	if (gxOn && m_trackRenderObject)
+	{
+		++s_gxDrN[1];
+		ICoord2D gxS;
+		if (TheTacticalView && TheTacticalView->worldToScreen(getDrawable()->getPosition(), &gxS)) ++s_gxDrN[2];
+		gxEnd.t0 = emscripten_get_now();
 	}
 
 	if (m_trackRenderObject)

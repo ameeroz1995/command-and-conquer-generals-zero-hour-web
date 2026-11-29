@@ -576,6 +576,10 @@ public:
 
 	void attachToDrawable( const Drawable *draw );							///< attach this particle system to a Drawable
 	void attachToObject( const Object *obj );									///< attach this particle system to an Object
+	/// rowDraw (GXRowDraw.cpp): follow a parent transform the way an attached system follows its Drawable
+	/// (orientation, between-update emission spread, no new particles while shrouded), for rows that have
+	/// no Drawable. Call when the parent moves; the last transform is kept between calls.
+	void gxFollow( const Matrix3D &parentXfrm, Bool shrouded );
 
 	virtual Bool update( Int localPlayerIndex );								///< update this particle system, return false if dead
 	void updateWindMotion();							///< update wind motion
@@ -701,6 +705,9 @@ protected:
 
 	DrawableID				m_attachedToDrawableID;					///< if non-zero, system is parented to this Drawable
 	ObjectID					m_attachedToObjectID;						///< if non-zero, system is parented to this Object
+	Bool							m_gxFollow = false;	///< gxFollow: parented to m_gxFollowXfrm (a row, no Drawable)
+	Bool							m_gxFollowShrouded = false;
+	Matrix3D					m_gxFollowXfrm;
 
 	Matrix3D					m_localTransform;								///< local orientation & position of system
 	Matrix3D					m_transform;										///< composite transform of parent Drawable and local

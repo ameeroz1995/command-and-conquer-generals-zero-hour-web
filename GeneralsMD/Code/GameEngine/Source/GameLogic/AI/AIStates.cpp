@@ -69,6 +69,7 @@
 #include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Module/StealthUpdate.h"
 #include "Common/GxSweep.h"
+#include "Common/GxTime.h"
 
 // Web port (round 5, units are pure data): AIStateMachine's per-unit state is a row of TheGxAIStateMachines;
 // GXROW_AISTATEMACHINE is this unit's row (the old m_ members), so logic and xfer/CRC order are unchanged.
@@ -840,50 +841,52 @@ AIStateMachine::AIStateMachine( Object *obj, AsciiString name ) : StateMachine( 
 	GXROW_AISTATEMACHINE.temporaryStateFramEnd = 0;
 
 	// order matters: first state is the default state.
-	defineState( AI_IDLE,																	newInstance(AIIdleState)( this, AIIdleState::LOOK_FOR_TARGETS), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_TO,															newInstance(AIMoveToState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_OUT_OF_THE_WAY,									newInstance(AIMoveOutOfTheWayState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_AND_TIGHTEN,											newInstance(AIMoveAndTightenState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_AWAY_FROM_REPULSORS,							newInstance(AIMoveAwayFromRepulsorsState)( this ), AI_WANDER_IN_PLACE, AI_WANDER_IN_PLACE );
-	defineState( AI_WANDER_IN_PLACE,											newInstance(AIWanderInPlaceState)( this ), AI_MOVE_AWAY_FROM_REPULSORS, AI_MOVE_AWAY_FROM_REPULSORS );
-	defineState( AI_ATTACK_MOVE_TO,												newInstance(AIAttackMoveToState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM,					newInstance(AIAttackFollowWaypointPathState)( this, true ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS,	newInstance(AIAttackFollowWaypointPathState)( this, false ), AI_IDLE, AI_IDLE );
-
-	defineState( AI_FOLLOW_WAYPOINT_PATH_AS_TEAM,					newInstance(AIFollowWaypointPathState)( this, true ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS,	newInstance(AIFollowWaypointPathState)( this, false ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_WAYPOINT_PATH_AS_TEAM_EXACT,		newInstance(AIFollowWaypointPathExactState)( this, true ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS_EXACT,newInstance(AIFollowWaypointPathExactState)( this, false ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_PATH,													newInstance(AIFollowPathState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_FOLLOW_EXITPRODUCTION_PATH,						newInstance(AIFollowPathState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_AND_EVACUATE,					newInstance(AIMoveAndEvacuateState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_MOVE_AND_EVACUATE_AND_EXIT,	newInstance(AIMoveAndEvacuateState)( this ), AI_MOVE_AND_DELETE, AI_MOVE_AND_DELETE );
-	defineState( AI_MOVE_AND_DELETE,						newInstance(AIMoveAndDeleteState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_WAIT,												newInstance(AIWaitState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACK_POSITION,						newInstance(AIAttackState)( this, false, false, false,  nullptr ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACK_OBJECT,							newInstance(AIAttackState)( this, false, true, false, nullptr ), AI_IDLE, AI_IDLE );
-	defineState( AI_FORCE_ATTACK_OBJECT,				newInstance(AIAttackState)( this, false, true, true, nullptr ), AI_IDLE, AI_IDLE );
-
-	defineState( AI_ATTACK_AND_FOLLOW_OBJECT,		newInstance(AIAttackState)( this, true, true, false, nullptr ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACK_SQUAD,								newInstance(AIAttackSquadState)( this, nullptr ), AI_IDLE, AI_IDLE );
-	defineState( AI_WANDER,											newInstance(AIWanderState)( this ), AI_IDLE, AI_MOVE_AWAY_FROM_REPULSORS );
-	defineState( AI_PANIC,											newInstance(AIPanicState)( this ), AI_IDLE, AI_MOVE_AWAY_FROM_REPULSORS );
-	defineState( AI_DEAD,												newInstance(AIDeadState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_DOCK,												newInstance(AIDockState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_ENTER,											newInstance(AIEnterState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_EXIT,												newInstance(AIExitState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_EXIT_INSTANTLY,							newInstance(AIExitInstantlyState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_GUARD,											newInstance(AIGuardState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_GUARD_TUNNEL_NETWORK,				newInstance(AITunnelNetworkGuardState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_GUARD_RETALIATE,						newInstance(AIGuardRetaliateState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_HUNT,												newInstance(AIHuntState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_ATTACK_AREA,								newInstance(AIAttackAreaState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_FACE_OBJECT,								newInstance(AIFaceState)( this, true ), AI_IDLE, AI_IDLE );
-	defineState( AI_FACE_POSITION,							newInstance(AIFaceState)( this, false ), AI_IDLE, AI_IDLE );
-	defineState( AI_PICK_UP_CRATE,							newInstance(AIPickUpCrateState)( this ), AI_IDLE, AI_IDLE );
-
-	defineState( AI_RAPPEL_INTO,								newInstance(AIRappelState)( this ), AI_IDLE, AI_IDLE );
-	defineState( AI_BUSY,												newInstance(AIBusyState)( this ), AI_IDLE, AI_IDLE );
+	// web port (lazyStates, eighth word bit 2^3): the same list as recipes. The attack-move and attack-follow states
+	// are eager: building them enters their sub-machine's idle state, which draws a random number.
+	static const GxLazyState defs[] = {
+		{ AI_IDLE, [](StateMachine *m) -> State * { return newInstance(AIIdleState)( m, AIIdleState::LOOK_FOR_TARGETS ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_TO, [](StateMachine *m) -> State * { return newInstance(AIMoveToState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_OUT_OF_THE_WAY, [](StateMachine *m) -> State * { return newInstance(AIMoveOutOfTheWayState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_AND_TIGHTEN, [](StateMachine *m) -> State * { return newInstance(AIMoveAndTightenState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_AWAY_FROM_REPULSORS, [](StateMachine *m) -> State * { return newInstance(AIMoveAwayFromRepulsorsState)( m ); }, AI_WANDER_IN_PLACE, AI_WANDER_IN_PLACE, FALSE },
+		{ AI_WANDER_IN_PLACE, [](StateMachine *m) -> State * { return newInstance(AIWanderInPlaceState)( m ); }, AI_MOVE_AWAY_FROM_REPULSORS, AI_MOVE_AWAY_FROM_REPULSORS, FALSE },
+		{ AI_ATTACK_MOVE_TO, [](StateMachine *m) -> State * { return newInstance(AIAttackMoveToState)( m ); }, AI_IDLE, AI_IDLE, TRUE },
+		{ AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM, [](StateMachine *m) -> State * { return newInstance(AIAttackFollowWaypointPathState)( m, true ); }, AI_IDLE, AI_IDLE, TRUE },
+		{ AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS, [](StateMachine *m) -> State * { return newInstance(AIAttackFollowWaypointPathState)( m, false ); }, AI_IDLE, AI_IDLE, TRUE },
+		{ AI_FOLLOW_WAYPOINT_PATH_AS_TEAM, [](StateMachine *m) -> State * { return newInstance(AIFollowWaypointPathState)( m, true ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS, [](StateMachine *m) -> State * { return newInstance(AIFollowWaypointPathState)( m, false ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_WAYPOINT_PATH_AS_TEAM_EXACT, [](StateMachine *m) -> State * { return newInstance(AIFollowWaypointPathExactState)( m, true ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS_EXACT, [](StateMachine *m) -> State * { return newInstance(AIFollowWaypointPathExactState)( m, false ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_PATH, [](StateMachine *m) -> State * { return newInstance(AIFollowPathState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FOLLOW_EXITPRODUCTION_PATH, [](StateMachine *m) -> State * { return newInstance(AIFollowPathState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_AND_EVACUATE, [](StateMachine *m) -> State * { return newInstance(AIMoveAndEvacuateState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_MOVE_AND_EVACUATE_AND_EXIT, [](StateMachine *m) -> State * { return newInstance(AIMoveAndEvacuateState)( m ); }, AI_MOVE_AND_DELETE, AI_MOVE_AND_DELETE, FALSE },
+		{ AI_MOVE_AND_DELETE, [](StateMachine *m) -> State * { return newInstance(AIMoveAndDeleteState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_WAIT, [](StateMachine *m) -> State * { return newInstance(AIWaitState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_POSITION, [](StateMachine *m) -> State * { return newInstance(AIAttackState)( m, false, false, false,  nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_OBJECT, [](StateMachine *m) -> State * { return newInstance(AIAttackState)( m, false, true, false, nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FORCE_ATTACK_OBJECT, [](StateMachine *m) -> State * { return newInstance(AIAttackState)( m, false, true, true, nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_AND_FOLLOW_OBJECT, [](StateMachine *m) -> State * { return newInstance(AIAttackState)( m, true, true, false, nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_SQUAD, [](StateMachine *m) -> State * { return newInstance(AIAttackSquadState)( m, nullptr ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_WANDER, [](StateMachine *m) -> State * { return newInstance(AIWanderState)( m ); }, AI_IDLE, AI_MOVE_AWAY_FROM_REPULSORS, FALSE },
+		{ AI_PANIC, [](StateMachine *m) -> State * { return newInstance(AIPanicState)( m ); }, AI_IDLE, AI_MOVE_AWAY_FROM_REPULSORS, FALSE },
+		{ AI_DEAD, [](StateMachine *m) -> State * { return newInstance(AIDeadState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_DOCK, [](StateMachine *m) -> State * { return newInstance(AIDockState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ENTER, [](StateMachine *m) -> State * { return newInstance(AIEnterState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_EXIT, [](StateMachine *m) -> State * { return newInstance(AIExitState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_EXIT_INSTANTLY, [](StateMachine *m) -> State * { return newInstance(AIExitInstantlyState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_GUARD, [](StateMachine *m) -> State * { return newInstance(AIGuardState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_GUARD_TUNNEL_NETWORK, [](StateMachine *m) -> State * { return newInstance(AITunnelNetworkGuardState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_GUARD_RETALIATE, [](StateMachine *m) -> State * { return newInstance(AIGuardRetaliateState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_HUNT, [](StateMachine *m) -> State * { return newInstance(AIHuntState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_ATTACK_AREA, [](StateMachine *m) -> State * { return newInstance(AIAttackAreaState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FACE_OBJECT, [](StateMachine *m) -> State * { return newInstance(AIFaceState)( m, true ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_FACE_POSITION, [](StateMachine *m) -> State * { return newInstance(AIFaceState)( m, false ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_PICK_UP_CRATE, [](StateMachine *m) -> State * { return newInstance(AIPickUpCrateState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_RAPPEL_INTO, [](StateMachine *m) -> State * { return newInstance(AIRappelState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+		{ AI_BUSY, [](StateMachine *m) -> State * { return newInstance(AIBusyState)( m ); }, AI_IDLE, AI_IDLE, FALSE },
+	};
+	gxDefineStates( defs, (Int)(sizeof(defs) / sizeof(defs[0])) );
 }
 
 //----------------------------------------------------------------------------------------------------------
@@ -1250,7 +1253,10 @@ Squad *AIStateMachine::getGoalSquad()
  * Return true if the machine's owner's current weapon's range
  * cannot reach the goalObject.
  */
-Bool outOfWeaponRangeObject( State *thisState, void* userData )
+// attackTests (eighth word bit 20, exact): the attack machines' per-frame transition tests in the
+// old order (kept as the reference) and with the cheap tests first. Every test here only reads, so
+// the order decides how soon the answer is known, never the answer (checked in verify mode).
+static Bool gxOutOfWeaponRangeObjectFull( State *thisState, void* userData )
 {
 	Object *obj = thisState->getMachineOwner();
 	Object *victim = thisState->getMachineGoalObject();
@@ -1284,6 +1290,7 @@ Bool outOfWeaponRangeObject( State *thisState, void* userData )
 		// so just skip it for contact weapons
 		if (victim && !weapon->isContactWeapon() && onGround && !victim->isSignificantlyAboveTerrain())
 		{
+			GxNamedScope gxs("~cond.viewBlocked");	// tickTiming (ai): the pathfinder's line-of-sight test
 			viewBlocked = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), victim, *victim->getPosition());
 		}
 		// A weapon with leech range temporarily has unlimited range and is locked onto its target.
@@ -1294,7 +1301,9 @@ Bool outOfWeaponRangeObject( State *thisState, void* userData )
 			//	victim->getID(), victim->getTemplate()->getName().str()));
 			return true;
 		}
-		if (!weapon->hasLeechRange() && !weapon->isWithinAttackRange(obj, victim))
+		Bool gxInRange;
+		{ GxNamedScope gxs("~cond.inRange"); gxInRange = weapon->hasLeechRange() || weapon->isWithinAttackRange(obj, victim); }
+		if (!gxInRange)
 		{
 			//CRCDEBUG_LOG(("outOfWeaponRangeObject() - object %d (%s) is out of range for attacking %d (%s)",
 			//	obj->getID(), obj->getTemplate()->getName().str(),
@@ -1306,12 +1315,100 @@ Bool outOfWeaponRangeObject( State *thisState, void* userData )
 	return false;
 }
 
+// attackTests: true when the attacker's ground status lets the line-of-sight test run at all
+static Bool gxAttackOnGround( Object *obj )
+{
+	Bool onGround = true;
+	AIUpdateInterface *ai = obj->getAI();
+	if (ai) {
+		onGround = ai->isDoingGroundMovement();
+	}
+	if( obj->isKindOf(KINDOF_IMMOBILE) || obj->isKindOf(KINDOF_SPAWNS_ARE_THE_WEAPONS) ) {
+		onGround = true;
+	}
+	Object *containedBy = obj->getContainedBy();
+	if( containedBy && (containedBy->isKindOf( KINDOF_STRUCTURE ) || !containedBy->isAirborneTarget()) )
+	{
+		onGround = true;
+	}
+	return onGround;
+}
+
+// attackTests: Pathfinder::isAttackViewBlockedByObstacle answers false first for these two, so the
+// ground-status and terrain tests in front of it only matter when both hold
+static inline Bool gxAttackNeedsSight( const Object *obj )
+{
+	return TheAI->getAiData()->m_attackUsesLineOfSight && obj->isKindOf(KINDOF_ATTACK_NEEDS_LINE_OF_SIGHT);
+}
+
+#ifdef __EMSCRIPTEN__
+extern int GLES3_Page_Switches();
+extern int gx_verify_mismatch, gx_verify_checked;	// GameLogic.cpp
+static void gxAttackTestsVerify( const char *what, Bool fast, Bool full )
+{
+	if (!(GLES3_Page_Switches() & 2097152)) return;
+	static Int s_checked = 0, s_bad = 0;
+	++gx_verify_checked;
+	if (fast != full) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY attackTests %s mismatch: %d vs %d\n", what, (int)fast, (int)full); }
+	if (++s_checked % 20000 == 0) printf("GXVERIFY attackTests checked %d, mismatches %d\n", s_checked, s_bad);
+}
+#define GX_ATTACKTESTS_VERIFY(what, fast, fullCall) do { if (GLES3_Page_Switches() & 2097152) gxAttackTestsVerify(what, fast, fullCall); } while (0)
+#else
+#define GX_ATTACKTESTS_VERIFY(what, fast, fullCall) do { } while (0)
+#endif
+
+Bool outOfWeaponRangeObject( State *thisState, void* userData )
+{
+	if (!(GLES3_Page_Switches8() & (1 << 20)))
+		return gxOutOfWeaponRangeObjectFull(thisState, userData);
+
+	// out of range when not leeching and either out of weapon range or the view is blocked: the
+	// range test (a distance) goes before the line-of-sight walk, which runs only when in range
+	Object *obj = thisState->getMachineOwner();
+	Object *victim = thisState->getMachineGoalObject();
+	Weapon *weapon = obj->getCurrentWeapon();
+	Bool out = false;
+	if (victim && weapon && !weapon->hasLeechRange())
+	{
+		Bool inRange;
+		{ GxNamedScope gxs("~cond.inRange"); inRange = weapon->isWithinAttackRange(obj, victim); }
+		if (!inRange)
+			out = true;
+		else if (gxAttackNeedsSight(obj) && !weapon->isContactWeapon() && !victim->isSignificantlyAboveTerrain() && gxAttackOnGround(obj))
+		{
+			GxNamedScope gxs("~cond.viewBlocked");
+			out = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), victim, *victim->getPosition());
+		}
+	}
+	GX_ATTACKTESTS_VERIFY("objectRange", out, gxOutOfWeaponRangeObjectFull(thisState, userData));
+	return out;
+}
+
 static Bool inWeaponRangeObject(State *thisState, void* userData)
 {
 	return !outOfWeaponRangeObject(thisState, userData);
 }
 
+static Bool gxWantToSquishTargetFull( State *thisState, void* userData );
 Bool wantToSquishTarget( State *thisState, void* userData )
+{
+	if (!(GLES3_Page_Switches8() & (1 << 20)))
+		return gxWantToSquishTargetFull(thisState, userData);
+
+	// attackTests: the rule-wide and player tests (true for few units) before the victim's container,
+	// the turret lookup and the crush test
+	Object *obj = thisState->getMachineOwner();
+	Object *victim = thisState->getMachineGoalObject();
+	Bool want = obj && victim && TheAI->getAiData()->m_aiCrushesInfantry
+		&& obj->getControllingPlayer() && obj->getControllingPlayer()->getPlayerType() == PLAYER_COMPUTER
+		&& !victim->getContainedBy()
+		&& obj->getAI() && obj->getAI()->getWhichTurretForCurWeapon() != TURRET_INVALID
+		&& obj->canCrushOrSquish(victim) && !obj->isKindOf(KINDOF_DONT_AUTO_CRUSH_INFANTRY);
+	GX_ATTACKTESTS_VERIFY("squish", want, gxWantToSquishTargetFull(thisState, userData));
+	return want;
+}
+
+static Bool gxWantToSquishTargetFull( State *thisState, void* userData )
 {
 	Object *obj = thisState->getMachineOwner();
 	Object *victim = thisState->getMachineGoalObject();
@@ -1340,7 +1437,29 @@ Bool wantToSquishTarget( State *thisState, void* userData )
 	return false;
 }
 
+static Bool gxOutOfWeaponRangePositionFull( State *thisState, void* userData );
 Bool outOfWeaponRangePosition( State *thisState, void* userData )
+{
+	if (!(GLES3_Page_Switches8() & (1 << 20)))
+		return gxOutOfWeaponRangePositionFull(thisState, userData);
+
+	// attackTests: out when the view is blocked or out of range; the range test first
+	Object *obj = thisState->getMachineOwner();
+	const Coord3D *pos = thisState->getMachineGoalPosition();
+	Weapon *weapon = obj->getCurrentWeapon();
+	Bool out = false;
+	if (weapon && pos)
+	{
+		if (!weapon->isWithinAttackRange(obj, pos))
+			out = true;
+		else if (gxAttackNeedsSight(obj) && gxAttackOnGround(obj))
+			out = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), nullptr, *pos);
+	}
+	GX_ATTACKTESTS_VERIFY("positionRange", out, gxOutOfWeaponRangePositionFull(thisState, userData));
+	return out;
+}
+
+static Bool gxOutOfWeaponRangePositionFull( State *thisState, void* userData )
 {
 	Object *obj = thisState->getMachineOwner();
 	const Coord3D *pos = thisState->getMachineGoalPosition();
@@ -1402,7 +1521,8 @@ static Bool cannotPossiblyAttackObject( State *thisState, void* userData )
 		{
 			return TRUE;
 		}
-		CanAttackResult result = obj->getAbleToAttackSpecificObject( attackType, victim, obj->getAI()->getLastCommandSource() );
+		CanAttackResult result;
+		{ GxNamedScope gxs("~cond.canAttack"); result = obj->getAbleToAttackSpecificObject( attackType, victim, obj->getAI()->getLastCommandSource() ); }
 		if( result != ATTACKRESULT_POSSIBLE && result != ATTACKRESULT_POSSIBLE_AFTER_MOVING )
 		{
 			return TRUE;
@@ -1561,7 +1681,8 @@ StateReturnType AIIdleState::update()
 		// do repulsor logic
 		if (obj->isKindOf(KINDOF_CAN_BE_REPULSED) && ai->isIdle())
 		{
-			Object* enemy = TheAI->findClosestRepulsor(obj, obj->getVisionRange());
+			Object* enemy;
+			{ GxNamedScope gxs("~idle.repulsor"); enemy = TheAI->findClosestRepulsor(obj, obj->getVisionRange()); }
 			if (enemy)
 			{
 				getMachine()->setState(AI_MOVE_AWAY_FROM_REPULSORS);
@@ -1571,7 +1692,8 @@ StateReturnType AIIdleState::update()
 		}
 
 		// Check to see if we have created a crate we need to pick up.
-		Object* crate = ai->checkForCrateToPickup();
+		Object* crate;
+		{ GxNamedScope gxs("~ai.crateCheck"); crate = ai->checkForCrateToPickup(); }
 		if (crate)
 		{
 			ai->aiMoveToObject(crate, CMD_FROM_AI);
@@ -1591,7 +1713,8 @@ StateReturnType AIIdleState::update()
 			if ((moodAdjust & MAA_Affect_Range_IgnoreAll) == 0)
 			{
 				// If we're supposed to attack based on mood, etc, then we will do so.
-				Object* enemy = ai->getNextMoodTarget( true, true );
+				Object* enemy;
+				{ GxNamedScope gxs("~idle.moodTarget"); enemy = ai->getNextMoodTarget( true, true ); }
 				if (enemy)
 				{
 	 				ai->aiAttackObject(enemy, NO_MAX_SHOTS_LIMIT, CMD_FROM_AI);
@@ -3790,8 +3913,8 @@ StateReturnType AIAttackMoveToState::update()
 
 	if (!m_attackMoveMachine->isInIdleState())
 	{
-		ai->setLocomotorGoalNone();
-		owner->clearModelConditionState(MODELCONDITION_MOVING);
+		{ GxNamedScope gxs("~attackMove.stopMoving"); ai->setLocomotorGoalNone();
+		owner->clearModelConditionState(MODELCONDITION_MOVING); }
 		m_attackMoveMachine->updateStateMachine();
 
 		// if the machine is now idling, then we need to attempt to get a new target
@@ -3808,7 +3931,8 @@ StateReturnType AIAttackMoveToState::update()
 	{
 
 		// Check to see if we have created a crate we need to pick up.
-		Object* crate = ai->checkForCrateToPickup();
+		Object* crate;
+		{ GxNamedScope gxs("~ai.crateCheck"); crate = ai->checkForCrateToPickup(); }
 		if (crate)
 		{
 			m_attackMoveMachine->setGoalObject(crate);
@@ -3817,7 +3941,7 @@ StateReturnType AIAttackMoveToState::update()
 		}
 
 		Object* nextObjectToAttack;
-		nextObjectToAttack = ai->getNextMoodTarget( !forceRetargetThisFrame, false );
+		{ GxNamedScope gxs("~attackMove.moodTarget"); nextObjectToAttack = ai->getNextMoodTarget( !forceRetargetThisFrame, false ); }
 		if (nextObjectToAttack != nullptr)
 		{
 			ai->friend_endingMove();
@@ -3839,11 +3963,13 @@ StateReturnType AIAttackMoveToState::update()
 
 	if (shouldRepathThisFrame)
 	{
+		GxNamedScope gxs("~attackMove.repath");
 		AIMoveToState::onEnter();
 		forceRepath();
 	}
 
-	StateReturnType ret = AIMoveToState::update();
+	StateReturnType ret;
+	{ GxNamedScope gxs("~attackMove.moveTo"); ret = AIMoveToState::update(); }
 	if (ret != STATE_CONTINUE) {
 		if (m_retryCount<1) return ret;
 		/* check for close enough. */
@@ -5431,7 +5557,7 @@ StateReturnType AIAttackFireWeaponState::update()
     // that lookl like the //LINKED TURRETS// block, below
 
 
-		obj->fireCurrentWeapon(victim);
+		{ GxNamedScope gxs("~fire.fireWeapon"); obj->fireCurrentWeapon(victim); }
 
 		//Kris: October 21, 2003 - Patch 1.01
 		//Fixes cases where some units couldn't transfer their attack to a different object. One example was Colonel Burton attacking
@@ -5876,7 +6002,8 @@ StateReturnType AIAttackState::update()
 
 	// Something can happen to make none of our weapons work.  Return failure, or we will start shooting
 	// our Primary (default pick) regardless of legality.
-	Bool weaponPicked = chooseWeapon();
+	Bool weaponPicked;
+	{ GxNamedScope gxs("~attack.chooseWeapon"); weaponPicked = chooseWeapon(); }
 	if( !weaponPicked )
 		return STATE_FAILURE;
 
@@ -7420,7 +7547,7 @@ StateReturnType AIHuntState::update()
 		else
 		{
 			// do NOT do line of sight check - we want to find everything
-			victim = TheAI->findClosestEnemy( owner, 9999.9f, AI::CAN_ATTACK, info );
+			{ GxNamedScope gxs("~hunt.findEnemy"); victim = TheAI->findClosestEnemy( owner, 9999.9f, AI::CAN_ATTACK, info ); }
 			if (victim==nullptr && owner->getControllingPlayer() && owner->getControllingPlayer()->getUnitsShouldHunt()) {
 				// If we are doing an all hunt, try hunting without the attack priority info. jba.
 				victim = TheAI->findClosestEnemy(owner, 9999.9f, AI::CAN_ATTACK, nullptr);

@@ -376,7 +376,15 @@ protected:
 
 	State* internalGetState( StateID id );
 
+	/// web port (lazyStates, eighth word bit 2^3): a machine's fixed state list as recipes, in definition order.
+	/// Switch off: every state built here, in order (as the defineState calls did). On: entries marked eager are
+	/// built here in order; the rest the first time internalGetState asks for them (they draw no random numbers
+	/// and touch nothing outside their own rows when built).
+	struct GxLazyState { StateID id; State *(*make)(StateMachine *); StateID successID, failureID; Bool eager; };
+	void gxDefineStates( const GxLazyState *defs, Int count );
+
 private:
+	State *gxBuildLazyState( StateID id );	///< lazyStates: build a recipe's state into its slot (null if none)
 
 	void internalClear();
 	void internalSetGoalObject( const Object *obj );
@@ -424,6 +432,8 @@ struct GxStateMachineRow
 	Bool gxCurIdle = true;	///< cached currentState->isIdle() (a state's isIdle() is fixed per state class)
 	Bool gxNoMap = false;	///< stateNoMap: states with an ID < 1024 are only in stateById (set at the first defineState)
 	Bool gxDefined = false;
+	const StateMachine::GxLazyState *gxLazy = nullptr;	///< lazyStates: this machine's recipes (a static table), or null
+	Int gxLazyCount = 0;
 };
 
 

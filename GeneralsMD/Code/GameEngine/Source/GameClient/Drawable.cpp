@@ -28,6 +28,12 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include <vector>
+#ifdef __EMSCRIPTEN__
+extern int GLES3_Page_Switches8();	// web port: lazyCaption
+#else
+static inline int GLES3_Page_Switches8() { return 0; }
+#endif
 #include <unordered_map>
 
 #include "Common/AudioEventInfo.h"
@@ -377,11 +383,16 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 	m_lastConstructDisplayed = -1.0f;
 	//Fix for the building percent
 	GX_DCOST("DrawCtorAll");	// moduleCost: the constructor from here
+	// web port (lazyCaption, eighth word bit 2^4): made, with this font, at the first construction-percent draw instead
+	m_gxConstructStringPending = (GLES3_Page_Switches8() & 16) != 0;
+	m_constructDisplayString = nullptr;
+	if (!m_gxConstructStringPending)
 	{ GX_DCOST("DrawCaption");	// moduleCost
 	m_constructDisplayString = TheDisplayStringManager->newDisplayString();
 	m_constructDisplayString->setFont(TheFontLibrary->getFont(TheInGameUI->getDrawableCaptionFontName(),
 																TheGlobalLanguageData->adjustFontSize(TheInGameUI->getDrawableCaptionPointSize()),
-																TheInGameUI->isDrawableCaptionBold() )); }	// moduleCost
+																TheInGameUI->isDrawableCaptionBold() ));
+	}
 
 	m_ambientSound = nullptr;
   m_ambientSoundEnabled = true;
@@ -536,9 +547,45 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
+// web port (switch drawSync): drawables whose draw modules have not seen the last transform change
+static std::vector<Drawable *> s_gxXfPending;
+
+void Drawable::gxSetTransformDeferred( const Matrix3D *mx )
+{
+	if (m_gxXfPending)
+		gxFlushTransform();	// one change at a time: each reaction sees the matrix it saw before
+	m_gxOldMtx = *getTransformMatrix();
+	m_gxOldPos = *getPosition();
+	m_gxOldAngle = getOrientation();
+	gxSetTransformNoReact(mx);
+	m_gxXfPending = true;
+	m_gxXfIndex = (Int)s_gxXfPending.size();
+	s_gxXfPending.push_back(this);
+}
+
+void Drawable::gxFlushTransform()
+{
+	if (!m_gxXfPending)
+		return;
+	m_gxXfPending = false;
+	Drawable *last = s_gxXfPending.back();	// swap-remove
+	s_gxXfPending[m_gxXfIndex] = last;
+	last->m_gxXfIndex = m_gxXfIndex;
+	s_gxXfPending.pop_back();
+	m_gxXfIndex = -1;
+	reactToTransformChange(&m_gxOldMtx, &m_gxOldPos, m_gxOldAngle);
+}
+
+void Drawable::gxFlushAllTransforms()
+{
+	while (!s_gxXfPending.empty())
+		s_gxXfPending.back()->gxFlushTransform();
+}
+
 Drawable::~Drawable()
 {
 	Int i;
+	gxFlushTransform();	// web port (drawSync): nothing left pending on a drawable going away
 
 	if( m_constructDisplayString )
 		TheDisplayStringManager->freeDisplayString( m_constructDisplayString );
@@ -3735,6 +3782,7 @@ void Drawable::drawConstructPercent( const IRegion2D *healthBarRegion )
 			TheDisplayStringManager->freeDisplayString( m_constructDisplayString );
 			m_constructDisplayString = nullptr;
 		}
+		m_gxConstructStringPending = false;	// lazyCaption: as the constructor's string would now be freed
 		return;
 	}
 
@@ -3746,7 +3794,14 @@ void Drawable::drawConstructPercent( const IRegion2D *healthBarRegion )
 
 	// construction is partially complete, allocate a display string if we need one
 	if( m_constructDisplayString == nullptr )
+	{
 		m_constructDisplayString = TheDisplayStringManager->newDisplayString();
+		if (m_gxConstructStringPending)	// lazyCaption: the string the constructor would have made, with its font
+			m_constructDisplayString->setFont(TheFontLibrary->getFont(TheInGameUI->getDrawableCaptionFontName(),
+																TheGlobalLanguageData->adjustFontSize(TheInGameUI->getDrawableCaptionPointSize()),
+																TheInGameUI->isDrawableCaptionBold() ));
+		m_gxConstructStringPending = false;
+	}
 
 	// set the string if the value has changed
 	if( m_lastConstructDisplayed != obj->getConstructionPercent() )
@@ -4006,6 +4061,7 @@ void Drawable::clearAndSetModelConditionState( ModelConditionFlagType clr, Model
 //-------------------------------------------------------------------------------------------------
 DrawModule** Drawable::getDrawModulesNonDirty()
 {
+	if (m_gxXfPending) gxFlushTransform();	// web port (drawSync)
 	DrawModule** dm = (DrawModule**)getModuleList(MODULETYPE_DRAW);
 	DEBUG_ASSERTCRASH(dm != nullptr, ("Draw Module List is not expected null"));
 	return dm;
@@ -4014,6 +4070,7 @@ DrawModule** Drawable::getDrawModulesNonDirty()
 //-------------------------------------------------------------------------------------------------
 DrawModule** Drawable::getDrawModules()
 {
+	if (m_gxXfPending) gxFlushTransform();	// web port (drawSync)
 	DrawModule** dm = (DrawModule**)getModuleList(MODULETYPE_DRAW);
 
 #ifdef DIRTY_CONDITION_FLAGS
@@ -4040,6 +4097,7 @@ DrawModule** Drawable::getDrawModules()
 //-------------------------------------------------------------------------------------------------
 DrawModule const** Drawable::getDrawModules() const
 {
+	if (m_gxXfPending) const_cast<Drawable*>(this)->gxFlushTransform();	// web port (drawSync)
 	DrawModule const** dm = (DrawModule const**)getModuleList(MODULETYPE_DRAW);
 
 #ifdef DIRTY_CONDITION_FLAGS
@@ -4983,6 +5041,7 @@ void Drawable::xferDrawableModules( Xfer *xfer )
 // ------------------------------------------------------------------------------------------------
 void Drawable::xfer( Xfer *xfer )
 {
+	gxFlushTransform();	// web port (drawSync)
 
 	// version
 #if RETAIL_COMPATIBLE_XFER_SAVE

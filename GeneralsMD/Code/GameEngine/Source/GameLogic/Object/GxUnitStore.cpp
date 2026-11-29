@@ -273,7 +273,7 @@ void GxUnitStore::gxVerifyHot(unsigned int frame)
 			if (gType[s] != (unsigned char)g.getGeomType() || gSmall[s] != (g.getIsSmall() ? 1 : 0) || gMajor[s] != g.getMajorRadius()
 					|| gMinor[s] != g.getMinorRadius() || gHeight[s] != (g.getGeomType() == GEOMETRY_SPHERE ? 0.0f : g.getMaxHeightAbovePosition()))
 				++badNow;
-			for (int r = 0; r < 3; ++r)
+			for (int r = 0; r < 3 && gxXfColumnsOn(); ++r)
 				for (int c = 0; c < 4; ++c)
 					if (xfm[r * 4 + c][s] != xf[s][r][c])
 						++badNow;

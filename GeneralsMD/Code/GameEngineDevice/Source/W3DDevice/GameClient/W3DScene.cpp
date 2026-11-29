@@ -397,6 +397,8 @@ Bool RTS3DScene::castRay(RayCollisionTestClass & raytest, Bool testAll, Int coll
 /** Custom visibility check method for the RTS3DScene, we can put optimized
   * culling methods in here */
 //=============================================================================
+extern int GLES3_Page_Switches3();
+
 void RTS3DScene::Visibility_Check(CameraClass * camera)
 {
 #ifdef DIRTY_CONDITION_FLAGS
@@ -522,6 +524,16 @@ void RTS3DScene::Visibility_Check(CameraClass * camera)
 							}
 						}
 					}
+					else if (drawInfo && drawInfo->m_gxRow)
+					{	// rowFade: fading rows go to the see-through list like fading drawables
+						drawInfo->m_flags = DrawableInfo::ERF_IS_NORMAL;
+						// rowAlpha (bit 15) draws them in the normal pass instead, batched with their own opacity
+						if (drawInfo->m_gxRowAlpha < 1.0f && !(GLES3_Page_Switches3() & 32768) && m_translucentObjectsCount < TheGlobalData->m_maxVisibleTranslucentObjects)
+						{
+							drawInfo->m_flags |= DrawableInfo::ERF_IS_TRANSLUCENT;
+							m_translucentObjectsBuffer[m_translucentObjectsCount++] = robj;
+						}
+					}
 				}
 
 				robj->Set_Visible(isVisible);
@@ -609,7 +621,7 @@ void RTS3DScene::renderOneObject(RenderInfoClass &rinfo, RenderObjClass *robj, I
 		draw = drawInfo->m_drawable;
 		//If we have a drawInfo but not drawable, we must be dealing with
 		//a ghost object which is always fogged.
-		if (!draw)
+		if (!draw && !drawInfo->m_gxRow)	// rows hide themselves under shroud (GXRowDraw.cpp)
 			ss = OBJECTSHROUD_FOGGED;
 	}
 
@@ -1241,11 +1253,19 @@ void RTS3DScene::Customized_Render( RenderInfoClass &rinfo )
 			if (drawInfo)
 				draw = drawInfo->m_drawable;
 #ifdef USE_NON_STENCIL_OCCLUSION
-			if (!(draw && drawInfo->m_flags & DrawableInfo::ERF_DELAYED_RENDER))	//model rendering is delayed for some reason until end of normal scene
+			if (!((draw || (drawInfo && drawInfo->m_gxRow)) && drawInfo->m_flags & DrawableInfo::ERF_DELAYED_RENDER))	//model rendering is delayed for some reason until end of normal scene
 #else
-			if (!(draw && drawInfo->m_flags & (DrawableInfo::ERF_DELAYED_RENDER|DrawableInfo::ERF_POTENTIAL_OCCLUDER|DrawableInfo::ERF_IS_NON_OCCLUDER_OR_OCCLUDEE)))	//in this mode we delay almost all objects in order to do correct sorting with stencil.
+			if (!((draw || (drawInfo && drawInfo->m_gxRow)) && drawInfo->m_flags & (DrawableInfo::ERF_DELAYED_RENDER|DrawableInfo::ERF_POTENTIAL_OCCLUDER|DrawableInfo::ERF_IS_NON_OCCLUDER_OR_OCCLUDEE)))	//in this mode we delay almost all objects in order to do correct sorting with stencil.
 #endif
+			{
+				// rowAlpha: a fading row renders here with its opacity (the batch keeps it per piece)
+				const Bool rowFading = drawInfo && drawInfo->m_gxRow && drawInfo->m_gxRowAlpha < 1.0f;
+				if (rowFading)
+					rinfo.alphaOverride = drawInfo->m_gxRowAlpha;
 				renderOneObject(rinfo, robj, localPlayerIndex);
+				if (rowFading)
+					rinfo.alphaOverride = 1.0f;
+			}
 		}
 	}
 
@@ -1712,9 +1732,10 @@ void RTS3DScene::flushTranslucentObjects(RenderInfoClass & rinfo)
 		for (Int i=0; i<m_translucentObjectsCount; i++)
 		{
 			robj=m_translucentObjectsBuffer[i];
-			draw = ((DrawableInfo *)robj->Get_User_Data())->m_drawable;
+			const DrawableInfo *info = (DrawableInfo *)robj->Get_User_Data();
+			draw = info->m_drawable;
 
-			rinfo.alphaOverride = draw->getEffectiveOpacity();
+			rinfo.alphaOverride = draw ? draw->getEffectiveOpacity() : info->m_gxRowAlpha;	// rows: rowFade
 
 			renderOneObject(rinfo, robj, localPlayerIndex);//WW3D::Render(*robj,rinfo);
 		}
