@@ -5004,13 +5004,46 @@ Bool AIUpdateInterface::gxMoodScanArgs( Real &range, UnsignedInt &flags )
 static std::vector<AIUpdateInterface *> s_gxScanWho;	// collected this tick, all AI kinds
 static UnsignedInt s_gxScanWhoFrame = ~0u, s_gxScanDoneFrame = ~0u;
 
+// Phase 11 groundwork: kernel (gxMoodScanRange) + apply (gxMoodScanApply), both over the caller's list,
+// which is in object-ID order and holds each module once.
+static Bool gxMoodScanOn()
+{
+	return GameLogic::gxKernelSwitch(GXRULE_KIND_KERNELS_OFF) && gxMatchRule(GXRULE_BATCH_SCAN);	// match rules
+}
 void AIUpdateInterface::gxMoodScanKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
-	if (!GameLogic::gxKernelSwitch(GXRULE_KIND_KERNELS_OFF) || !gxMatchRule(GXRULE_BATCH_SCAN))	// match rules
+	if (!gxMoodScanOn())
 		return;
+	gxMoodScanRange(mods, begin, end);
+	gxMoodScanApply(mods + begin, end - begin);
+}
+
+// apply (main thread, list order = object-ID order): the units the kernel queued join this tick's batch,
+// in the order the single loop pushed them.
+void AIUpdateInterface::gxMoodScanApply( UpdateModulePtr *mods, Int count )
+{
+	const UnsignedInt now = TheGameLogic->getFrame();
+	if (s_gxScanWhoFrame != now) { s_gxScanWho.clear(); s_gxScanWhoFrame = now; s_gxScanDoneFrame = ~0u; }
+	for (Int k = 0; k < count; ++k)
+	{
+		GxAIUpdateInterfaceRow &r = static_cast<AIUpdateInterface *>(mods[k])->gxRow();
+		if (!r.gxScanNew)
+			continue;
+		r.gxScanNew = FALSE;
+		s_gxScanWho.push_back(static_cast<AIUpdateInterface *>(mods[k]));
+	}
+}
+
+// kernel over [begin, end):
+//   reads: the frame, scanLean switch, each module's next call frame, its row (gxScanQueued/Miss,
+//          nextMoodCheckTime), and through gxMoodScanArgs (read-only calls) its object's status,
+//          team, state machine, controlling player, container, AI data, getAttackInfo();
+//   writes: its own row only (gxScanMiss, gxScanQueued, gxScanRange, gxScanFlags, gxScanInfo, gxScanNew).
+//   No allocation, no globals written: the batch list is filled by gxMoodScanApply.
+void AIUpdateInterface::gxMoodScanRange( UpdateModulePtr *mods, Int begin, Int end )
+{
 	const UnsignedInt now = TheGameLogic->getFrame();
 	const Bool gxLean = gxSweepOn(GXSW_SCAN_LEAN);
-	if (s_gxScanWhoFrame != now) { s_gxScanWho.clear(); s_gxScanWhoFrame = now; s_gxScanDoneFrame = ~0u; }
 	for (Int k = begin; k < end; ++k)
 	{
 		AIUpdateInterface *ai = static_cast<AIUpdateInterface *>(mods[k]);
@@ -5028,7 +5061,7 @@ void AIUpdateInterface::gxMoodScanKernel( UpdateModulePtr *mods, Int begin, Int 
 		if (!ai->gxMoodScanArgs(r.gxScanRange, r.gxScanFlags))
 			continue;
 		r.gxScanQueued = now; r.gxScanInfo = ai->getAttackInfo();
-		s_gxScanWho.push_back(ai);
+		r.gxScanNew = TRUE;
 	}
 }
 

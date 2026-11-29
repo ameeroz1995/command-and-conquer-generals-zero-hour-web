@@ -5351,3 +5351,18 @@ Level within noise. batchScan on is timed once query's pass lands.
 - ON: the first-wave spike drops 40% for +17-27 MB. Off on its own gives the old behaviour.
 - (2026-11-29, main's ask) Moved to the ninth word, bit 0 (GLES3_Page_Switches9, cherry-picked 09cc68f): eighth-word
   bit 5 is query's laserCells. Still ON.
+
+## 2026-11-29 (ai): phase 11 groundwork, AI kernels ready for the job system (same game, no switch)
+- Each ai kernel declares its reads and writes above it: OpenContain (all 13 container kinds),
+  RebuildHoleBehavior, SlowDeathBehavior (+ kernelSimd), SpawnBehavior, the minefield system and batchScan's
+  mood-scan kernel. All write only their own rows.
+- batchScan's gxMoodScanKernel pushed onto the shared tick list from inside the loop: split into
+  gxMoodScanRange (kernel: own row only, marks gxScanNew) and gxMoodScanApply (main thread, list = object-ID
+  order, appends the marked units in the same order). The wrapper keeps the single call site.
+- SlowDeath's verify-mode record of the time scale (s_gxTimeScale) is written by the range starting at 0
+  only. Verify mode's row copies and mismatch counters stay main-thread only (the hook runs kernels
+  serially in verify mode).
+- Gates on ai-p11a (mt): referee (verify) matches, merge8-ai7 36004 matches (489 s).
+- False sharing: the six rows these kernels write (AIUpdateInterface, OpenContain, RebuildHoleBehavior,
+  SlowDeathBehavior, SpawnBehavior, Minefield) are alignas(64), so rows written by different threads never
+  share a line whatever the chunk split. No kernel writes a shared counter or list, so no per-thread outputs.

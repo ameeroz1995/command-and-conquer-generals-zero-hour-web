@@ -69,7 +69,8 @@ private:
 //-------------------------------------------------------------------------------------------------
 // Web port (round 5, units are pure data): a minefield generator's per-unit state, one row per unit
 // in TheGxMinefields; GenerateMinefieldBehavior is a facade over its row (Behavior/GenerateMinefieldBehavior.cpp).
-struct GxMinefieldRow
+// phase 11: kernels write this row from worker threads; 64-byte aligned so two rows never share a cache line
+struct alignas(64) GxMinefieldRow
 {
 	Coord3D							target;
 	Bool								hasTarget = false;

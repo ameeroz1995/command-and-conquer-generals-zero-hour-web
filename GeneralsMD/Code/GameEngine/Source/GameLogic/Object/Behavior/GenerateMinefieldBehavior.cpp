@@ -120,8 +120,11 @@ GenerateMinefieldBehaviorModuleData::GenerateMinefieldBehaviorModuleData()
 // Web port (round 5 addendum): the minefield system as kernel + apply, on store behaviour bit 56
 // (set for upgradable minefields until they are upgraded). Under the updatePasses rule the kernel and
 // apply replace the module's per-frame poll; without it the module's update() polls as before.
-// kernel reads: store obj[], the object's completed-upgrade mask, row.generated/upgraded;
-//        writes: row.gxReplace only.
+// kernel over [begin, end) (phase 11 job-safe):
+//   reads: store obj[] at the given slots, s_gxEmpMask and the ID -> row map (both written only by
+//          apply / note / forget on the main thread), the object's completed-upgrade mask,
+//          row.generated/upgraded/facade/owner;
+//   writes: row.gxReplace only (its own row).
 // apply (main thread, object-ID order): replaces the mines of the flagged rows.
 // ------------------------------------------------------------------------------------------------
 static const Int GXB_AI_MINEFIELD = 56;

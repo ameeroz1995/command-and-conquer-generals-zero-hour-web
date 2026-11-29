@@ -573,7 +573,9 @@ public:
 	// This function will return a combination of MoodMatrixParameter flags.
 	UnsignedInt getMoodMatrixValue() const;
 	Bool gxMoodScanArgs( Real &range, UnsignedInt &flags );	///< batchScan: the routine (calledByAI) mood scan's arguments, if one is due now
-	static void gxMoodScanKernel( UpdateModulePtr *mods, Int begin, Int end );	///< batchScan: collect due scans of one AI kind
+	static void gxMoodScanKernel( UpdateModulePtr *mods, Int begin, Int end );	///< batchScan: collect due scans of one AI kind (range + apply, on main)
+	static void gxMoodScanRange( UpdateModulePtr *mods, Int begin, Int end );	///< batchScan kernel: own rows only (phase 11 job-safe)
+	static void gxMoodScanApply( UpdateModulePtr *mods, Int count );	///< batchScan apply: main thread, list (object-ID) order
 	static void gxMoodScanFlush();	///< batchScan: search every unit collected this tick in one call
 	UnsignedInt getMoodMatrixActionAdjustment( MoodMatrixAction action ) const;
 	void setAttitude( AttitudeType tude );	///< set the behavior modifier for this agent
@@ -756,7 +758,8 @@ private:
 
 // Web port (round 5, units are pure data): AIUpdateInterface's per-unit state, one row per unit in TheGxAIUpdateInterfaces;
 // the module is a facade over its row (members read and write it through macros in its .cpp).
-struct GxAIUpdateInterfaceRow
+// phase 11: kernels write this row from worker threads; 64-byte aligned so two rows never share a cache line
+struct alignas(64) GxAIUpdateInterfaceRow
 {
 	UnsignedInt priorWaypointID;
 	UnsignedInt currentWaypointID;
@@ -844,6 +847,7 @@ struct GxAIUpdateInterfaceRow
 	UnsignedInt gxScanFrame = 0;	///< batchScan: frame the answer below was searched
 	UnsignedInt gxScanQueued = 0;	///< batchScan: frame this unit was collected (arguments below)
 	Bool gxScanMiss = FALSE;	///< batchScan: left last tick's answer unused; not collected again until its own scan runs
+	Bool gxScanNew = FALSE;	///< batchScan: set by gxMoodScanRange, taken (and cleared) by gxMoodScanApply in list order
 	Real gxScanRange = 0.0f;
 	UnsignedInt gxScanFlags = 0;
 	const AttackPriorityInfo *gxScanInfo = nullptr;

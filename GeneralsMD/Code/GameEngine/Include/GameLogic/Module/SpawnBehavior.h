@@ -223,7 +223,8 @@ private:
 
 // Web port (round 5, units are pure data): SpawnBehavior's per-unit state, one row per unit in TheGxSpawnBehaviors;
 // the module is a facade over its row (members read and write it through macros in its .cpp).
-struct GxSpawnBehaviorRow
+// phase 11: kernels write this row from worker threads; 64-byte aligned so two rows never share a cache line
+struct alignas(64) GxSpawnBehaviorRow
 {
 	const ThingTemplate* spawnTemplate;
 	Int oneShotCountdown;

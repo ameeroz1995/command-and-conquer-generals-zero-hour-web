@@ -239,6 +239,10 @@ void OpenContain::gxApplyStep( UnsignedInt due )
 		pruneDeadWanters();
 }
 
+// kernel over [begin, end) (phase 11 job-safe), every container kind:
+//   reads: the frame, the containKernelsOff / updatePasses match rules, each module's row (doorCloseCountdown);
+//   writes: its own row only (playerEnteredMask, doorCloseCountdown, gxDue, gxKernelFrame).
+// apply: gxApplyStep in the module's own update (model condition, pruning wanters), main thread.
 void OpenContain::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	if (!GameLogic::gxKernelSwitch(GXRULE_CONTAIN_KERNELS_OFF)) return;	// match rule containKernelsOff

@@ -229,6 +229,11 @@ void RebuildHoleBehavior::transferBombs( Object *reconstruction )
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
 // Round 5 addendum (drifting part: match rule updatePasses, switch containKernels, fourth word bit 8, carried as match rule containKernelsOff)
+// kernel over [begin, end) (phase 11 job-safe):
+//   reads: the frame, the containKernelsOff / updatePasses match rules, each module's row (workerID,
+//          workerWaitCounter);
+//   writes: its own row only (workerWaitCounter, gxSpawnDue, gxKernelFrame).
+// apply: the module's own update (spawns the worker), main thread, update order.
 void RebuildHoleBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	if (!GameLogic::gxKernelSwitch(GXRULE_CONTAIN_KERNELS_OFF)) return;

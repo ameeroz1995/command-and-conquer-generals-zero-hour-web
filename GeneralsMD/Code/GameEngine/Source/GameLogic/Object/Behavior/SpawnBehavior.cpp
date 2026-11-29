@@ -226,6 +226,10 @@ Bool SpawnBehavior::gxStep()
 	GXROW_SPAWNBEHAVIOR.framesToWait = SPAWN_UPDATE_RATE;
 	return TRUE;
 }
+// kernel over [begin, end) (phase 11 job-safe):
+//   reads: the frame, each module's row (framesToWait);
+//   writes: its own row only (framesToWait, gxDue, gxKernelFrame, gxSnap).
+// apply: SpawnBehavior::gxApply (registered with the kernel), main thread, list order.
 void SpawnBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();	// read only: fixed for the frame

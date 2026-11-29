@@ -570,12 +570,22 @@ void SlowDeathBehavior::gxKernelSimd( UpdateModulePtr *mods, Int begin, Int end,
 }
 #endif
 
+// kernel over [begin, end) (phase 11 job-safe outside verify mode):
+//   reads: the frame, the LOD slow-death scale, the kernelSimd / verify switches, each module's INI data
+//          (sink rate, LOD effects) and its row;
+//   writes: its own row only (sink/midpoint/destruction frames, accelerated scale, gxDue, gxKernelFrame,
+//          gxSnap in verify mode). s_gxTimeScale (verify mode's record of the scale) is written by the
+//          range that starts at 0 only, so one writer per tick.
+//   Verify mode keeps a static copy of the rows and counts mismatches: it must run on the main thread
+//   (the job hook runs kernels serially when verify is on).
+// apply: SlowDeathBehavior::gxApply (registered with the kernel; verify check) and gxApplyStep in the
+//        module's own update, main thread.
 void SlowDeathBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();	// read only: fixed for the frame
 	const Real timeScale = TheGameLODManager->getSlowDeathScale();
 	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
-	s_gxTimeScale = timeScale;
+	if (begin == 0) s_gxTimeScale = timeScale;	// one writer per tick (the same value every range would write)
 #ifdef __EMSCRIPTEN__
 	if (timeScale == 1.0f && (GLES3_Page_Switches4() & 512))	// kernelSimd
 	{
