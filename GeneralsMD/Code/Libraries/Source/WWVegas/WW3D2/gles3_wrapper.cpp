@@ -537,6 +537,7 @@ void GLES3_Begin_Scene() {
                  | (o.jobWeaponStatus === false ? 0 : 8192)
                  | (o.splashSnap === true ? 16384 : 0)   // bit 14 (combat, phase 11): match rule splashSnap (rule word 2 bit 11, with snapshot): splash victims found on the one-tick-behind snapshot, in object-ID order (PartitionManager.cpp; changes the game)   // bit 13 (combat, phase 11): the weapon-status pass's skip test on the job system (ObjectWeaponStatusHelper.cpp; same game)
                  | (o.pairJobs === true ? 4 : 0)   // bit 2 (collide): with storePairs + collideSimd, the broad phase's pair kernel chunks run on the job system (PartitionManager.cpp; same pairs, same game)
+                 | (o.validateWarm === true ? 32 : 0)   // bit 5 (collide): preloaded model templates validate (bones, barrels, turrets) at map load instead of at their first creation (W3DModelDraw.cpp; same game)
                  | (o.laserPool === false ? 0 : 8)   // bit 3 (collide): a destroyed beam's line render objects are reused by the next beam of its kind (W3DLaserDraw.cpp; client only, same game)
                  | (o.physJobs === false ? 0 : 16)   // bit 4 (collide): with physSimd, the physics integration chunks run on the job system (PhysicsUpdate.cpp; same game)
                  | (o.productionVec === true ? 2 : 0)   // bit 1 (collide): a new producer keeps its finished / cancelled production entries for reuse instead of freeing them (ProductionUpdate.cpp; reset to the fresh state, same game)

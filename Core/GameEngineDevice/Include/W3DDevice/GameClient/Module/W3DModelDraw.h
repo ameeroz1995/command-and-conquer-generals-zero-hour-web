@@ -314,6 +314,7 @@ public:
 	W3DModelDrawModuleData();
 	~W3DModelDrawModuleData();
 	void validateStuffForTimeAndWeather(const Drawable* draw, Bool night, Bool snowy) const;
+	void gxValidateForScale(Real scale, Bool night, Bool snowy) const;	///< validateStuffForTimeAndWeather with the scale given (validateWarm)
 	static void buildFieldParse(MultiIniFieldParse& p);
  	AsciiString getBestModelNameForWB(const ModelConditionFlags& c) const;
 	const ModelConditionInfo* findBestInfo(const ModelConditionFlags& c) const;

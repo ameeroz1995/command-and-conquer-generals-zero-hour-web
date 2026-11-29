@@ -2076,6 +2076,8 @@ void GameLogic::startNewGame( Bool loadingSaveGame )
 			TheGameClient->preloadAssets( TheGlobalData->m_timeOfDay );
 		}
 	}
+	{ extern void gxValidateWarmRun(Bool night, Bool snowy);	// phase 13 D validateWarm (W3DModelDraw.cpp)
+	  gxValidateWarmRun(TheGlobalData->m_timeOfDay == TIME_OF_DAY_NIGHT, TheGlobalData->m_weather == WEATHER_SNOWY); }
 
 	//put this here somewhat randomly.
 	TheControlBar->hideCommunicator( FALSE );

@@ -75,10 +75,12 @@
 
 
 //-------------------------------------------------------------------------------------------------
+// web port (phase 13 D, collide, switch validateWarm): set only while the warm-up below validates at map load
+static Bool s_gxValidateWarmNow = FALSE;
 static inline Bool isValidTimeToCalcLogicStuff()
 {
 	return (TheGameLogic && TheGameLogic->isInGameLogicUpdate()) ||
-		(TheGameState && TheGameState->isInLoadGame());
+		(TheGameState && TheGameState->isInLoadGame()) || s_gxValidateWarmNow;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1069,7 +1071,66 @@ W3DModelDrawModuleData::W3DModelDrawModuleData() :
 }
 
 //-------------------------------------------------------------------------------------------------
+// Phase 13 D (collide, switch validateWarm, tenth word bit 5; same game): the first object of each preloaded
+// model template paid validateStuffForTimeAndWeather (models loaded, bones / barrels / turrets found: ~1 ms, the
+// creation spikes) when it was made. With the switch, every module data preloaded at map load is validated right
+// after the preload with the scale its drawables get (the template's asset scale: the per-instance fuzz is not
+// used), so the first creation finds it done. A module data seen with two scales is left alone. Verify mode
+// (GXVERIFY validateWarm) compares the scale of each first real use with the warmed one.
+static std::unordered_map<const void *, Real> &gxWarmScales() { static std::unordered_map<const void *, Real> m; return m; }
+static std::vector<const W3DModelDrawModuleData *> &gxWarmList() { static std::vector<const W3DModelDrawModuleData *> v; return v; }
+static std::unordered_map<const void *, Real> &gxWarmDone() { static std::unordered_map<const void *, Real> m; return m; }
+static const Real GX_WARM_CONFLICT = -1.0f;
+extern int GLES3_Page_Switches10();
+extern int GLES3_Page_Switches();
+static inline Bool gxValidateWarmOn() { return (GLES3_Page_Switches10() & 32) != 0; }
+void gxValidateWarmNote(const W3DModelDrawModuleData *d, Real scale)
+{
+	if (!gxValidateWarmOn()) return;
+	auto it = gxWarmScales().find(d);
+	if (it == gxWarmScales().end()) { gxWarmScales()[d] = scale; gxWarmList().push_back(d); }
+	else if (it->second != scale) it->second = GX_WARM_CONFLICT;
+}
+/// after the map's preload (GameLogic::startNewGame): validate every noted module data now
+void gxValidateWarmRun(Bool night, Bool snowy)
+{
+	if (!gxValidateWarmOn()) { gxWarmList().clear(); gxWarmScales().clear(); return; }
+	Int done = 0, skipped = 0;
+	s_gxValidateWarmNow = TRUE;
+	for (const W3DModelDrawModuleData *d : gxWarmList())
+	{
+		const Real sc = gxWarmScales()[d];
+		if (sc == GX_WARM_CONFLICT) { ++skipped; continue; }
+		d->gxValidateForScale(sc, night, snowy);
+		gxWarmDone()[d] = sc;
+		++done;
+	}
+	s_gxValidateWarmNow = FALSE;
+	printf("GXWARM validateWarm: %d module data validated at load, %d skipped (two scales)\n", (int)done, (int)skipped);
+	gxWarmList().clear(); gxWarmScales().clear();
+}
+
 void W3DModelDrawModuleData::validateStuffForTimeAndWeather(const Drawable* draw, Bool night, Bool snowy) const
+{
+	if (!isValidTimeToCalcLogicStuff())
+		return;
+	// validateWarm verify: a module data warmed at load, first real use: same scale?
+	if (!gxWarmDone().empty() && (GLES3_Page_Switches() & 2097152))
+	{
+		auto it = gxWarmDone().find(this);
+		if (it != gxWarmDone().end())
+		{
+			static Int s_checked = 0, s_bad = 0;
+			++s_checked;
+			if (it->second != draw->getScale()) { ++s_bad; printf("GXVERIFY validateWarm scale mismatch: warmed %g, drawable %g\n", it->second, draw->getScale()); }
+			if ((s_checked & 255) == 1) printf("GXVERIFY validateWarm checked %d, mismatches %d\n", s_checked, s_bad);
+			gxWarmDone().erase(it);
+		}
+	}
+	gxValidateForScale(draw->getScale(), night, snowy);
+}
+
+void W3DModelDrawModuleData::gxValidateForScale(Real scale, Bool night, Bool snowy) const
 {
 	if (!isValidTimeToCalcLogicStuff())
 		return;
@@ -1103,7 +1164,7 @@ void W3DModelDrawModuleData::validateStuffForTimeAndWeather(const Drawable* draw
 		if (!c_it->matchesMode(false, false) && !c_it->matchesMode(night, snowy))
 			continue;
 
-		c_it->validateStuff(nullptr, draw->getScale(), m_extraPublicBones);
+		c_it->validateStuff(nullptr, scale, m_extraPublicBones);
 	}
 
 	for (TransitionMap::iterator t_it = m_transitionMap.begin(); t_it != m_transitionMap.end(); ++t_it)
@@ -1132,7 +1193,7 @@ void W3DModelDrawModuleData::validateStuffForTimeAndWeather(const Drawable* draw
 			//it->addPublicBone(m_extraPublicBones);
 
 		// srj sez: hm, this doesn't make sense; I think we really do need to validate transition states.
-			t_it->second.validateStuff(nullptr, draw->getScale(), m_extraPublicBones);
+			t_it->second.validateStuff(nullptr, scale, m_extraPublicBones);
 		}
 	}
 }
@@ -1146,6 +1207,7 @@ W3DModelDrawModuleData::~W3DModelDrawModuleData()
 //-------------------------------------------------------------------------------------------------
 void W3DModelDrawModuleData::preloadAssets( TimeOfDay timeOfDay, Real scale ) const
 {
+	gxValidateWarmNote(this, scale);	// validateWarm (tenth word bit 5)
 
 	for( ModelConditionVector::iterator it = m_conditionStates.begin();
 			 it != m_conditionStates.end();
