@@ -170,7 +170,6 @@ RailroadBehavior::RailroadBehavior( Thing *thing, const ModuleData *moduleData )
 //-------------------------------------------------------------------------------------------------
 RailroadBehavior::~RailroadBehavior()
 {
-	GxComponentPool<GxState>::the().release(m_gxRow);
 
 	TheAudio->removeAudioEvent( R().runningSound.getPlayingHandle() );// no more chugchug when I'm dead
 
@@ -181,8 +180,8 @@ RailroadBehavior::~RailroadBehavior()
 
 		R().track = nullptr;
 	}
-
-
+	// web port: release the row last (the body above still reads it; releasing first read a freed row)
+	GxComponentPool<GxState>::the().release(m_gxRow);
 }
 
 // ------------------------------------------------------------------------------------------------

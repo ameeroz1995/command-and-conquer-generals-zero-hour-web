@@ -125,9 +125,10 @@ DeliverPayloadAIUpdate::DeliverPayloadAIUpdate( Thing *thing, const ModuleData* 
 //-------------------------------------------------------------------------------------------------
 DeliverPayloadAIUpdate::~DeliverPayloadAIUpdate()
 {
-	GxComponentPool<GxState>::the().release(m_gxRow);
 	R().deliveryDecal.clear();
 	deleteInstance(R().deliverPayloadStateMachine);
+	// web port: release the row last (the body above still reads it; releasing first read a freed row)
+	GxComponentPool<GxState>::the().release(m_gxRow);
 }
 
 //-------------------------------------------------------------------------------------------------
