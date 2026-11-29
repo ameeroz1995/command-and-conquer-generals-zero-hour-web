@@ -239,6 +239,11 @@ void OpenContain::gxApplyStep( UnsignedInt due )
 		pruneDeadWanters();
 }
 
+// Phase 11 groundwork (collide): reads each container's own row (doorCloseCountdown) and the frame number;
+// writes that row's playerEnteredMask, doorCloseCountdown, gxDue, gxKernelFrame only. Worker-safe over disjoint
+// module ranges. The apply step (model condition, pruneDeadWanters) is update(), on main in the units' turns.
+// False sharing: rows live in GxComponentPool<GxOpenContainRow> by pool slot, not in pass order, so only rows
+// at the edge of two threads' ranges can share a cache line (rows are larger than a line).
 void OpenContain::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	if (!GameLogic::gxKernelSwitch(GXRULE_CONTAIN_KERNELS_OFF)) return;	// match rule containKernelsOff

@@ -5381,3 +5381,13 @@ Level within noise. batchScan on is timed once query's pass lands.
   so these differences are the game's, not the copy's. Frames over 100 ms 5/4 -> 6/1, 3/1 vs 5/2.
 - Default as specified: on when crossOriginIsolated and hardwareConcurrency >= 4 (Settings def and the page word
   when the key is unset). Parallel gain: to measure once query's job-system core lands.
+
+## Phase 11 groundwork, collide kernels (2026-11-29): same game
+- Pair kernel: chunks of 256 seekers, each into its own alignas(64) GxPairOut; applied on main in chunk order
+  (= object-ID order). Its inputs and the broad phase's blocks are 64-byte aligned GxCol columns.
+- Physics integration: chunks of 256 rows (whole 64-byte lines of every column); s_due aligned, padded to 16.
+- Reads / writes declared above the broad phase, pair kernel, bulk physics pass (4 steps), store compaction
+  (one job per column + main apply), container and rebuild-hole kernels. Table and the next snapshot readers:
+  side-session note collide-phase11.md.
+- Gates on soa-46 (mt): collide-g11.rep, recorded on soa-45 (before this change) with storePairs + physBulk +
+  physSimd on, replays matching on soa-46 (18000 frames); collide-snap.rep, referee and merge8-ai7 (36004) match.

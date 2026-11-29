@@ -223,6 +223,13 @@ void GxUnitStore::snapshotTake()
 	m_snapN = n;
 }
 
+// Phase 11 groundwork (collide): compaction, for the job system to schedule.
+//  - order (main): reads obj / id, writes m_order.
+//  - permute: each column's gxPermute reads m_order and that column, writes that column only: one job per column
+//    (columns are separate 64-byte aligned allocations, so no two jobs share a cache line). The snapshot
+//    columns move as one more job.
+//  - apply (main, slot order): m_slotById and every Object's slot (writes Objects), epoch, dirty pass lists.
+// It runs at the first pass() of a frame, before any reader: nothing else may run beside it.
 void GxUnitStore::compact()
 {
 	if (m_holes == 0 && !m_unsorted)

@@ -700,6 +700,16 @@ struct GxGroundRow { UnsignedInt frame = ~0u; Real x = 0, y = 0, h = 0; Pathfind
 static std::vector<GxGroundRow> s_gxGround;
 extern int GLES3_Page_Switches8();
 
+// Phase 11 groundwork (collide): the systems of the bulk pass, for the job system to schedule.
+//  1. forces (main thread, object-ID order): reads the unit's modules and store vx/vy/vz; writes store
+//     ax/ay/az and the unit's own physics row (prevAccel, velMag, gxIntegrated), s_due. Calls into the unit's
+//     modules: stays on main.
+//  2. integration kernel gxIntegrateColumns: reads s_due, vx/vy/vz, ax/ay/az; writes vx/vy/vz, ax/ay/az of its
+//     own rows only (chunks of 256 rows). Worker-safe.
+//  3. ground lookup (physKernel): reads store vx/vy, the Object's position, status (braking) and layer, the
+//     terrain (read only); writes s_gxGround of its own rows. Worker-safe once it reads the store's x / y /
+//     status / layer columns instead of the Object (they hold the same values).
+//  4. steps (main thread, object-ID order): everything else; writes the world (positions, events, objects).
 void PhysicsBehavior::gxBulkPass(UnsignedInt now)
 {
 	static std::vector<int> s_list;	// a copy: the step can create objects, which may rebuild pass lists
@@ -713,8 +723,8 @@ void PhysicsBehavior::gxBulkPass(UnsignedInt now)
 	if (simd)
 	{
 		GxUnitStore &S = TheGxUnitStore;
-		static std::vector<UnsignedInt> s_due;
-		s_due.assign(((size_t)S.size() + 3) & ~(size_t)3, 0u);
+		static GxCol<UnsignedInt> s_due;	// phase 11: 64-byte aligned, padded to a whole chunk of 16 rows
+		s_due.assign(((size_t)S.size() + 15) & ~(size_t)15, 0u);
 		for (size_t i = 0; i < s_list.size(); ++i)
 		{
 			Object *o = S.obj[s_list[i]];
@@ -728,7 +738,11 @@ void PhysicsBehavior::gxBulkPass(UnsignedInt now)
 			pb->m_gxPhysicsBehavior->m_gxIntegrated = now;
 			s_due[s_list[i]] = ~0u;
 		}
-		gxIntegrateColumns(s_due.data(), 0, S.size());	// kernel over all rows (a job system can split the range)
+		// phase 11 groundwork: the kernel over chunks of 256 rows (a multiple of 16 floats = whole 64-byte lines
+		// of every column, so chunks on different threads never write one cache line); rows are independent,
+		// so any order of chunks gives the same columns. Here they run in turn.
+		for (Int b = 0, n = S.size(); b < n; b += 256)
+			gxIntegrateColumns(s_due.data(), b, min(n, b + 256));
 		// web port (switch physKernel, eighth word bit 7; rides on physSimd): the ground height under
 		// each due unit's next position, x + vx and y + vy (braking units keep x, y), for its step to
 		// take when that is where it is (a read-only terrain lookup: worker-safe over row ranges)
