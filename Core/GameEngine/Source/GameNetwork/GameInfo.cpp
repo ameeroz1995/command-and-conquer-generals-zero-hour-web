@@ -1697,7 +1697,7 @@ unsigned int gxLocalMatchRules()
 #ifdef __EMSCRIPTEN__
 	const int s1 = GLES3_Page_Switches(), s2 = GLES3_Page_Switches2();
 	return ((s1 & 134217728) ? GXRULE_IGNORE_UNITS : 0)	// page switch bit 27: ignoreUnitsInPaths
-		| ((s1 & 33554432) ? GXRULE_FLOW_FIELDS : 0)		// bit 25: flowFields
+		// bit 25 (flowFields): permanent since phase 18, no longer a rule
 		| ((s1 & 8388608) ? GXRULE_FAST_INV_SQRT : 0)		// bit 23: fastInvSqrt
 		| ((s2 & 4096) ? GXRULE_LAZY_SCANS : 0)				// second word bit 12: lazyScans
 		| ((s2 & 128) ? GXRULE_COARSE_START : 0)			// second word bit 7: coarseStart

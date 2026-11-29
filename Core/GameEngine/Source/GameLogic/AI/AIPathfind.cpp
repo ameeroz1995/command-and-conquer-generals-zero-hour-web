@@ -203,15 +203,13 @@ static UnsignedInt s_gxEligibleAt[PATHFIND_QUEUE_LEN];	// first frame a queued r
 static UnsignedInt s_gxBurstFrame = 0; static Int s_gxBurstCount = 0;	// requests queued this frame
 static std::vector<ObjectID> s_gxCoarseWaiting;	// units whose coarse start waits for its turn
 void gxDeferCoarseStart(ObjectID id) { s_gxCoarseWaiting.push_back(id); }
-// web port (switch routeRing, ninth word bit 6, phase 12 ring #6): the two waiting lists are FIFOs read
+// web port (routeRing, permanent since phase 18; ninth word bit 6 unused): the two waiting lists are FIFOs read
 // from a head index (no erase from the front each frame), and "already queued?" is a per-ID count of
 // entries in the request queue and in the overflow list instead of a walk over both. Same answers.
-static inline Bool gxRouteRingOn() { extern int GLES3_Page_Switches9(); return (GLES3_Page_Switches9() & 64) != 0; }
-// Web port (switch pathScratch, ninth word bit 7; same game): route-search scratch lists keep their storage
+// Web port (pathScratch, permanent since phase 18; ninth word bit 7 unused): route-search scratch lists keep their storage
 // between searches instead of being made and freed each time (the open list's heap; findPath's refine points;
 // the flow-field walk's cells). A lease gives the shared list to one user at a time; a nested user gets a
 // local list, as before. Only where the storage lives changes, never what is in it.
-static inline Bool gxPathScratchOn() { extern int GLES3_Page_Switches9(); return (GLES3_Page_Switches9() & 128) != 0; }
 template <class T> struct GxScratch { std::vector<T> v; Bool busy = false; };
 template <class T> struct GxLease {
 	std::vector<T> local; std::vector<T> *v; Bool *busy;
@@ -219,7 +217,7 @@ template <class T> struct GxLease {
 	~GxLease() { if (busy) { v->clear(); *busy = false; } }
 	GxLease(const GxLease &) = delete; GxLease &operator=(const GxLease &) = delete;
 };
-static size_t s_gxOverflowHead = 0, s_gxCoarseHead = 0;	// first live entry (routeRing); 0 with the switch off
+static size_t s_gxOverflowHead = 0, s_gxCoarseHead = 0;	// first live entry (routeRing)
 static std::vector<unsigned short> s_gxInQueue, s_gxInOverflow;	// per ObjectID: entries in the queue / overflow
 static Bool s_gxQCountsValid = false;	// false: rebuild from the queue and the overflow before use
 static inline unsigned short &gxQCount(std::vector<unsigned short> &v, ObjectID id)
@@ -581,23 +579,11 @@ void Path::appendNode( const Coord3D *pos, PathfindLayerEnum layer )
 	node->setPosition( pos );
 	node->setLayer(layer);
 
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches(), GLES3_Page_Switches5();
-	// web port (switch pathTail, fifth word bit 17): link after the kept tail instead of walking the
-	// list to find it (each append was O(nodes), a path build O(nodes^2)); the same list
-	if (m_path && m_pathTail && (GLES3_Page_Switches5() & 131072)) {
-		if (GLES3_Page_Switches() & 2097152) {	// verify mode: the kept tail is the walked tail
-			static int s_checked = 0, s_bad = 0;
-			PathNode *t = m_path;
-			while (t->getNext()) t = t->getNext();
-			if (t != m_pathTail && ++s_bad <= 20)
-				printf("GXVERIFY pathTail mismatch: kept tail is not the list's tail\n");
-			if (++s_checked % 200000 == 0)
-				printf("GXVERIFY pathTail checked %d, mismatches %d\n", s_checked, s_bad);
-		}
+	// web port (pathTail, permanent): link after the kept tail instead of walking the list to find it
+	// (each append was O(nodes), a path build O(nodes^2)); the same list
+	if (m_path && m_pathTail) {
 		m_pathTail->append(node);
 	} else
-#endif
 	m_path = node->appendToList( m_path );
 
 	if (m_isOptimized && m_pathTail)
@@ -2112,10 +2098,7 @@ void PathfindCellList::reset(PathfindCell* newHead)
 	m_gxHeap.clear();
 	m_gxSeq = 0;
 	m_head = nullptr;
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches2();
-	m_gxHeapMode = m_gxIsOpen && (GLES3_Page_Switches2() & 4) != 0;
-#endif
+	m_gxHeapMode = m_gxIsOpen;	// web port (openHeap, permanent): the open list is a heap
 	if (!newHead)
 		return;
 	if (m_gxHeapMode && newHead->m_info)
@@ -2319,11 +2302,8 @@ Int PathfindCell::releaseOpenList( PathfindCellList &list )
 		// the same cells in the same order as the sorted list would release them
 		std::sort(list.m_gxHeap.begin(), list.m_gxHeap.end(),
 			[](const PathfindCellList::GxEntry& a, const PathfindCellList::GxEntry& b) { return a.key < b.key; });
-		// (pathScratch: walk the heap in place and clear it after, so it keeps its storage for the next search)
-		const Bool gxKeep = gxPathScratchOn();
-		std::vector<PathfindCellList::GxEntry> gxLocal;
-		if (!gxKeep) gxLocal.swap(list.m_gxHeap);
-		std::vector<PathfindCellList::GxEntry> &all = gxKeep ? list.m_gxHeap : gxLocal;
+		// (pathScratch, permanent: walk the heap in place and clear it after, so it keeps its storage)
+		std::vector<PathfindCellList::GxEntry> &all = list.m_gxHeap;
 		for (const PathfindCellList::GxEntry& e : all)
 		{
 			count++;
@@ -2333,7 +2313,7 @@ Int PathfindCell::releaseOpenList( PathfindCellList &list )
 			if(!curInfo && !s_useFixedPathfinding) {
 				s_useFixedPathfinding = true;
 				s_forceCleanCells = true;
-				if (gxKeep) all.clear();	// (the list ends empty, as with the swap)
+				all.clear();	// (the list ends empty)
 				return count;
 			}
 #endif
@@ -2342,7 +2322,7 @@ Int PathfindCell::releaseOpenList( PathfindCellList &list )
 			curInfo->m_open = FALSE;
 			cur->releaseInfo();
 		}
-		if (gxKeep) all.clear();
+		all.clear();
 		return count;
 	}
 	while (list.m_head) {
@@ -5613,8 +5593,6 @@ Bool Pathfinder::checkDestination(const Object *obj, Int cellX, Int cellY, Pathf
 #ifdef __EMSCRIPTEN__
 extern int GLES3_Page_Switches();
 static Bool s_gxPlanIgnoringUnits = false;
-static Bool s_gxSearchKernel = false;	// web port: switch searchKernel, read at each expansion
-static Bool s_gxLineKernel = false;	// web port: switch lineKernel, read at each expansion
 static Bool s_gxPassKernel = false;	// web port: switch passKernel, read at each isLinePassable
 static int s_gxIgnorePlans = 0, s_gxIgnoreSkippedBlocked = 0;
 // switch ignoreUnitsInPaths (page switch bit 27): single player only, never network games or replays
@@ -5630,28 +5608,8 @@ static Bool gxIgnoreUnitsFor(const Object *obj)
 #endif
 Bool Pathfinder::checkForMovement(const Object *obj, TCheckMovementInfo &info)
 {
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches2();
-	if (obj && s_gxOcc && (GLES3_Page_Switches2() & 32)) {	// switch cellBits
-		if (!(GLES3_Page_Switches() & 2097152))
-			return gxCheckForMovement(obj, info, true);
-		// verification: the original cell-by-cell loop must give the same answer and flags
-		extern int gx_verify_mismatch, gx_verify_checked;
-		TCheckMovementInfo old = info;
-		const Bool r0 = gxCheckForMovement(obj, old, false);
-		const Bool r1 = gxCheckForMovement(obj, info, true);
-		++gx_verify_checked;
-		if (r0 != r1 || old.allyFixedCount != info.allyFixedCount || old.allyMoving != info.allyMoving
-			|| old.allyGoal != info.allyGoal || old.enemyFixed != info.enemyFixed) {
-			++gx_verify_mismatch;
-			printf("GXVERIFY cellBits mismatch at %d,%d r%d: old %d/%d%d%d%d new %d/%d%d%d%d\n", info.cell.x, info.cell.y, info.radius,
-				r0, old.allyFixedCount, old.allyMoving, old.allyGoal, old.enemyFixed, r1, info.allyFixedCount, info.allyMoving, info.allyGoal, info.enemyFixed);
-		}
-		if (gx_verify_checked % 200000 == 0) printf("GXVERIFY cellBits checked %d, mismatches %d\n", gx_verify_checked, gx_verify_mismatch);
-		return r1;
-	}
-#endif
-	return gxCheckForMovement(obj, info, false);
+	// web port (cellBits, permanent): from the occupancy bitmap when it exists
+	return gxCheckForMovement(obj, info, obj && s_gxOcc);
 }
 
 Bool Pathfinder::gxCheckForMovement(const Object *obj, TCheckMovementInfo &info, Bool useBits)
@@ -5669,25 +5627,14 @@ Bool Pathfinder::gxCheckForMovement(const Object *obj, TCheckMovementInfo &info,
 		return true; // not object can move there.
 	}
 
-	// switch searchKernel: planning around terrain and buildings only, every cell of the block answers
-	// "go on", so a ground block wholly on the map can move there (the walk below says the same)
-	if (s_gxSearchKernel && s_gxPlanIgnoringUnits && info.layer == LAYER_GROUND) {
+	// web port (searchKernel, permanent): planning around terrain and buildings only, every cell of the block
+	// answers "go on", so a ground block wholly on the map can move there (the walk below says the same)
+	if (s_gxPlanIgnoringUnits && info.layer == LAYER_GROUND) {
 		const Int above = info.centerInCell ? info.radius + 1 : info.radius;
 		const Int bx0 = info.cell.x - info.radius, bx1 = info.cell.x + above - 1;
 		const Int by0 = info.cell.y - info.radius, by1 = info.cell.y + above - 1;
-		if (bx0 >= m_extent.lo.x && bx1 <= m_extent.hi.x && by0 >= m_extent.lo.y && by1 <= m_extent.hi.y) {
-			if (GLES3_Page_Switches() & 2097152) {	// verify mode: the walk must say the same
-				static long long s_checked = 0; static int s_bad = 0;
-				s_gxSearchKernel = false;
-				TCheckMovementInfo c = info;
-				const Bool r = gxCheckForMovement(obj, c, useBits);
-				s_gxSearchKernel = true;
-				if ((!r || c.allyFixedCount || c.allyMoving || c.allyGoal || c.enemyFixed) && ++s_bad <= 20)
-					printf("GXVERIFY searchKernel mismatch at %d,%d r%d: walk %d/%d%d%d%d\n", info.cell.x, info.cell.y, info.radius, r, c.allyFixedCount, c.allyMoving, c.allyGoal, c.enemyFixed);
-				if (++s_checked % 1000000 == 0) printf("GXVERIFY searchKernel checked %lld, mismatches %d\n", s_checked, s_bad);
-			}
+		if (bx0 >= m_extent.lo.x && bx1 <= m_extent.hi.x && by0 >= m_extent.lo.y && by1 <= m_extent.hi.y)
 			return true;
-		}
 	}
 
 	ObjectID ignoreId = INVALID_ID;
@@ -6470,7 +6417,7 @@ Bool Pathfinder::adjustToPossibleDestination(Object *obj, const LocomotorSet& lo
 }
 
 
-// web port (switch routeRing): counts rebuilt from the queue's live slots and the overflow's live entries
+// web port (routeRing): counts rebuilt from the queue's live slots and the overflow's live entries
 static void gxRebuildQueueCounts(const ObjectID *q, Int head, Int tail)
 {
 	std::fill(s_gxInQueue.begin(), s_gxInQueue.end(), (unsigned short)0);
@@ -6481,23 +6428,6 @@ static void gxRebuildQueueCounts(const ObjectID *q, Int head, Int tail)
 		if (s_gxOverflow[k].id != INVALID_ID) ++gxQCount(s_gxInOverflow, s_gxOverflow[k].id);
 	s_gxQCountsValid = true;
 }
-static unsigned long long s_gxRingChecked = 0, s_gxRingBad = 0; static UnsignedInt s_gxRingPrinted = 0;
-static void gxVerifyQueued(Bool walked, Bool counted)
-{
-	++s_gxRingChecked;
-	if (walked != counted) ++s_gxRingBad;
-	const UnsignedInt f = TheGameLogic->getFrame();
-	if (f % 300 == 0 && f != s_gxRingPrinted) { s_gxRingPrinted = f; printf("GXVERIFY routeRing checked %llu, mismatches %llu\n", s_gxRingChecked, s_gxRingBad); }
-}
-static Bool gxOverflowHas(ObjectID id, Bool ring, Bool verify, Bool counted)
-{
-	if (ring && !verify) return counted;
-	Bool found = false;
-	for (size_t k = s_gxOverflowHead; k < s_gxOverflow.size() && !found; ++k) found = s_gxOverflow[k].id == id;
-	if (verify) gxVerifyQueued(found, counted);
-	return found;
-}
-
 /**
 
  * Queues an object to do a pathfind.
@@ -6518,37 +6448,14 @@ Bool Pathfinder::queueForPath(ObjectID id)
 	}
 #endif
 
-	// web port (switch routeRing): per-ID counts answer "already queued?"; verify mode also walks
-	const Bool gxRing = gxRouteRingOn();
-	if (!gxRing) s_gxQCountsValid = false;
-	else if (!s_gxQCountsValid) gxRebuildQueueCounts(m_queuedPathfindRequests, m_queuePRHead, m_queuePRTail);
-	const Bool gxRingVerify = gxRing && (GLES3_Page_Switches() & 2097152) != 0;
-	const Bool gxInQ = gxRing && (size_t)id < s_gxInQueue.size() && s_gxInQueue[(size_t)id] != 0;
-	const Bool gxInO = gxRing && (size_t)id < s_gxInOverflow.size() && s_gxInOverflow[(size_t)id] != 0;
-
-	/* Check & see if we are already queued. */
-	if (gxRing && !gxRingVerify) {
-		if (gxInQ) return true;
-	} else {
-	Int slot = m_queuePRHead;
-	Bool gxFound = false;
-	while (slot != m_queuePRTail) {
-		if (m_queuedPathfindRequests[slot] == id) {
-			gxFound = true;
-			break;
-		}
-		slot++;
-		if (slot >= PATHFIND_QUEUE_LEN) {
-			slot = 0;
-		}
-	}
-	if (gxRingVerify) gxVerifyQueued(gxFound, gxInQ);
-	if (gxFound) return true;
-	}
+	// web port (routeRing, permanent): per-ID counts answer "already queued?"
+	if (!s_gxQCountsValid) gxRebuildQueueCounts(m_queuedPathfindRequests, m_queuePRHead, m_queuePRTail);
+	if ((size_t)id < s_gxInQueue.size() && s_gxInQueue[(size_t)id] != 0) return true;
+	const Bool gxInO = (size_t)id < s_gxInOverflow.size() && s_gxInOverflow[(size_t)id] != 0;
 
 	// web port (match rule routeQueue): while requests wait for a slot, new ones queue behind them
 	if (s_gxOverflow.size() > s_gxOverflowHead && gxMatchRule(GXRULE_ROUTE_QUEUE)) {
-		if (gxOverflowHas(id, gxRing, gxRingVerify, gxInO)) return true;
+		if (gxInO) return true;
 		s_gxOverflow.push_back(GxQueued{ id, TheGameLogic->getFrame() });
 		gxQCountAdd(s_gxInOverflow, id, 1);
 		return true;
@@ -6562,7 +6469,7 @@ Bool Pathfinder::queueForPath(ObjectID id)
 	if (nextSlot==m_queuePRHead) {
 		// web port (match rule routeQueue): keep the request for when a slot frees up
 		if (gxMatchRule(GXRULE_ROUTE_QUEUE)) {
-			if (gxOverflowHas(id, gxRing, gxRingVerify, gxInO)) return true;
+			if (gxInO) return true;
 			s_gxOverflow.push_back(GxQueued{ id, TheGameLogic->getFrame() });
 			gxQCountAdd(s_gxInOverflow, id, 1);
 			return true;
@@ -6817,9 +6724,7 @@ void Pathfinder::processPathfindQueue()
 		static UnsignedInt s_gxPoolPrinted = 0; const UnsignedInt f = TheGameLogic->getFrame();
 		if (f % 900 == 0 && f != s_gxPoolPrinted) { s_gxPoolPrinted = f; extern void gxPrintPathPools(unsigned int); gxPrintPathPools(f); }
 	}
-	const Bool gxRing = gxRouteRingOn();	// web port (switch routeRing)
-	if (!gxRing) s_gxQCountsValid = false;
-	else if (!s_gxQCountsValid) gxRebuildQueueCounts(m_queuedPathfindRequests, m_queuePRHead, m_queuePRTail);
+	if (!s_gxQCountsValid) gxRebuildQueueCounts(m_queuedPathfindRequests, m_queuePRHead, m_queuePRTail);	// web port (routeRing, permanent)
 	if (gxStagger) {	// coarse starts waiting for their turn, in request order
 		// (routeRing: read from the head index; a start may defer another unit, which joins the back)
 		size_t k = s_gxCoarseHead;
@@ -6829,8 +6734,7 @@ void Pathfinder::processPathfindQueue()
 			if (ai) ai->gxStartCoarseDeferred();
 		}
 		s_gxCoarseHead = k;
-		if (gxRing) gxFifoTrim(s_gxCoarseWaiting, s_gxCoarseHead);
-		else { s_gxCoarseWaiting.erase(s_gxCoarseWaiting.begin(), s_gxCoarseWaiting.begin() + s_gxCoarseHead); s_gxCoarseHead = 0; }
+		gxFifoTrim(s_gxCoarseWaiting, s_gxCoarseHead);
 	}
 	if (gxStagger && gxMatchRule(GXRULE_ROUTE_CACHE)) {
 		// web port (match rules routeQueue + routeCache): the route manager first serves, in queue
@@ -6916,8 +6820,7 @@ void Pathfinder::processPathfindQueue()
 			m_queuePRTail = nextSlot;
 		}
 		s_gxOverflowHead = k;
-		if (gxRing) gxFifoTrim(s_gxOverflow, s_gxOverflowHead);
-		else { s_gxOverflow.erase(s_gxOverflow.begin(), s_gxOverflow.begin() + s_gxOverflowHead); s_gxOverflowHead = 0; }
+		gxFifoTrim(s_gxOverflow, s_gxOverflowHead);
 	}
 #if defined(RTS_DEBUG)
 	doDebugIcons();
@@ -7015,7 +6918,7 @@ static inline Int gxWalkLine(Pathfinder *pf, const ICoord2D &start, const ICoord
 {
 	gxCount(GXC_LINE_STEPS);	// web port: GXTIME
 	ExamineCellsStruct* d = (ExamineCellsStruct*)userData;
-	const Bool isCrusher = s_gxSearchKernel ? d->isCrusher : (d->obj ? d->obj->getCrusherLevel() > 0 : false);
+	const Bool isCrusher = d->isCrusher;	// web port (searchKernel, permanent): set once per expansion
 	if (d->thePathfinder->m_isTunneling) return 1; // abort.
 	if (from && to) {
 			if (!d->thePathfinder->validMovementPosition( isCrusher, d->theLoco->getValidSurfaces(), to, from )) {
@@ -7043,11 +6946,11 @@ static inline Int gxWalkLine(Pathfinder *pf, const ICoord2D &start, const ICoord
 			info.radius = d->radius;
 			info.considerTransient = false;
 			info.acceptableSurfaces = d->theLoco->getValidSurfaces();
-			// switch lineKernel: the terrain-only check searchKernel answers from the block bounds is
-			// made here without the call (same answer, no ally or enemy flags); verify mode calls it
+			// web port (lineKernel, permanent): the terrain-only check searchKernel answers from the block
+			// bounds is made here without the call (same answer, no ally or enemy flags)
 			const Int above = d->centerInCell ? d->radius + 1 : d->radius;
 			const IRegion2D &ext = d->thePathfinder->m_extent;
-			if (s_gxLineKernel && s_gxPlanIgnoringUnits && d->obj && info.layer == LAYER_GROUND && !(GLES3_Page_Switches() & 2097152)
+			if (s_gxPlanIgnoringUnits && d->obj && info.layer == LAYER_GROUND
 					&& to_x - d->radius >= ext.lo.x && to_x + above - 1 <= ext.hi.x && to_y - d->radius >= ext.lo.y && to_y + above - 1 <= ext.hi.y) {
 				info.allyFixedCount = 0; info.allyMoving = false; info.allyGoal = false; info.enemyFixed = false;
 			} else
@@ -7118,9 +7021,6 @@ Int Pathfinder::examineNeighboringCells(PathfindCell *parentCell, PathfindCell *
 	gxCount(GXC_PATH_CELLS);	// web port: GXTIME work counter (cell expansions)
 	gxPkCell();
 	++gxExpansions;	// web port (failCache verify)
-#ifdef __EMSCRIPTEN__
-	{ extern int GLES3_Page_Switches7(); const int w7 = GLES3_Page_Switches7(); s_gxSearchKernel = (w7 & 16) != 0; s_gxLineKernel = s_gxSearchKernel && (w7 & 32) != 0; }	// switches searchKernel, lineKernel (seventh word bits 4, 5)
-#endif
 		Bool canPathThroughUnits = false;
 		if (obj && obj->getAIUpdateInterface()) {
 			canPathThroughUnits = obj->getAIUpdateInterface()->canPathThroughUnits();
@@ -7141,10 +7041,7 @@ Int Pathfinder::examineNeighboringCells(PathfindCell *parentCell, PathfindCell *
 			start.y = parentCell->getYIndex();
 			end.x = goalCell->getXIndex();
 			end.y = goalCell->getYIndex();
-			if (s_gxLineKernel)
-				gxWalkLine(this, start, end, parentCell->getLayer(), [&](PathfindCell *f, PathfindCell *t, Int x, Int y) { return examineCellsCallback(this, f, t, x, y, &info); });
-			else
-				iterateCellsAlongLine(start, end, parentCell->getLayer(), examineCellsCallback, &info);
+			gxWalkLine(this, start, end, parentCell->getLayer(), [&](PathfindCell *f, PathfindCell *t, Int x, Int y) { return examineCellsCallback(this, f, t, x, y, &info); });	// web port (lineKernel, permanent)
 		}
 
 		Int cellCount = 0;
@@ -7441,8 +7338,8 @@ Path *Pathfinder::findPath( Object *obj, const LocomotorSet& locomotorSet, const
 		const Real stretch = 30 * PATHFIND_CELL_SIZE_F;
 		if (dx * dx + dy * dy > sqr(40 * PATHFIND_CELL_SIZE_F)) {
 			// the zone-level route's points, and the first one at least 'stretch' along it
-			static GxScratch<Coord3D> s_gxRefinePts;	// web port (switch pathScratch)
-			GxLease<Coord3D> gxPts(s_gxRefinePts, gxPathScratchOn());
+			static GxScratch<Coord3D> s_gxRefinePts;	// web port (pathScratch)
+			GxLease<Coord3D> gxPts(s_gxRefinePts, TRUE);
 			std::vector<Coord3D> &pts = *gxPts.v;
 			Bool ground = TRUE;
 			for (PathNode *n = hPat->getFirstNode(); n; n = n->getNext()) {
@@ -12480,7 +12377,6 @@ struct GxField {
 	std::vector<unsigned char> walk;	// 0 = not looked at yet, 1 = walkable, 2 = not
 	std::vector<std::vector<int>> buckets;
 	unsigned d = 0; int pending = 0;
-	std::vector<unsigned short> verifyFull;	// verify mode: the full field, to compare with
 };
 std::vector<GxField> s_fields;
 unsigned s_obstacleSerial = 1;
@@ -12513,7 +12409,7 @@ Path *Pathfinder::gxFlowFieldPath( Object *obj, const LocomotorSet& locomotorSet
 	GxPathSite gxSite("flowField");	// web port: GXPATHSITE (measuring only)
 	GxPkScope gxPk(GXPK_FLOW);	// web port: GXPATHK (tickTiming)
 #ifdef __EMSCRIPTEN__
-	if (!gxMatchRule(GXRULE_FLOW_FIELDS) || s_inFieldPath || !TheGameLogic) return nullptr;
+	if (s_inFieldPath || !TheGameLogic) return nullptr;	// web port (flowFields, permanent)
 	const int sx = startCell->getXIndex(), sy = startCell->getYIndex(), gx = goalCell->getXIndex(), gy = goalCell->getYIndex();
 	const int minCells = gxMatchRule(GXRULE_FLOW_COVER) ? 8 : GX_FF_MIN_CELLS;	// match rule flowCover: shorter moves too
 	if (abs(sx - gx) <= minCells && abs(sy - gy) <= minCells) return nullptr;
@@ -12548,7 +12444,7 @@ Path *Pathfinder::gxFlowFieldPath( Object *obj, const LocomotorSet& locomotorSet
 		slot->ax = ax; slot->ay = ay; slot->surfaces = surfaces; slot->crusher = isCrusher; slot->used = now;
 		std::vector<GxField *> todo(1, slot);
 		const bool gpu = (GLES3_Page_Switches() & 67108864) != 0;
-		slot->lazy = !gpu && (GLES3_Page_Switches2() & 64) != 0;
+		slot->lazy = !gpu;	// web port (lazyFields, permanent): CPU fields grow on demand
 		std::vector<GxField *> lazyTodo;
 		if (slot->lazy) { lazyTodo.swap(todo); s_fieldBuilds++; }
 		if (gpu) {
@@ -12653,23 +12549,6 @@ Path *Pathfinder::gxFlowFieldPath( Object *obj, const LocomotorSet& locomotorSet
 					f.buckets[0].push_back(ly * w + lx); f.pending++;
 				}
 			f.serial = s_obstacleSerial; f.born = now;
-			f.verifyFull.clear();
-			if (GLES3_Page_Switches() & 2097152) {	// verification: the whole field the original way
-				std::vector<unsigned char> walk((size_t)w * h);
-				for (int y = 0; y < h; ++y)
-					for (int x = 0; x < w; ++x) {
-						PathfindCell *c = getCell(LAYER_GROUND, x0 + x, y0 + y);
-						walk[(size_t)y * w + x] = c && validMovementPosition(f.crusher, f.surfaces, c) ? 1 : 0;
-					}
-				f.verifyFull.assign((size_t)w * h, 0xffff);
-				for (int y = f.ay << GX_FF_AREA; y < ((f.ay + 1) << GX_FF_AREA); ++y)
-					for (int x = f.ax << GX_FF_AREA; x < ((f.ax + 1) << GX_FF_AREA); ++x) {
-						const int lx = x - x0, ly = y - y0;
-						if (lx < 0 || ly < 0 || lx >= w || ly >= h || !walk[(size_t)ly * w + lx]) continue;
-						f.verifyFull[(size_t)ly * w + lx] = 0;
-					}
-				cpuField(f.verifyFull, walk);
-			}
 		}
 		field = slot;
 	}
@@ -12698,24 +12577,14 @@ Path *Pathfinder::gxFlowFieldPath( Object *obj, const LocomotorSet& locomotorSet
 				b.clear();
 				f.d++;
 			}
-			if (!f.verifyFull.empty()) {
-				extern int gx_verify_mismatch, gx_verify_checked;
-				const unsigned D = f.dist[target];
-				int bad = 0;
-				for (size_t i = 0; i < f.dist.size(); ++i)
-					bad += (f.verifyFull[i] <= D) ? (f.dist[i] != f.verifyFull[i]) : (f.dist[i] <= D);
-				++gx_verify_checked;
-				if (bad) { ++gx_verify_mismatch; printf("GXVERIFY lazyFields mismatch: area %d,%d start %d,%d: %d cells differ\n", f.ax, f.ay, sx, sy, bad); }
-				if (gx_verify_checked % 50 == 0 || bad) printf("GXVERIFY lazyFields walk checked (total checked %d, mismatches %d)\n", gx_verify_checked, gx_verify_mismatch);
-			}
 		}
 	}
 
 	// walk downhill from the start to the goal's area
 	int x = sx - x0, y = sy - y0;
 	if (x < 0 || y < 0 || x >= w || y >= h || field->dist[(size_t)y * w + x] == 0xffff) { s_fieldMisses++; return nullptr; }
-	static GxScratch<ICoord2D> s_gxFieldCells;	// web port (switch pathScratch)
-	GxLease<ICoord2D> gxCells(s_gxFieldCells, gxPathScratchOn());
+	static GxScratch<ICoord2D> s_gxFieldCells;	// web port (pathScratch)
+	GxLease<ICoord2D> gxCells(s_gxFieldCells, TRUE);
 	std::vector<ICoord2D> &cells = *gxCells.v;
 	for (int steps = 0; field->dist[(size_t)y * w + x] != 0 && steps < w + h + 64; ++steps) {
 		int best = -1; unsigned short bd = field->dist[(size_t)y * w + x];

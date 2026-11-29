@@ -1809,8 +1809,7 @@ void gxSetFastPools(MemoryPool *a, MemoryPool *b) { s_gxFastPool[0] = a; s_gxFas
 static inline int gxFastIdx(const MemoryPool *p)
 {
 #ifdef __EMSCRIPTEN__
-  extern int GLES3_Page_Switches5();
-  if (!(GLES3_Page_Switches5() & 262144)) return -1;
+  // nodePool (permanent): the route pools always reuse their own blocks
   return p == s_gxFastPool[0] ? 0 : p == s_gxFastPool[1] ? 1 : -1;
 #else
   (void)p; return -1;

@@ -470,10 +470,7 @@ void GLES3_Begin_Scene() {
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return (o.contactTable === false ? 0 : 1)   // bit 0: touching-pair table sized for big battles (PartitionManager.cpp)
                  | (o.sleepyKeys === false ? 0 : 2)   // bit 1: update queue keeps each wake-up time next to its entry (GameLogic.cpp)
-                 | (o.openHeap === false ? 0 : 4)   // bit 2: route search candidates in a heap instead of a sorted list (AIPathfind.cpp)
                  | (o.contactArray === false ? 0 : 8)   // bit 3: touching pairs kept in flat arrays, nothing allocated per pair (PartitionManager.cpp; same game)
-                 | (o.cellBits === false ? 0 : 32)   // bit 5: route searches read a bitmap of occupied cells (AIPathfind.cpp; same game)
-                 | (o.lazyFields === false ? 0 : 64)   // bit 6: flow fields computed only as far as the units asking (AIPathfind.cpp; same routes)
                  | (o.coarseStart === false ? 0 : 128)   // bit 7: match rule coarseStart, units follow the zone-level route while their full route is queued (AIUpdate.cpp)
                  | (o.lazyScans === true ? 4096 : 0)   // bit 12: routine enemy scans that find nothing wait twice as long (AIUpdate.cpp; match rule)
                  | (o.sharedRoutes === true ? 8192 : 0)   // bit 13: units sent to one point plan to free spots near it, sharing its route (AIUpdate.cpp; match rule)
@@ -546,8 +543,6 @@ void GLES3_Begin_Scene() {
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
-                 | (o.routeRing === true ? 64 : 0)   // bit 6 (paths, phase 12 ring #6): route waiting lists read from a head index, "already queued?" from per-unit counts (AIPathfind.cpp; same game)
-                 | (o.pathScratch === true ? 128 : 0)   // bit 7 (paths, phase 12 arena): route-search scratch lists (open heap, refine points, flow-field cells) keep their storage between searches (AIPathfind.cpp; same game)
                  | (o.moveJobs === true ? 256 : 0)   // bit 8 (paths, phase 11): the move pass's route-point, heading and ground kernels as job-core fork/joins (AIUpdate.cpp; same game)
                  | (o.ddiWheel === false ? 0 : 16384)   // bit 14 (combat, phase 12): delayed weapon damage in a 64-frame timing wheel, same order (Weapon.cpp; exact)
                  | (o.nameIds === false ? 0 : 65536)   // bit 16 (combat, phase 12): per-unit sound names on deaths / rapid fire kept as strings, not built per call (EjectPilotDie, FiringTracker; exact)
@@ -608,8 +603,6 @@ void GLES3_Begin_Scene() {
             return 0   // seventh word: bit 0 collide, 1-31 spare
                  | (o.aiScripts === false ? 0 : 1)   // bit 0 (collide): the skirmish / multiplayer AI scripts (Data/Scripts/*.scb, loose files) are loaded at boot (EmscriptenMain.cpp, which reads the same setting at boot; changes the game: off for recordings made before 2c7e213)
                  | (o.splashFlat === true ? 256 : 0)   // bit 8 (combat, straight-line kernels): splash near-slot pass over restrict column pointers with branchless compaction into a sized buffer (PartitionManager.cpp; same game)
-                 | (o.searchKernel === false ? 0 : 16)   // bit 4 (paths): route-search line walk without per-step virtual calls; terrain-only movement checks answered from the footprint bounds (AIPathfind.cpp; same game)
-                 | (o.lineKernel === false ? 0 : 32)   // bit 5 (paths): with searchKernel, the route search's line walk calls its step directly and makes the terrain-only check inline (AIPathfind.cpp; same game)
                  | (o.passKernel === true ? 64 : 0);   // bit 6 (paths): isLinePassable (route following, every moving unit) walks with its step called directly and the crusher test once (AIPathfind.cpp; same game)
         });
         g_PageSwitches6 = EM_ASM_INT({
@@ -652,8 +645,6 @@ void GLES3_Begin_Scene() {
                  | (o.playerKindCounts === false ? 0 : 128)   // bit 7 (value 128): per-player black-market / drone counts skip the player walks when there are none (GxUnitStore, StealthUpdate.cpp, AIDock.cpp; same game)
                  | (o.geomColumns === false ? 0 : 16)   // bit 4 (value 16): with hotInStore, geometry and transform also as plain store columns read by the partition fill, collision z test and direction (GxUnitStore.h; same game)
                  | (o.failCache === false ? 0 : 524288)   // bit 19: match rule failCache (rule word 2 bit 0), a terrain-only route search that failed is answered again from a list until an obstacle, cell type or zone changes (AIPathfind.cpp)
-                 | (o.nodePool === false ? 0 : 262144)   // bit 18: freed route points and routes reused from a stack before the pool's blobs (GameMemory.cpp; same game)
-                 | (o.pathTail === false ? 0 : 131072)   // bit 17: a route point is linked after the kept tail instead of walking the route to its end (AIPathfind.cpp; same game)
                  | (o.orderQueue === false ? 0 : 65536)   // bit 16: match rule orderQueue, a group order does no route search on its tick; the kinds' routes are searched in the route queue (AIGroup.cpp)
                  | (o.locoSimd === false ? 0 : 2)   // bit 1 (value 2): match rule locoSimd, locomotor headings by a fixed polynomial atan2, 4 movers per wasm SIMD op (Locomotor.cpp, GxLocoAngle.h)
                  | (o.scriptNames === false ? 0 : 256)   // bit 8 (query): scripts and script groups found by name through a map, first match kept (ScriptEngine.cpp; same game)
@@ -724,7 +715,6 @@ void GLES3_Begin_Scene() {
                  | (o.asyncShaders === false ? 0 : 4194304)  // bit 22: new shaders compile in the background, the general one draws meanwhile
                  | (o.fastInvSqrt === true ? 8388608 : 0)  // bit 23: fast inverse square root (single player only; changes the simulation slightly)
                  | (o.reuseLayouts === false ? 0 : 16777216)  // bit 24: one vertex layout per buffer setup, re-pointed when the offset changes
-                 | (o.flowFields === false ? 0 : 33554432) // bit 25: long ground paths from shared flow fields (on; single player only, changes the simulation)
                  | (o.gpuFlowFields === true ? 67108864 : 0)  // bit 26: the flow fields are built on the GPU (exact integer relaxation)
                  | (o.ignoreUnitsInPaths === true ? 134217728 : 0)  // bit 27: path planning ignores other units (single player)
                  | (o.enemySearchSkip === false ? 0 : 268435456)  // bit 28: enemy searches skip map squares with no possible enemy (PartitionManager.cpp; same game)

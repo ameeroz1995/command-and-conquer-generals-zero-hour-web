@@ -5829,3 +5829,12 @@ Level within noise. batchScan on is timed once query's pass lands.
   two new [] arrays and the pool step only. soa-58 gates match (referee, collide-hulks, merge8-ai7). moduleCost: allocs
   1340.9 -> 1330.4 / tick, object 39.7 -> 38.4 allocs and 40.7 -> 39.9 us per creation; pairs: work 24.0/27.8/18.4 ->
   24.2/28.0/18.7 and on 24.6/27.6/19.0 vs off 24.4/27.4/18.9 (level). ON (allocations, as phase 12).
+
+## 2026-11-30 — paths, phase 18 (list A permanent), batch 1: route search
+- Merged perf/low-end (4e77742) first.
+- Permanent (old path and its verify comparison deleted; Settings entry, EM_ASM line and key-list entries gone;
+  bits left unused): cellBits (2nd word bit 5), openHeap (2/2; the open list's own fallbacks for a start cell
+  without info stay), lazyFields (2/6), searchKernel (7/4), lineKernel (7/5), nodePool (5/18), pathTail (5/17),
+  routeRing (9/6), pathScratch (9/7), flowFields (1st word bit 25; no longer a match rule: GameInfo no longer sets
+  GXRULE_FLOW_FIELDS and the field path no longer tests it).
+- Gates on paths-p18a (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks.
