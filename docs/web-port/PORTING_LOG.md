@@ -5435,3 +5435,9 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Timing (no-draw battle, mt, jobSystem on in both arms, tickTiming off, swapped pairs, load 6-8), work ms/tick
   armies / strikes / aftermath: off 25.5 / 26.5 / 18.5 and 24.7 / 27.2 / 19.2; on 24.5 / 26.1 / 18.0 and
   25.0 / 27.5 / 19.4. Frames > 100 ms (armies) off 6 / 5, on 4 / 4. Small gain with one worker. ON.
+- moveJobs re-timed on 6 cores (bench exclusive: true, paths-p11b mt, jobSystem on both arms, tickTiming off),
+  work ms/tick armies / strikes / aftermath. off: 20.4 / 24.9 / 17.2, 21.3 / 26.4 / 17.9, 20.5 / 23.8 / 16.7 (a
+  fourth off run at load 7-11 not counted: 24.8 / 34.0 / 22.8). on: 20.9 / 24.5 / 16.5, 21.5 / 25.4 / 17.9,
+  20.0 / 22.9 / 15.8, 23.8 / 26.4 / 17.9 (load 2-5). Means off 20.7 / 25.0 / 17.3, on 21.6 / 24.8 / 17.0; frames
+  > 100 ms 3 / 0-1 / 0 in every run. Level: the move kernels are ~0.9 ms/tick, too little to show on 6 cores
+  against run-to-run noise of ~1-3 ms. Stays ON (not slower).
