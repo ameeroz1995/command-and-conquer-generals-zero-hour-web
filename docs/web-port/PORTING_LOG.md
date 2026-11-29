@@ -5418,3 +5418,10 @@ Level within noise. batchScan on is timed once query's pass lands.
   jobSlowDeath (load 2-13): armies 20.5 / 22.4 vs 21.2 / 20.2, strikes 23.0 / 24.7 vs 24.3 / 23.3,
   aftermath 16.4 / 16.6 vs 16.2 / 15.5: ON. jobContain (load 4-5): level (armies 20.9 / 25.0 vs 23.1 / 22.7),
   OFF. jobMoodScan, jobSpawn, jobRebuildHole, jobMinefield: timed at load 7-29, too noisy; OFF, re-timed below.
+- Re-time at load < 8 (ai-p11d, exclusive, jobSlowDeath on in both arms; off, on, on, off), work ms:
+  jobMoodScan (load 6-8): armies 23.9 / 25.9 vs 22.9 / 27.4, strikes 28.2 / 30.3 vs 27.6 / 30.7, aftermath
+  18.2 / 18.2 vs 17.7 / 21.5: level. jobSpawn (3-7): 32.2 / 23.4 vs 22.3 / 21.2 armies (first off run an
+  outlier), strikes 31.4 / 24.5 vs 25.8 / 26.6: level. jobRebuildHole (3-4): armies 20.7 / 21.5 vs 28.1 / 21.7,
+  strikes 23.8 / 25.3 vs 27.6 / 25.7: level to worse. jobMinefield (3-5): strikes 26.3 / 26.8 vs 26.1 / 28.6:
+  level. All four stay OFF: their kernels are a few tens of rows each (aiKernels is 1.9 ms/tick in all),
+  far below the 1-2 ms run-to-run spread.
