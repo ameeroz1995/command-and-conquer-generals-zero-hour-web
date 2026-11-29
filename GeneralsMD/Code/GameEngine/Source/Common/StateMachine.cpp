@@ -617,7 +617,6 @@ void StateMachine::defineState( StateID id, State *state, StateID successID, Sta
 
 //-----------------------------------------------------------------------------
 // web port (lazyStates): see StateMachine.h
-extern int GLES3_Page_Switches8();
 void StateMachine::gxDefineStates( const GxLazyState *defs, Int count )
 {
 	GxStateMachineRow &r = GXROW_STATEMACHINE;
@@ -627,7 +626,7 @@ void StateMachine::gxDefineStates( const GxLazyState *defs, Int count )
 		r.gxNoMap = gxSweepOn(GXSW_STATE_NOMAP);
 		if (r.gxNoMap) r.stateById.reserve(64);
 	}
-	const Bool lazy = r.gxNoMap && r.gxLazy == nullptr && (GLES3_Page_Switches8() & 8) != 0;
+	const Bool lazy = r.gxNoMap && r.gxLazy == nullptr;	// lazyStates: permanent since phase 18
 	if (lazy)
 	{
 		for (Int k = 0; k < count; ++k)

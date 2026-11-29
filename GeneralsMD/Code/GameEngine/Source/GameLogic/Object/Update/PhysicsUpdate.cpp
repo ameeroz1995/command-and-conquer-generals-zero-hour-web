@@ -742,15 +742,11 @@ void PhysicsBehavior::gxBulkPass(UnsignedInt now)
 		// phase 11 groundwork: the kernel over chunks of 256 rows (a multiple of 16 floats = whole 64-byte lines
 		// of every column, so chunks on different threads never write one cache line); rows are independent,
 		// so any order of chunks gives the same columns. Here they run in turn.
-		if (GLES3_Page_Switches10() & 16)	// physJobs (tenth word bit 4): the chunks on the job system
-		{
+		{	// physJobs (permanent since phase 18; rides on jobSystem: serial on this thread when it is off)
 			static Bool s_gxSaid = FALSE;
 			if (!s_gxSaid && gxJobChunks(S.size(), 256) > 1) { s_gxSaid = TRUE; printf("GXJOBS physJobs first parallel call: %d rows, %d workers, frame %u\n", S.size(), gxJobWorkers(), now); }
 			gxParallelFor(gxIntegrateJob, s_due.data(), S.size(), 256);
 		}
-		else
-			for (Int b = 0, n = S.size(); b < n; b += 256)
-				gxIntegrateColumns(s_due.data(), b, min(n, b + 256));
 		// web port (switch physKernel, eighth word bit 7; rides on physSimd): the ground height under
 		// each due unit's next position, x + vx and y + vy (braking units keep x, y), for its step to
 		// take when that is where it is (a read-only terrain lookup: worker-safe over row ranges)

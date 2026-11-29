@@ -538,10 +538,7 @@ void GLES3_Begin_Scene() {
                  | (o.splashSnap === true ? 16384 : 0)   // bit 14 (combat, phase 11): match rule splashSnap (rule word 2 bit 11, with snapshot): splash victims found on the one-tick-behind snapshot, in object-ID order (PartitionManager.cpp; changes the game)   // bit 13 (combat, phase 11): the weapon-status pass's skip test on the job system (ObjectWeaponStatusHelper.cpp; same game)
                  | (o.pairJobs === true ? 4 : 0)   // bit 2 (collide): with storePairs + collideSimd, the broad phase's pair kernel chunks run on the job system (PartitionManager.cpp; same pairs, same game)
                  | (o.validateWarm === true ? 32 : 0)   // bit 5 (collide): preloaded model templates validate (bones, barrels, turrets) at map load instead of at their first creation (W3DModelDraw.cpp; same game)
-                 | (o.laserPool === false ? 0 : 8)   // bit 3 (collide): a destroyed beam's line render objects are reused by the next beam of its kind (W3DLaserDraw.cpp; client only, same game)
-                 | (o.physJobs === false ? 0 : 16)   // bit 4 (collide): with physSimd, the physics integration chunks run on the job system (PhysicsUpdate.cpp; same game)
-                 | (o.productionVec === true ? 2 : 0)   // bit 1 (collide): a new producer keeps its finished / cancelled production entries for reuse instead of freeing them (ProductionUpdate.cpp; reset to the fresh state, same game)
-                 | (o.spawnVec === false ? 0 : 1);   // bit 0 (collide): a new spawner's (Stinger site, drones, slaves) spawn and replacement lists are kept vectors (SpawnBehavior.cpp, GxListOrVec.h; same order, same game)
+                 | (o.productionVec === true ? 2 : 0)   // bit 1 (collide): a new producer keeps its finished / cancelled production entries for reuse instead of freeing them (ProductionUpdate.cpp; reset to the fresh state, same game);
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
@@ -553,11 +550,9 @@ void GLES3_Begin_Scene() {
                  | (o.nameIds === false ? 0 : 65536)   // bit 16 (combat, phase 12): per-unit sound names on deaths / rapid fire kept as strings, not built per call (EjectPilotDie, FiringTracker; exact)
                  | (o.histRing === false ? 0 : 32768)   // bit 15 (combat, phase 12): historic weapon damage in a ring, not a list (Weapon.cpp; exact)
                  | (o.effectRows === true ? 131072 : 0)   // bit 17 (combat): match rule effectRows (rule word 2 bit 10): damage fields and flares are rows, not objects (GxEffectRows.cpp; changes the game, the host / replay decide)
-                 | (o.destroyVec === false ? 0 : 2)   // bit 1 (collide): the end-of-frame destroy list is a kept vector walked by index, not a linked list (GameLogic.cpp; same order, same game)
                  | (o.healVec === true ? 4 : 0)   // bit 2 (collide): whole-player auto-heal fills one reused vector; airfield / carrier healing lists are vectors for each new airfield (AutoHealBehavior.cpp, ParkingPlaceBehavior.cpp, FlightDeckBehavior.cpp; same order, same game)
                  | (o.clientHulks === true ? 8 : 0)   // bit 3 (collide): match rule clientHulks (rule word 2 bit 2): vehicle husks / wrecks are not game objects; the drawing side shows them (ObjectCreationList.cpp; changes the game, the host / replay decide)
                  | (o.snapshot === true ? 32 : 0)   // bit 5 (collide, off: with storePairs + physBulk it crashed the battle, 2026-11-29): match rule snapshot (rule word 2 bit 3): declared readers see the unit store's geometry one tick behind (GxSnapshot.h; changes the game, the host / replay decide)
-                 | (o.rappelVec === false ? 0 : 16)   // bit 4 (collide): a Chinook rope's rappeller list is a vector for each new rope (ChinookAIUpdate.cpp; same order, same game)
                  | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
                  | (o.searchArena === false ? 0 : 33554432)   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
@@ -594,13 +589,11 @@ void GLES3_Begin_Scene() {
                  | (o.filterOrder === false ? 0 : 524288)   // bit 19 (ai, on): guard searches test weapons last (AIGuard.cpp; exact)
                  | (o.attackTests === false ? 0 : 1048576)   // bit 20 (ai, on): attack machines' per-frame transition tests run the cheap tests first (range before line of sight; AIStates.cpp; exact)
                  | (o.preloadAssets === false ? 0 : 1)   // bit 0 (collide, on): models / textures of the map's objects, the factions' buildable things (KINDOF_PRELOAD), debris and particles load at game start, not at first creation (GameLogic.cpp, GameClient.cpp; drawing only, same game)
-                 | (o.objectRows === false ? 0 : 2)   // bit 1 (collide): a dead object's block and module arrays are kept per template and the next object of that template is constructed in them (Object.cpp; same game)
                  | (o.clientDebris === true ? 4 : 0)   // bit 2 (collide): match rule clientDebris (rule word 2 bit 1): generic debris not created as game objects (ObjectCreationList.cpp; changes the game, the host / replay decide)
                  | (o.bonusRows === false ? 0 : 4096)   // bit 12 (combat): weapon bonus answer kept per weapon row for the frame (Weapon.cpp computeBonus; same game)
                  | (o.chooseRows === false ? 0 : 8192)   // bit 13 (combat): weapon choice reads victim anti mask / AI once, no range walk for PREFER_MOST_DAMAGE (WeaponSet.cpp; same game)
                  | (o.fireBoneCache === true ? 16384 : 0)   // bit 14 (combat): fire-bone transform kept per frame per render object and bone (W3DModelDraw.cpp; client only)
                  | (o.fireFXQueue === false ? 0 : 32768)   // bit 15 (combat): weapon fire FX queued in the logic tick, played at the start of GameClient::update (W3DModelDraw.cpp; client random only, same game)
-                 | (o.lazyStates === false ? 0 : 8)   // bit 3 (collide, on): a new unit's AI states are built the first time it enters each one, not all ~40 at creation (StateMachine.cpp, AIStates.cpp; same game)
                  | (o.lazyCaption === true ? 16 : 0);   // bit 4 (collide): a new drawable's construction-percent text is made at its first construction draw, not at creation (Drawable.cpp; drawing only, same game)
         });
         g_PageSwitches7 = EM_ASM_INT({

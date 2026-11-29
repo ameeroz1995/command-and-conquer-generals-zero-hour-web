@@ -418,7 +418,7 @@ public:
 
 	// this is intended for use ONLY by GameLogic.
 	static void friend_deleteInstance(Object* object) { deleteInstance(object); }
-	/// phase 13 D B (collide, switch objectRows, eighth word bit 1; same game): GameLogic only. gxRowPark runs a
+	/// phase 13 D B (collide, objectRows, permanent since phase 18; same game): GameLogic only. gxRowPark runs a
 	/// dead object's destructor and keeps its block per template (false: not kept, delete it as before);
 	/// gxRowNew constructs a new object of that template in a kept block (zeroed as the pool zeroes it), or
 	/// returns null if there is none. The behaviors / collides arrays are kept per template the same way.

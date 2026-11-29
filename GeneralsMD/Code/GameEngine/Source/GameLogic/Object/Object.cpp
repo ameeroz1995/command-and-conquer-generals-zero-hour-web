@@ -191,19 +191,17 @@ static int gx_verify_mismatch, gx_verify_checked;
 #endif
 
 //-------------------------------------------------------------------------------------------------
-// phase 13 D B (collide, switch objectRows, eighth word bit 1; same game): per template (its final override), the
+// phase 13 D B (collide, objectRows, permanent since phase 18; same game): per template (its final override), the
 // blocks and module-pointer arrays of dead objects, reused by the next object of that template. The constructor
 // and destructor run in full as before; only the memory is kept (a kept Object block is zeroed first, as the
 // pool zeroes it). Arrays are filled by their users before they are read, as new [] ones are.
 #include <unordered_map>
 struct GxObjRowStash { std::vector<void *> blocks; std::vector<BehaviorModule **> behaviors; Int behaviorsLen = -1; std::vector<CollideModuleInterface **> collides; Int collidesLen = -1; };
 static std::unordered_map<const ThingTemplate *, GxObjRowStash> &gxObjRows() { static std::unordered_map<const ThingTemplate *, GxObjRowStash> m; return m; }
-static inline Bool gxObjRowsOn() { return (GLES3_Page_Switches8() & 2) != 0; }
 static const size_t GX_OBJROW_CAP = 32;
 static inline const ThingTemplate *gxRowKey(const ThingTemplate *tt) { return tt ? (const ThingTemplate *)tt->getFinalOverride() : nullptr; }
 static BehaviorModule **gxRowBehaviorsTake(const ThingTemplate *tt, Int len)
 {
-	if (gxObjRowsOn())
 	{
 		auto it = gxObjRows().find(gxRowKey(tt));
 		if (it != gxObjRows().end() && it->second.behaviorsLen == len && !it->second.behaviors.empty())
@@ -215,7 +213,6 @@ static BehaviorModule **gxRowBehaviorsTake(const ThingTemplate *tt, Int len)
 }
 static CollideModuleInterface **gxRowCollidesTake(const ThingTemplate *tt, Int len)
 {
-	if (gxObjRowsOn())
 	{
 		auto it = gxObjRows().find(gxRowKey(tt));
 		if (it != gxObjRows().end() && it->second.collidesLen == len && !it->second.collides.empty())
@@ -227,7 +224,7 @@ static CollideModuleInterface **gxRowCollidesTake(const ThingTemplate *tt, Int l
 }
 static void gxRowArraysGive(const ThingTemplate *tt, BehaviorModule **behaviors, Int behaviorsLen, CollideModuleInterface **collides)
 {
-	if (gxObjRowsOn() && tt)
+	if (tt)
 	{
 		GxObjRowStash &st = gxObjRows()[gxRowKey(tt)];
 		if (behaviors)
@@ -247,7 +244,7 @@ static void gxRowArraysGive(const ThingTemplate *tt, BehaviorModule **behaviors,
 
 Bool Object::gxRowPark(Object *object)
 {
-	if (!gxObjRowsOn() || !object)
+	if (!object)
 		return FALSE;
 	GxObjRowStash &st = gxObjRows()[gxRowKey(object->getTemplate())];
 	if (st.blocks.size() >= GX_OBJROW_CAP)
@@ -259,8 +256,6 @@ Bool Object::gxRowPark(Object *object)
 
 Object *Object::gxRowNew(const ThingTemplate *tt, const ObjectStatusMaskType &statusBits, Team *team)
 {
-	if (!gxObjRowsOn())
-		return nullptr;
 	auto it = gxObjRows().find(gxRowKey(tt));
 	if (it == gxObjRows().end() || it->second.blocks.empty())
 		return nullptr;
