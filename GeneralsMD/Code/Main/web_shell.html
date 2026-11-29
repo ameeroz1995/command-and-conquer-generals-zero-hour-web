@@ -2099,6 +2099,20 @@
           if (errStr.includes('unwind') || errStr === 'unwind') {
             return; // Ignore Asyncify control flow unwinds
           }
+          // A wasm trap may be a job-system worker dying in a kernel (multithreaded build). The game thread's
+          // watchdog (GxJobs.cpp) then finishes that work itself within ~1 s and sets gxJobsRecoveredAt: no
+          // overlay in that case. Anything else still gets the overlay, 2 s later.
+          if (errStr.includes('RuntimeError') && window.crossOriginIsolated === true) {
+            const t = Date.now();
+            setTimeout(function () {
+              if ((window.gxJobsRecoveredAt || 0) >= t) {
+                console.warn('[GeneralsX] a job-system worker failed; the game thread took over its work');
+                return;
+              }
+              window.GeneralsX.showError(errStr);
+            }, 2000);
+            return;
+          }
           window.GeneralsX.showError(errStr);
         });
 

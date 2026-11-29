@@ -5366,3 +5366,19 @@ Level within noise. batchScan on is timed once query's pass lands.
   the jobs are shorter than a futex wake; real kernels are bigger. Max dispatch up to 1.3 ms seen once: watch it.
 - Exact (mt): referee 9000 and merge8-ai7 36004 match, GXVERIFY 0 mismatches. GXJOBS line is printed with GXTIMEEND
   (in the lane's edge log; the bench result doesn't pick it up yet).
+
+## Phase 11 query: job-system core hardening (watchdog), no new switch
+- Watchdog: a join (or the wait for the last job's workers) over 1000 ms means a worker died or hangs. The game
+  thread prints "GXJOBS WARNING: dispatch stalled ..." and which chunk of which kernel each worker was in, runs
+  every chunk not marked done itself (per-chunk state free / claimed / done), and uses no workers for the rest of
+  the session. Kernels must be re-runnable per chunk (GxChunkOut::fresh clears a chunk's bucket).
+- The page (web_shell.html) waits 2 s before the Engine fault overlay for a RuntimeError on the multithreaded
+  build; the watchdog sets window.gxJobsRecoveredAt, and then the page only logs a warning (a worker's trap is
+  reported to the page as an uncaught error, which used to cover the BEGIN button).
+- Workers: pthread_create with a 1 MB stack (std::thread got emscripten's 64 KB default). Kernel shape and rules
+  written in GxJobs.h (plain function + void* ctx; no std::function / captures / JS / memory pools / object methods).
+- Test hook jobCrashTest (setting, with jobSelfTest): a worker traps once in a self-test chunk. query-93c, 3 workers:
+  worker 3 died in chunk 8 of 17, the watchdog finished the job after 1000 ms, the battle completed, self-test
+  4625 runs 0 mismatches, the page logged "a job-system worker failed; the game thread took over its work".
+- Gates (query-93c, mt, with query's snapJobs / cullJobs work in the tree): referee 9000 and merge8-ai7 36004 match,
+  GXVERIFY 0 mismatches. (collide's physJobs "null function" turned out to be a game-thread crash, not the core.)
