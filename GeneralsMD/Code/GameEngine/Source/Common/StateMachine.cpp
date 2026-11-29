@@ -28,7 +28,6 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/GxSweep.h"
-#include "Common/GxAiLists.h"
 
 #include "Common/Errors.h"
 #include "Common/StateMachine.h"
@@ -80,11 +79,6 @@ State::State( StateMachine *machine, AsciiString name )
 /**
  * Add another state transition condition for this state
  */
-void State::friend_onCondition( StateTransFuncPtr test, StateID toStateID, void* userData, const char* description )
-{
-	GXROW_STATE.transitions.push_back(TransitionInfo(test, toStateID, userData, description));
-}
-
 void State::friend_setConditions( const StateConditionInfo *conditions )
 {
 	GXROW_STATE.gxConds = conditions;
@@ -116,13 +110,6 @@ std::vector<StateID> * State::getTransitions()
 	// check transition condition list
 	for (const StateConditionInfo *c = GXROW_STATE.gxConds; c && c->test; ++c)
 		ids->push_back(c->toStateID);
-	if (!GXROW_STATE.transitions.empty())
-	{
-		for(std::vector<TransitionInfo>::const_iterator it = GXROW_STATE.transitions.begin(); it != GXROW_STATE.transitions.end(); ++it)
-		{
-			ids->push_back(it->toStateID);
-		}
-	}
 	return ids;
 }
 #endif
@@ -184,8 +171,8 @@ StateReturnType State::friend_checkForTransitions( StateReturnType status )
 			// check transition condition list
 			if (GXROW_STATE.gxConds)
 			{
-				// aiInline: the same tests, in the same order, read from defineState's static table
-				GxNamedScope gxsTests("~sm.tests");
+				// the tests, in order, read from defineState's static table
+				GxNamedScope gxsTests("~sm.tests");	// tickTiming (ai): the condition tests (and any state change they start)
 				for (const StateConditionInfo *c = GXROW_STATE.gxConds; c->test != nullptr; ++c)
 				{
 					if (c->test( this, c->userData ))
@@ -195,38 +182,6 @@ StateReturnType State::friend_checkForTransitions( StateReturnType status )
 						else if (c->toStateID == EXIT_MACHINE_WITH_FAILURE)
 							return STATE_FAILURE;
 						return getMachine()->internalSetState( c->toStateID );
-					}
-				}
-			}
-			else if (!GXROW_STATE.transitions.empty())
-			{
-				GxNamedScope gxsTests("~sm.tests");	// tickTiming (ai): the condition tests (and any state change they start)
-				for(std::vector<TransitionInfo>::const_iterator it = GXROW_STATE.transitions.begin(); it != GXROW_STATE.transitions.end(); ++it)
-				{
-					if (it->test( this, it->userData ))
-					{
-						// test returned true, change to associated state
-
-	#ifdef STATE_MACHINE_DEBUG
-						if (getMachine()->getWantsDebugOutput())
-						{
-							DEBUG_LOG(("%d '%s' -- '%s' condition '%s' returned true!", TheGameLogic->getFrame(), getMachineOwner()->getTemplate()->getName().str(),
-											getMachine()->getName().str(), it->description ? it->description : "[no description]"));
-						}
-	#endif
-
-						// check if machine should exit
-						if (it->toStateID == EXIT_MACHINE_WITH_SUCCESS)
-						{
-							return STATE_SUCCESS;
-						}
-						else if (it->toStateID == EXIT_MACHINE_WITH_FAILURE)
-						{
-							return STATE_FAILURE;//Lorenzen wants to know why...
-						}
-
-						// move to new state
-						return getMachine()->internalSetState( it->toStateID );
 					}
 				}
 			}
@@ -257,7 +212,7 @@ StateReturnType State::friend_checkForSleepTransitions( StateReturnType status )
 	// check transition condition list
 	if (GXROW_STATE.gxConds)
 	{
-		// aiInline: the same tests, in the same order, read from defineState's static table
+		// the tests, in order, read from defineState's static table
 		for (const StateConditionInfo *c = GXROW_STATE.gxConds; c->test != nullptr; ++c)
 		{
 			if (!c->test( this, c->userData ))
@@ -269,39 +224,6 @@ StateReturnType State::friend_checkForSleepTransitions( StateReturnType status )
 			return getMachine()->internalSetState( c->toStateID );
 		}
 		return status;
-	}
-	if (GXROW_STATE.transitions.empty())
-		return status;
-
-	for(std::vector<TransitionInfo>::const_iterator it = GXROW_STATE.transitions.begin(); it != GXROW_STATE.transitions.end(); ++it)
-	{
-		if (!it->test( this, it->userData ))
-			continue;
-
-		// test returned true, change to associated state
-
-#ifdef STATE_MACHINE_DEBUG
-		if (getMachine()->getWantsDebugOutput())
-		{
-			DEBUG_LOG(("%d '%s' -- '%s' condition '%s' returned true!", TheGameLogic->getFrame(), getMachineOwner()->getTemplate()->getName().str(),
-							getMachine()->getName().str(), it->description ? it->description : "[no description]"));
-		}
-#endif
-
-		// check if machine should exit
-		if (it->toStateID == EXIT_MACHINE_WITH_SUCCESS)
-		{
-			return STATE_SUCCESS;
-		}
-		else if (it->toStateID == EXIT_MACHINE_WITH_FAILURE)
-		{
-			return STATE_FAILURE;
-		}
-		else
-		{
-			// move to new state
-			return getMachine()->internalSetState( it->toStateID );
-		}
 	}
 
 	return status;
@@ -598,18 +520,10 @@ void StateMachine::defineState( StateID id, State *state, StateID successID, Sta
 	state->friend_onSuccess(successID);
 	state->friend_onFailure(failureID);
 
-	if (conditions && conditions->test != nullptr && gxAiListOn(GXAL_AI_INLINE))
-	{
-		// aiInline (ninth word bit 22, exact): every caller passes a static table, so the state keeps a
-		// pointer to it instead of a vector copy (one allocation less per state with conditions per unit)
+	// web port (phase 12 item 3, permanent): every caller passes a static table, so the state keeps a
+	// pointer to it instead of a vector copy (one allocation less per state with conditions per unit)
+	if (conditions && conditions->test != nullptr)
 		state->friend_setConditions(conditions);
-		conditions = nullptr;
-	}
-	while (conditions && conditions->test != nullptr)
-	{
-		state->friend_onCondition(conditions->test, conditions->toStateID, conditions->userData);
-		++conditions;
-	}
 
 	if (GXROW_STATEMACHINE.defaultStateID == INVALID_STATE_ID)
 		GXROW_STATEMACHINE.defaultStateID = id;

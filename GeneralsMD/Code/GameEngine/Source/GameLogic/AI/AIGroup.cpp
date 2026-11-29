@@ -81,7 +81,6 @@ AIGroup::AIGroup()
 	m_id = TheAI->getNextGroupID();
 	m_memberListSize = 0;
 	m_memberList.clear();
-	m_memberList.gxSetVec(gxAiListOn(GXAL_GROUP_VEC));	// groupVec (ninth word bit 21), fixed for this group's life
 	//DEBUG_LOG(( "AIGroup #%d created", m_id ));
 }
 
@@ -123,7 +122,7 @@ AIGroup::~AIGroup()
 	//DEBUG_LOG(( "AIGroup #%d destroyed", m_id ));
 }
 
-// groupVec: groups with null slots, closed up at the start of AI::update
+// groups with null slots, closed up at the start of AI::update
 static std::vector<AIGroup *> s_gxPendingGroups;
 
 void AIGroup::gxNotePending()
@@ -285,7 +284,7 @@ Bool AIGroup::remove( Object *obj )
 
 	// remove it
 	m_memberList.erase( i );
-	if (m_memberList.gxIsVec()) gxNotePending();	// groupVec: a null slot to close up later
+	gxNotePending();	// a null slot to close up later
 	--m_memberListSize;
 //	DEBUG_LOG(("***AIGROUP %x has size %u now.", this, m_memberListSize));
 
@@ -316,39 +315,19 @@ void AIGroup::removeAll()
 	AIGroupPtr refThis = AIGroupPtr::Create_AddRef(this);
 #endif
 
-	if (m_memberList.gxIsVec())
-	{
-		// groupVec: take the members out, leave null slots (a walk of this group may be on the stack)
-		std::vector<Object *> members;
-		members.reserve(m_memberListSize);
-		for (GxMemberList::iterator g = m_memberList.begin(); g != m_memberList.end(); ++g)
-			members.push_back(*g);
-		m_memberList.gxNullAll();
-		gxNotePending();
-		m_memberListSize = 0;
-		for (size_t g = 0; g < members.size(); ++g)
-			if (members[g] && members[g]->m_gxGroupOf == this) members[g]->m_gxGroupOf = nullptr;	// fastRemove
-		for (size_t g = 0; g < members.size(); ++g)
-			if (members[g])
-				members[g]->leaveGroup();
-		m_dirty = true;
-		return;
-	}
-
-	std::list<Object *> memberList;
-	memberList.swap(m_memberList.gxList());
+	// take the members out, leave null slots (a walk of this group may be on the stack)
+	std::vector<Object *> members;
+	members.reserve(m_memberListSize);
+	for (GxMemberList::iterator g = m_memberList.begin(); g != m_memberList.end(); ++g)
+		members.push_back(*g);
+	m_memberList.gxNullAll();
+	gxNotePending();
 	m_memberListSize = 0;
-	for (std::list<Object *>::iterator g = memberList.begin(); g != memberList.end(); ++g)
-		if (*g && (*g)->m_gxGroupOf == this) (*g)->m_gxGroupOf = nullptr;	// fastRemove: their nodes left this list
-
-	std::list<Object *>::iterator i;
-	for ( i = memberList.begin(); i != memberList.end(); ++i )
-	{
-		Object *member = *i;
-		if (member)
-			member->leaveGroup();
-	}
-
+	for (size_t g = 0; g < members.size(); ++g)
+		if (members[g] && members[g]->m_gxGroupOf == this) members[g]->m_gxGroupOf = nullptr;	// fastRemove
+	for (size_t g = 0; g < members.size(); ++g)
+		if (members[g])
+			members[g]->leaveGroup();
 	m_dirty = true;
 }
 

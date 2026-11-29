@@ -48,7 +48,6 @@
 #include "Common/CRCDebug.h"
 #include "Common/OptionPreferences.h"
 #include "Common/version.h"
-#include "Common/GxAiLists.h"
 #include <vector>
 
 constexpr const char s_genrep[] = "GENREP";
@@ -1034,7 +1033,7 @@ public:
 	void addCRC(UnsignedInt val);
 	UnsignedInt readCRC();
 
-	int GetQueueSize() const { return m_gxRing ? (int)(m_gxBuf.size() - m_gxHead) : (int)m_data.size(); }
+	int GetQueueSize() const { return (int)(m_gxBuf.size() - m_gxHead); }
 
 	UnsignedInt getLocalPlayer() { return m_localPlayer; }
 
@@ -1045,10 +1044,8 @@ protected:
 
 	Bool m_sawCRCMismatch;
 	Bool m_skippedOne;
-	std::list<UnsignedInt> m_data;
 	UnsignedInt m_localPlayer;
-	// crcRing (ninth word bit 18, exact): the same FIFO in a reused buffer read from a head index
-	Bool m_gxRing;
+	// web port (phase 12 ring #7, permanent): the FIFO is a reused buffer read from a head index
 	std::vector<UnsignedInt> m_gxBuf;
 	size_t m_gxHead;
 };
@@ -1058,7 +1055,6 @@ CRCInfo::CRCInfo(UnsignedInt localPlayer, Bool isMultiplayer)
 	m_localPlayer = localPlayer;
 	m_skippedOne = !isMultiplayer;
 	m_sawCRCMismatch = FALSE;
-	m_gxRing = gxAiListOn(GXAL_CRC_RING);
 	m_gxHead = 0;
 }
 
@@ -1075,39 +1071,23 @@ void CRCInfo::addCRC(UnsignedInt val)
 		return;
 	}
 
-	if (m_gxRing)
-	{
-		if (m_gxHead == m_gxBuf.size()) { m_gxBuf.clear(); m_gxHead = 0; }	// empty: start over (capacity kept)
-		else if (m_gxHead >= 64 && m_gxHead * 2 >= m_gxBuf.size())
-		{	// mostly read: move the unread tail to the front (rare, keeps the buffer small)
-			m_gxBuf.erase(m_gxBuf.begin(), m_gxBuf.begin() + m_gxHead);
-			m_gxHead = 0;
-		}
-		m_gxBuf.push_back(val);
-		return;
+	if (m_gxHead == m_gxBuf.size()) { m_gxBuf.clear(); m_gxHead = 0; }	// empty: start over (capacity kept)
+	else if (m_gxHead >= 64 && m_gxHead * 2 >= m_gxBuf.size())
+	{	// mostly read: move the unread tail to the front (rare, keeps the buffer small)
+		m_gxBuf.erase(m_gxBuf.begin(), m_gxBuf.begin() + m_gxHead);
+		m_gxHead = 0;
 	}
-	m_data.push_back(val);
-	//DEBUG_LOG(("CRCInfo::addCRC() - crc %8.8X pushes list to %d entries (full=%d)", val, m_data.size(), !m_data.empty()));
+	m_gxBuf.push_back(val);
 }
 
 UnsignedInt CRCInfo::readCRC()
 {
-	if (m_gxRing)
+	if (m_gxHead == m_gxBuf.size())
 	{
-		if (m_gxHead == m_gxBuf.size())
-			return 0;
-		return m_gxBuf[m_gxHead++];
-	}
-	if (m_data.empty())
-	{
-		DEBUG_LOG(("CRCInfo::readCRC() - bailing, full=0, size=%d", m_data.size()));
+		DEBUG_LOG(("CRCInfo::readCRC() - bailing, full=0, size=0"));
 		return 0;
 	}
-
-	UnsignedInt val = m_data.front();
-	m_data.pop_front();
-	//DEBUG_LOG(("CRCInfo::readCRC() - returning %8.8X, full=%d, size=%d", val, !m_data.empty(), m_data.size()));
-	return val;
+	return m_gxBuf[m_gxHead++];
 }
 
 Bool RecorderClass::sawCRCMismatch() const
