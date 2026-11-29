@@ -524,6 +524,8 @@ void GLES3_Begin_Scene() {
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
+                 | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
+                 | (o.searchArena === false ? 0 : 33554432)   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
                  | (o.robjPool === false ? 0 : 4096)   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
                  | (o.preloadAnims === false ? 0 : 1)   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
@@ -531,7 +533,9 @@ void GLES3_Begin_Scene() {
                  | (o.jetTargeters === false ? 0 : 524288)   // bit 19 (ai, on, ring #8): a jet's targeted-by list as an inline vector of 4, same order (JetAIUpdate.cpp; exact)
                  | (o.sellVec === false ? 0 : 1048576)   // bit 20 (ai, on, ring #12): the sell list as a vector, same order (BuildAssistant.cpp; exact)
                  | (o.groupVec === false ? 0 : 2097152)   // bit 21 (ai, on, ring #11): AI group members as a vector with tombstones, same order (AIGroup.cpp; exact)
-                 | (o.aiInline === false ? 0 : 4194304);   // bit 22 (ai, on, phase 12 item 3): states point at their static condition table instead of a vector copy (StateMachine.cpp; exact)
+                 | (o.aiInline === false ? 0 : 4194304)   // bit 22 (ai, on, phase 12 item 3): states point at their static condition table instead of a vector copy (StateMachine.cpp; exact)
+                 | (o.jobSystem === false ? 0 : 67108864)   // bit 26 (query): job-system workers take kernel chunks on the multithreaded build; off: the game thread runs every chunk (GxJobs.cpp; same game)
+                 | (o.jobSelfTest === true ? 134217728 : 0);   // bit 27 (query): measuring only: a synthetic job each tick, dispatch cost in the GXJOBS line (GxJobs.cpp)
         });
         g_PageSwitches8 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

@@ -5366,3 +5366,37 @@ Level within noise. batchScan on is timed once query's pass lands.
 - False sharing: the six rows these kernels write (AIUpdateInterface, OpenContain, RebuildHoleBehavior,
   SlowDeathBehavior, SpawnBehavior, Minefield) are alignas(64), so rows written by different threads never
   share a line whatever the chunk split. No kernel writes a shared counter or list, so no per-thread outputs.
+
+## Phase 12 query: unlookRing (ninth word bit 24) + searchArena (bit 25), both ON (query-89)
+- unlookRing: PartitionManager's delayed un-look queue (RINGBUFFER_SWEEP #1) is a power-of-two ring of plain
+  {where, howFar, forWhom, due} entries (starts at 2048, doubles, never shrinks) instead of std::queue<SightingInfo*>.
+  Same FIFO, same undo calls. Save format unchanged: entries go through a SightingInfo in xfer (queue entries first).
+  Save/load was not exercised by the gates (no save-game test in the bench).
+- searchArena: range-search iterators (the 5 PartitionManager iterate* sites) and every SimpleObjectIterator entry come
+  from a per-thread bump arena (GameMemory.cpp: 8 slices x 256 KB in one static block). A slice rewinds when its live
+  count is 0; MemoryPool::freeBlock recognises arena blocks (one range compare), so deleteInstance works unchanged and
+  blocks can be freed from any thread. Full slice or ninth thread -> the pool, as before. Builds on iterPool's clump list.
+- Allocations (battle, tickTiming on): allocs 1876.6 -> 1773.7/tick; searchAllocs 105.6 -> 4.2; partUpdateAllocs 87.7 -> 83.5
+  (iterPool already reused the SightingInfos; the ring removes the deque blocks). search 3.02 -> 2.94 ms/tick.
+- Exact (mt): referee 9000 frames and merge8-ai7 36004 frames match, GXVERIFY 0 mismatches of 543,094,318.
+- Work pairs (battle, mt, tickTiming off, load < 6 at start / < 8 at end): strikes off 36.8 / 33.6, on 33.3 / 33.5 ms/tick;
+  armies off 29.4 / 28.0, on 26.6 / 27.4; strikes > 100 ms off 5 / 4, on 5 / 4. Arm 1 (off) was slow again, as in query-87;
+  the gain is small (~0.2 strikes, ~1 armies) but on every pair, so ON by the gain rule.
+
+## Phase 11 query: shared job-system core (GxJobs.h / GxJobs.cpp), ninth word bit 26 jobSystem (on), bit 27 jobSelfTest (off)
+- gxParallelFor(kernel, ctx, count, chunk = 256): one fork/join per call; chunks handed out by one atomic fetch-add;
+  the calling (game) thread takes chunks too. Persistent worker pthreads (mt build only) spin ~30 us between calls,
+  then sleep on a futex (Atomics.wait) and are woken when a job is published. A seqlock-style generation counter plus an
+  active count keeps a late worker out of a rewritten descriptor. GxChunkOut<T>: one 64-byte-aligned output list per
+  chunk, applied on the caller in chunk (= row, = object-ID) order. GxAlignedColumn<T>: 64-byte-aligned columns.
+  Off (or single-threaded build, or no worker started yet): the caller runs every chunk in order (same results).
+- Workers: setting jobWorkers (a number in GeneralsX.settings), 0 = auto min(3, hardwareConcurrency/2 - 1) >= 1.
+  The timing lanes are pinned to 4 cpus, so auto gives 1 there; started at the first logic tick.
+- Nothing uses it yet. jobSystem on vs off (battle, mt, tickTiming off, load < 3): strikes 24.0 / 24.1 vs 24.3 / 24.1,
+  armies 21.1 / 21.5 vs 22.0 / 21.5 ms/tick: idle workers cost nothing.
+- Self-test (jobSelfTest: an empty 8-chunk job + a 17-chunk hash job each logic update, compared to the serial answer):
+  1 worker: 4445 runs 0 mismatches, empty dispatch 0.0069 ms avg (0.355 max); 3 workers: 4565 runs 0 mismatches,
+  0.0084 ms avg (0.635 max). Dispatch < 0.1 ms. Workers take few of these tiny chunks (3-4 of ~60 per tick) because
+  the jobs are shorter than a futex wake; real kernels are bigger. Max dispatch up to 1.3 ms seen once: watch it.
+- Exact (mt): referee 9000 and merge8-ai7 36004 match, GXVERIFY 0 mismatches. GXJOBS line is printed with GXTIMEEND
+  (in the lane's edge log; the bench result doesn't pick it up yet).

@@ -247,4 +247,5 @@ inline void gxTimePrint(const char *tag)
 			k += snprintf(buf + k, sizeof(buf) - k, " %s %.3f ms %.1f calls;", v[i].name, v[i].ms / s.ticks, (double)v[i].calls / s.ticks);
 		printf("%s\n", buf);
 	}
+	if (strcmp(tag, "GXTIME") != 0) { extern void gxJobsPrint(unsigned long long ticks); gxJobsPrint(s.ticks); }	// job system (GxJobs.cpp)
 }

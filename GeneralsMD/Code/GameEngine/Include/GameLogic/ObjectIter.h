@@ -141,6 +141,10 @@ public:
 	*/
 	void insert(Object *obj, Real numeric = 0.0f);
 
+	/// web port (switch searchArena, ninth word bit 25): a new empty iterator, from the per-thread search
+	/// arena when the switch is on and it has room, else from the pool. Free it with deleteInstance as usual.
+	static SimpleObjectIterator *gxNew();
+
 	/**
 		sort the iterator based on the numeric values for objects and the
 		order given. Note that some orders (ITER_FASTEST) do nothing!

@@ -6195,7 +6195,7 @@ SimpleObjectIterator *PartitionManager::iterateObjectsInRange(
 {
 	GxTimeScope gxT(GXT_SEARCH);	// tickTiming: the iterator and its entries count as search allocations
 	MemoryPoolObjectHolder iterHolder;
-	SimpleObjectIterator *iter = newInstance(SimpleObjectIterator);
+	SimpleObjectIterator *iter = SimpleObjectIterator::gxNew();
 	iterHolder.hold(iter);
 
 	{ GxNamedScope gxs("~iter.collect"); getClosestObjects(obj, nullptr, maxDist, dc, filters, iter, nullptr, nullptr); }
@@ -6216,7 +6216,7 @@ SimpleObjectIterator *PartitionManager::iterateObjectsInRange(
 {
 	GxTimeScope gxT(GXT_SEARCH);	// tickTiming: the iterator and its entries count as search allocations
 	MemoryPoolObjectHolder iterHolder;
-	SimpleObjectIterator *iter = newInstance(SimpleObjectIterator);
+	SimpleObjectIterator *iter = SimpleObjectIterator::gxNew();
 	iterHolder.hold(iter);
 
 	getClosestObjects(nullptr, pos, maxDist, dc, filters, iter, nullptr, nullptr);
@@ -6401,7 +6401,7 @@ SimpleObjectIterator *PartitionManager::gxSplashSearch(const Coord3D *pos, Real 
 	std::sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.key < b.key; });
 
 	MemoryPoolObjectHolder iterHolder;
-	SimpleObjectIterator *iter = newInstance(SimpleObjectIterator);
+	SimpleObjectIterator *iter = SimpleObjectIterator::gxNew();
 	iterHolder.hold(iter);
 	for (size_t i = 0; i < hits.size(); ++i)
 		iter->insert(hits[i].obj, hits[i].distSqr);
@@ -6423,7 +6423,7 @@ SimpleObjectIterator* PartitionManager::iteratePotentialCollisions(
 
 	GxTimeScope gxT(GXT_SEARCH);	// tickTiming: the iterator and its entries count as search allocations
 	MemoryPoolObjectHolder iterHolder;
-	SimpleObjectIterator *iter = newInstance(SimpleObjectIterator);
+	SimpleObjectIterator *iter = SimpleObjectIterator::gxNew();
 	iterHolder.hold(iter);
 
 	PartitionFilterWouldCollide filter(*pos, geom, angle, true);
@@ -6463,7 +6463,7 @@ SimpleObjectIterator *PartitionManager::iterateAllObjects(PartitionFilter **filt
 {
 	GxTimeScope gxT(GXT_SEARCH);	// tickTiming: the iterator and its entries count as search allocations
 	MemoryPoolObjectHolder iterHolder;
-	SimpleObjectIterator *iter = newInstance(SimpleObjectIterator);
+	SimpleObjectIterator *iter = SimpleObjectIterator::gxNew();
 	iterHolder.hold(iter);
 
 	// no distance constraints; we're gonna have to process 'em all anyway,
@@ -6940,6 +6940,39 @@ void PartitionManager::processPendingUndoShroudRevealQueue( Bool considerTimesta
 			deleteInstance(thisInfo);
 		m_pendingUndoShroudReveals.pop();
 	}
+
+	// unlookRing: the same pop-while-due over the ring (the queue above is empty when the switch is on)
+	const UnsignedInt mask = (UnsignedInt)m_gxUnlookRing.size() - 1;
+	while (m_gxUnlookCount && m_gxUnlookRing[m_gxUnlookHead].due < compareTime)
+	{
+		const GxUnlook u = m_gxUnlookRing[m_gxUnlookHead];
+		m_gxUnlookHead = (m_gxUnlookHead + 1) & mask;
+		--m_gxUnlookCount;
+		undoShroudReveal(u.where.x, u.where.y, u.howFar, u.forWhom);
+	}
+}
+
+//-----------------------------------------------------------------------------
+static inline bool gxUnlookRingOn()
+{
+	return (GLES3_Page_Switches9() & 16777216) != 0;	// ninth word bit 24
+}
+
+void PartitionManager::gxUnlookPush(const GxUnlook &u)
+{
+	const UnsignedInt cap = (UnsignedInt)m_gxUnlookRing.size();
+	if (m_gxUnlookCount == cap)
+	{
+		// grow x2 (never shrinks), keeping FIFO order from index 0
+		std::vector<GxUnlook> bigger(cap ? cap * 2 : 2048);
+		for (UnsignedInt i = 0; i < m_gxUnlookCount; ++i)
+			bigger[i] = m_gxUnlookRing[(m_gxUnlookHead + i) & (cap - 1)];
+		m_gxUnlookRing.swap(bigger);
+		m_gxUnlookHead = 0;
+	}
+	const UnsignedInt mask = (UnsignedInt)m_gxUnlookRing.size() - 1;
+	m_gxUnlookRing[(m_gxUnlookHead + m_gxUnlookCount) & mask] = u;
+	++m_gxUnlookCount;
 }
 
 //-----------------------------------------------------------------------------
@@ -6961,6 +6994,7 @@ void PartitionManager::resetPendingUndoShroudRevealQueue()
 		deleteInstance(thisInfo);
 		m_pendingUndoShroudReveals.pop();
 	}
+	m_gxUnlookHead = m_gxUnlookCount = 0;	// unlookRing
 }
 
 //-----------------------------------------------------------------------------
@@ -6997,6 +7031,18 @@ void PartitionManager::undoShroudReveal(Real centerX, Real centerY, Real radius,
 void PartitionManager::queueUndoShroudReveal(Real centerX, Real centerY, Real radius, PlayerMaskType playerMask)
 {
 	UnsignedInt now = TheGameLogic->getFrame();
+	if (gxUnlookRingOn())
+	{
+		GxUnlook u;
+		u.where.x = centerX;
+		u.where.y = centerY;
+		u.where.z = 0.0f;	// as SightingInfo::reset leaves it
+		u.howFar = radius;
+		u.forWhom = playerMask;
+		u.due = now + TheGlobalData->m_unlookPersistDuration;
+		gxUnlookPush(u);
+		return;
+	}
 	SightingInfo *newInfo;
 	if (!s_gxFreeSightings.empty() && gxReuseSightings())
 	{
@@ -7606,7 +7652,7 @@ void PartitionManager::xfer( Xfer *xfer )
 
 	if( version >= 2 )
 	{
-		Int queueSize = m_pendingUndoShroudReveals.size();
+		Int queueSize = m_pendingUndoShroudReveals.size() + m_gxUnlookCount;	// unlookRing: both, queue first
 		xfer->xferInt(&queueSize);
 		// This xfer thing is still cool.  On save, I just wrote the number of elements.  On load, the first line
 		// above was a decoy, and the second found out the size.
@@ -7619,23 +7665,53 @@ void PartitionManager::xfer( Xfer *xfer )
 //			DEBUG_ASSERTCRASH(m_pendingUndoShroudReveals.empty(), ("At load, we appear to not be in a reset state.") );
 
 			// I have to split this up though, since on Load I need to make new instances.
+			const Bool ring = gxUnlookRingOn();
 			for( Int infoIndex = 0; infoIndex < queueSize; infoIndex++ )
 			{
 				SightingInfo *newInfo = newInstance(SightingInfo);
 				xfer->xferSnapshot(newInfo);
-				m_pendingUndoShroudReveals.push(newInfo);
+				if (ring)
+				{
+					// unlookRing: same save format, held by value
+					GxUnlook u;
+					u.where = newInfo->m_where;
+					u.howFar = newInfo->m_howFar;
+					u.forWhom = newInfo->m_forWhom;
+					u.due = newInfo->m_data;
+					gxUnlookPush(u);
+					deleteInstance(newInfo);
+				}
+				else
+					m_pendingUndoShroudReveals.push(newInfo);
 			}
 		}
 		else
 		{
 			// And on Save, I need to loop through, but not destroy anything, so I pop-push n times, cycling through the queue once
 			// (No random access on queues, and speed not a concern in saveload)
-			for( Int infoIndex = 0; infoIndex < queueSize; infoIndex++ )
+			const Int fromQueue = (Int)m_pendingUndoShroudReveals.size();
+			for( Int infoIndex = 0; infoIndex < fromQueue; infoIndex++ )
 			{
 				SightingInfo *saveInfo = m_pendingUndoShroudReveals.front();
 				xfer->xferSnapshot(saveInfo);
 				m_pendingUndoShroudReveals.pop();
 				m_pendingUndoShroudReveals.push(saveInfo);
+			}
+			if (m_gxUnlookCount)
+			{
+				// unlookRing: each entry written through a SightingInfo, so the format is unchanged
+				SightingInfo *saveInfo = newInstance(SightingInfo);
+				const UnsignedInt mask = (UnsignedInt)m_gxUnlookRing.size() - 1;
+				for (UnsignedInt i = 0; i < m_gxUnlookCount; ++i)
+				{
+					const GxUnlook &u = m_gxUnlookRing[(m_gxUnlookHead + i) & mask];
+					saveInfo->m_where = u.where;
+					saveInfo->m_howFar = u.howFar;
+					saveInfo->m_forWhom = u.forWhom;
+					saveInfo->m_data = u.due;
+					xfer->xferSnapshot(saveInfo);
+				}
+				deleteInstance(saveInfo);
 			}
 		}
 
