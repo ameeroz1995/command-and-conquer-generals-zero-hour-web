@@ -5454,3 +5454,39 @@ Level within noise. batchScan on is timed once query's pass lands.
   ask in the shared notes, combat-phase11.md).
 - FireWeaponUpdate / HeightDieUpdate kind kernels are safe for workers (own aligned rows only); their threading is
   the kind-kernel framework's (GameLogic, ai lane).
+## Phase 12 ring #3/#4/#9/#10/#14 (collide, 2026-11-29): destroyVec, rappelVec, spawnVec ON; healVec, productionVec OFF
+- Switches (all exact): destroyVec ninth bit 1 (end-of-frame destroy list a kept vector, GameLogic.cpp); healVec ninth
+  bit 2 (whole-player auto-heal vector, airfield / carrier healing lists, latched per airfield); rappelVec ninth bit 4
+  (Chinook rope rappellers, latched per rope); spawnVec tenth bit 0 (spawner lists, GxListOrVec.h, latched per unit);
+  productionVec tenth bit 1 (a producer reuses its retired ProductionEntry objects, reset to a fresh zeroed row + the
+  constructor's fields, latched per producer).
+- Gates: soa-41 with destroyVec + healVec + rappelVec + spawnVec on: referee, merge8-ai7 (36004, mt) and
+  collide-hulks.rep match. soa-43 (merge9 merged) with productionVec on: the same three match.
+- Allocations, battle, moduleCost, soa-43, each switch alone vs all off (the off arm is 1554.4/tick every run):
+  destroyVec 1548.0 (-6.4), rappelVec 1554.2 (-0.2), spawnVec 1554.1 (-0.3), healVec 1554.4 (0), productionVec 1554.4
+  (0; ProductionUpdate was 0.0 allocs/call already: entries come from a memory pool). All four of the first on
+  together (soa-41, before merge9): 1504.2 -> 1489.5.
+- Timing, draw:false, swapped pairs on lanes 4+8: phase 12 four on, work ms 30.6/42.2/26.1 -> 30.7/42.5/26.2 and
+  (on in A) 30.0/40.6/24.5 vs off 29.8/40.6/24.4: level. productionVec 24.9/29.5/19.2 -> 24.9/29.2/19.1 and (on in A)
+  25.2/28.8/19.5 vs off 25.0/28.3/19.6: level. Frames over 100 ms level (5/5 -> 6/5, 4/4 -> 3/3).
+- Defaults: ON where allocations dropped (destroyVec, rappelVec, spawnVec; ninth-word initializer 0x3001 -> 0x3013,
+  tenth 0 -> 1); OFF where nothing moved (healVec, productionVec).
+
+## Phase 11: one-tick-behind snapshot (match rule snapshot, rule word 2 bit 3; Settings ninth word bit 5) — automatic default (2026-11-29, collide)
+- At the very end of GameLogic::update, with the rule on, the unit store's x / y / z / radius / cell are copied to
+  snapshot columns (GxUnitStore sx .. scell, 64-byte aligned); compact() keeps them aligned with the live slots (IDs
+  only grow, so the slots with a snapshot stay a prefix; a load drops it). Units made during a tick have none and
+  are read live. Readers are declared in Common/GxSnapshot.h (bit, columns, system) for the job system to
+  schedule; the first is the storePairs collision broad phase (other units bucketed by their snapshot; the seeker
+  and the narrow phase live). storePairs is itself a match rule, off by default: without it the snapshot is read
+  by nobody.
+- soa-45 gates (mt): collide-snap.rep (18003 frames recorded with snapshot + storePairs on) replays matching;
+  referee (defaults and switch on) and merge8-ai7 36004 (switch on) match. soa-44: referee and merge8-ai7 with the
+  phase 12 defaults match.
+- Copy cost (tickTiming pair): snapshot 0.008 ms/tick. Battle, draw:false, storePairs on in both arms, lanes 4+8:
+  pair 1 (on in B) work ms 29.9/37.5/27.6 -> 27.7/32.7/23.6, pair 2 (on in A) on 27.7/32.8/23.1 vs off
+  30.4/36.8/26.6: on faster by 7-15% in both. Pair 3 (tickTiming): on slower, 50.9/62.4/40.0 -> 51.6/65.8/44.5,
+  collideProcess 2.08 -> 2.53 ms/tick, allocs 1151 -> 1174/tick. The rule changes the battle (other collisions),
+  so these differences are the game's, not the copy's. Frames over 100 ms 5/4 -> 6/1, 3/1 vs 5/2.
+- Default as specified: on when crossOriginIsolated and hardwareConcurrency >= 4 (Settings def and the page word
+  when the key is unset). Parallel gain: to measure once query's job-system core lands.
