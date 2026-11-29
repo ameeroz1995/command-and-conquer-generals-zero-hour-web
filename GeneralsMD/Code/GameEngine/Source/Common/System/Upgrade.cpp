@@ -307,7 +307,8 @@ void UpgradeCenter::reset()
 //-------------------------------------------------------------------------------------------------
 const UpgradeTemplate *UpgradeCenter::findVeterancyUpgrade( VeterancyLevel level ) const
 {
-	if (gxNameMapOn(1024) && level >= 0 && level < LEVEL_COUNT && !gxNameMapVerify())
+	gxNameLookup();
+	if (level >= 0 && level < LEVEL_COUNT)
 	{
 		if (s_gxVetAt[level] != g_gxUpgradeEpoch)
 		{
@@ -323,7 +324,7 @@ const UpgradeTemplate *UpgradeCenter::findVeterancyUpgrade( VeterancyLevel level
 //-------------------------------------------------------------------------------------------------
 /** Find upgrade by name key */
 //-------------------------------------------------------------------------------------------------
-// web port (switch upgradeKeys, fifth word bit 10): name key -> upgrade, first match in list order;
+// web port (upgradeKeys, permanent since phase 18; was fifth word bit 10, now unused): name key -> upgrade, first match in list order;
 // rebuilt when g_gxUpgradeEpoch moved. Veterancy upgrades cached per level the same way.
 
 static UpgradeTemplate *gxUpgradeByKey(UpgradeTemplate *list, NameKeyType key)
@@ -336,30 +337,13 @@ static UpgradeTemplate *gxUpgradeByKey(UpgradeTemplate *list, NameKeyType key)
 		s_gxUpgradesAt = g_gxUpgradeEpoch;
 	}
 	auto it = s_gxUpgrades.find(key);
-	UpgradeTemplate *p = it == s_gxUpgrades.end() ? nullptr : it->second;
-	if (gxNameMapVerify())
-	{
-		UpgradeTemplate *ref = list;
-		while (ref && ref->getUpgradeNameKey() != key) ref = ref->friend_getNext();
-		gxNameCheck("upgradeKeys", "(key)", p == ref);
-	}
-	return p;
+	return it == s_gxUpgrades.end() ? nullptr : it->second;
 }
 
 UpgradeTemplate *UpgradeCenter::findNonConstUpgradeByKey( NameKeyType key )
 {
-	if (gxNameMapOn(1024))
-		return gxUpgradeByKey(m_upgradeList, key);
-	UpgradeTemplate *upgrade;
-
-	// search list
-	for( upgrade = m_upgradeList; upgrade; upgrade = upgrade->friend_getNext() )
-		if( upgrade->getUpgradeNameKey() == key )
-			return upgrade;
-
-	// item not found
-	return nullptr;
-
+	gxNameLookup();
+	return gxUpgradeByKey(m_upgradeList, key);	// web port (upgradeKeys): first match in list order
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -377,17 +361,8 @@ UpgradeTemplate *UpgradeCenter::firstUpgradeTemplate()
 //-------------------------------------------------------------------------------------------------
 const UpgradeTemplate *UpgradeCenter::findUpgradeByKey( NameKeyType key ) const
 {
-	if (gxNameMapOn(1024))
-		return gxUpgradeByKey(m_upgradeList, key);
-	const UpgradeTemplate *upgrade;
-
-	// search list
-	for( upgrade = m_upgradeList; upgrade; upgrade = upgrade->friend_getNext() )
-		if( upgrade->getUpgradeNameKey() == key )
-			return upgrade;
-
-	// item not found
-	return nullptr;
+	gxNameLookup();
+	return gxUpgradeByKey(m_upgradeList, key);	// web port (upgradeKeys): first match in list order
 }
 
 //-------------------------------------------------------------------------------------------------

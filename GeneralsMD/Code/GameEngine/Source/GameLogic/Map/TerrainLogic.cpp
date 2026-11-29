@@ -1583,22 +1583,12 @@ void TerrainLogic::addLandmarkBridgeToLogic(Object *bridgeObj)
 //-------------------------------------------------------------------------------------------------
 /** Given a name, return the associated waypoint. */
 //-------------------------------------------------------------------------------------------------
-static Waypoint *gxWalkWaypoint(Waypoint *head, const AsciiString &name)
-{
-	for( Waypoint *way = head; way; way = way->getNext() )
-		if (way->getName() == name)
-			return way;
-
-	return nullptr;
-}
-
 UnsignedInt g_gxWaypointEpoch = 1;
-static GxNameMap<Waypoint> s_gxWaypoints;	// web port (switch scriptLookups, fifth word bit 9): first match in list order
+static GxNameMap<Waypoint> s_gxWaypoints;	// web port (scriptLookups, permanent since phase 18; was fifth word bit 9): first match in list order
 
 Waypoint *TerrainLogic::getWaypointByName( AsciiString name )
 {
-	if (!gxNameMapOn(512))
-		return gxWalkWaypoint(m_waypointListHead, name);
+	gxNameLookup();
 	if (s_gxWaypoints.epoch != g_gxWaypointEpoch)
 	{
 		s_gxWaypoints.clear();
@@ -1606,10 +1596,7 @@ Waypoint *TerrainLogic::getWaypointByName( AsciiString name )
 			s_gxWaypoints.addFirst(way->getName().str(), way);
 		s_gxWaypoints.epoch = g_gxWaypointEpoch;
 	}
-	Waypoint *p = s_gxWaypoints.find(name.str());
-	if (gxNameMapVerify())
-		gxNameCheck("waypoint", name.str(), p == gxWalkWaypoint(m_waypointListHead, name));
-	return p;
+	return s_gxWaypoints.find(name.str());
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1679,22 +1666,11 @@ Bool TerrainLogic::isPurposeOfPath( Waypoint *pWay, AsciiString label )
 //-------------------------------------------------------------------------------------------------
 /** Given a name, return the associated trigger area, or null if one doesn't exist. */
 //-------------------------------------------------------------------------------------------------
-static PolygonTrigger *gxWalkTrigger(const AsciiString &name)
-{
-	for (PolygonTrigger* pTrig = PolygonTrigger::getFirstPolygonTrigger(); pTrig; pTrig = pTrig->getNext()) {
-		AsciiString trigName = pTrig->getTriggerName();
-		if (name == trigName)
-			return pTrig;
-	}
-	return nullptr;
-}
-
 static GxNameMap<PolygonTrigger> s_gxTriggers;	// web port (switch scriptLookups): first match in list order
 
 PolygonTrigger *TerrainLogic::getTriggerAreaByName( AsciiString name )
 {
-	if (!gxNameMapOn(512))
-		return gxWalkTrigger(name);
+	gxNameLookup();
 	if (s_gxTriggers.epoch != g_gxTriggerEpoch)
 	{
 		s_gxTriggers.clear();
@@ -1702,10 +1678,7 @@ PolygonTrigger *TerrainLogic::getTriggerAreaByName( AsciiString name )
 			s_gxTriggers.addFirst(pTrig->getTriggerName().str(), pTrig);
 		s_gxTriggers.epoch = g_gxTriggerEpoch;
 	}
-	PolygonTrigger *p = s_gxTriggers.find(name.str());
-	if (gxNameMapVerify())
-		gxNameCheck("triggerArea", name.str(), p == gxWalkTrigger(name));
-	return p;
+	return s_gxTriggers.find(name.str());
 }
 
 

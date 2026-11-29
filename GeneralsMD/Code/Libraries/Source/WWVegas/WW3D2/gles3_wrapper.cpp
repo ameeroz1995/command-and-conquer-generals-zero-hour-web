@@ -656,12 +656,7 @@ void GLES3_Begin_Scene() {
                  | (o.pathTail === false ? 0 : 131072)   // bit 17: a route point is linked after the kept tail instead of walking the route to its end (AIPathfind.cpp; same game)
                  | (o.orderQueue === false ? 0 : 65536)   // bit 16: match rule orderQueue, a group order does no route search on its tick; the kinds' routes are searched in the route queue (AIGroup.cpp)
                  | (o.locoSimd === false ? 0 : 2)   // bit 1 (value 2): match rule locoSimd, locomotor headings by a fixed polynomial atan2, 4 movers per wasm SIMD op (Locomotor.cpp, GxLocoAngle.h)
-                 | (o.scriptNames === false ? 0 : 256)   // bit 8 (query): scripts and script groups found by name through a map, first match kept (ScriptEngine.cpp; same game)
-                 | (o.scriptLookups === false ? 0 : 512)   // bit 9 (query): named units, object type lists, trigger areas and waypoints found by name through maps (ScriptEngine.cpp, TerrainLogic.cpp; same game)
-                 | (o.upgradeKeys === false ? 0 : 1024)   // bit 10 (query): upgrades found by name key through a map, veterancy upgrades cached (Upgrade.cpp; same game)
-                 | (o.powerKeys === false ? 0 : 2048)   // bit 11 (query): special powers found by name or ID through maps (SpecialPower.cpp; same game)
-                 | (o.iterPool === false ? 0 : 536870912)   // bit 29 (query): search result lists reuse their entries instead of allocating one per unit found (SimpleObjectIterator.cpp; same game)
-                 | (o.scienceKeys === false ? 0 : 268435456);   // bit 28 (query): sciences found through a map (Science.cpp; same game)
+                 | (o.iterPool === false ? 0 : 536870912);   // bit 29 (query): search result lists reuse their entries instead of allocating one per unit found (SimpleObjectIterator.cpp; same game)
         });
         g_PageSwitches3 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};

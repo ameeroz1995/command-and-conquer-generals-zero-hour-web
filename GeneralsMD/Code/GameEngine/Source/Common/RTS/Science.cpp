@@ -35,10 +35,9 @@
 #include "Common/GxNameMap.h"
 #include <unordered_map>
 
-// web port (switch scienceKeys, fifth word bit 28): science -> its store entry,
+// web port (scienceKeys, permanent since phase 18; was fifth word bit 28, now unused): science -> its store entry,
 // first match in vector order by the final override's m_science (as the walk); rebuilt when
 // s_gxScienceEpoch moved (every write of the vector or of an entry's m_science)
-enum { GX_SW5_SCIENCE_KEYS = 268435456 };
 static UnsignedInt s_gxScienceEpoch = 1, s_gxScienceAt = 0;
 static std::unordered_map<Int, const ScienceInfo *> s_gxSciences;	// key: ScienceType; value: the base entry
 
@@ -151,8 +150,8 @@ void ScienceInfo::addRootSciences(ScienceVec& v) const
 //-------------------------------------------------------------------------------------------------
 const ScienceInfo* ScienceStore::findScienceInfo(ScienceType st) const
 {
-	if (gxNameMapOn(GX_SW5_SCIENCE_KEYS))
-	{
+	gxNameLookup();
+	{	// web port (scienceKeys, permanent since phase 18): science -> its store entry
 		auto gxWalkScience = [](const ScienceInfoVec &v, ScienceType key) -> const ScienceInfo *
 		{
 			for (ScienceInfoVec::const_iterator it = v.begin(); it != v.end(); ++it)
@@ -174,19 +173,8 @@ const ScienceInfo* ScienceStore::findScienceInfo(ScienceType st) const
 		const ScienceInfo *p = f == s_gxSciences.end() ? nullptr : (const ScienceInfo*)f->second->getFinalOverride();
 		if (p && p->m_science != st)
 			p = gxWalkScience(m_sciences, st);	// an override changed the key since the build: the walk decides
-		if (gxNameMapVerify())
-			gxNameCheck("scienceKeys", "(science)", p == gxWalkScience(m_sciences, st));
 		return p;
 	}
-	for (ScienceInfoVec::const_iterator it = m_sciences.begin(); it != m_sciences.end(); ++it)
-	{
-		const ScienceInfo* si = (const ScienceInfo*)(*it)->getFinalOverride();
-		if (si->m_science == st)
-		{
-			return si;
-		}
-	}
-	return nullptr;
 }
 
 //-----------------------------------------------------------------------------

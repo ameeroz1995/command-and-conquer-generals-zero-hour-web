@@ -28,14 +28,15 @@ struct GxNameMap
 	}
 };
 
-// performance switches (gles3_wrapper.cpp); non-web builds keep the old walks
+// the name maps (scriptNames, scriptLookups, upgradeKeys, powerKeys, scienceKeys) are permanent since phase 18;
+// their fifth-word bits 8-11 and 28 are unused. One count per lookup for tickTiming.
+inline void gxNameLookup() { gxCount(GXC_NAME_LOOKUPS); }
+
+// verify mode (other switches' checks against their old walks still use these)
 #ifdef __EMSCRIPTEN__
 extern int GLES3_Page_Switches();
-extern int GLES3_Page_Switches5();
-inline bool gxNameMapOn(int bit) { gxCount(GXC_NAME_LOOKUPS); return (GLES3_Page_Switches5() & bit) != 0; }	///< one call per lookup (counted on and off)
 inline bool gxNameMapVerify() { return (GLES3_Page_Switches() & 2097152) != 0; }
 #else
-inline bool gxNameMapOn(int) { return false; }
 inline bool gxNameMapVerify() { return false; }
 #endif
 

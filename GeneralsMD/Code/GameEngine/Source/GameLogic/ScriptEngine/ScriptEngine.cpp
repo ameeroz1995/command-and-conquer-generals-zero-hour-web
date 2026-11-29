@@ -5903,47 +5903,23 @@ Player *ScriptEngine::getPlayerFromAsciiString(const AsciiString& playerString)
 //-------------------------------------------------------------------------------------------------
 /** getObjectTypeList */
 //-------------------------------------------------------------------------------------------------
-// web port (switch scriptLookups, fifth word bit 9): name -> object type list / named-object entry maps,
+// web port (scriptLookups, permanent since phase 18; was fifth word bit 9): name -> object type list / named-object entry maps,
 // first match in vector order, rebuilt when their vector changed (epochs bumped at every write)
 static GxNameMap<ObjectTypes> s_gxTypes;
 static GxNameMap<NamedRequest> s_gxNamed;	// points into m_namedObjects (no push_back since the build)
 
 ObjectTypes *ScriptEngine::getObjectTypes(const AsciiString& objectTypeList)
 {
-	if (gxNameMapOn(512))
+	gxNameLookup();
+	if (s_gxTypes.epoch != s_gxTypesEpoch)
 	{
-		if (s_gxTypes.epoch != s_gxTypesEpoch)
-		{
-			s_gxTypes.clear();
-			for (AllObjectTypesIt it = m_allObjectTypeLists.begin(); it != m_allObjectTypeLists.end(); ++it)
-				if (*it)
-					s_gxTypes.addFirst((*it)->getListName().str(), *it);
-			s_gxTypes.epoch = s_gxTypesEpoch;
-		}
-		ObjectTypes *p = s_gxTypes.find(objectTypeList.str());
-		if (!gxNameMapVerify())
-			return p;
-		ObjectTypes *ref = nullptr;
-		for (AllObjectTypesIt it = m_allObjectTypeLists.begin(); it != m_allObjectTypeLists.end() && !ref; ++it)
-			if (*it && (*it)->getListName() == objectTypeList)
-				ref = *it;
-		gxNameCheck("objectTypes", objectTypeList.str(), p == ref);
-		return p;
+		s_gxTypes.clear();
+		for (AllObjectTypesIt it = m_allObjectTypeLists.begin(); it != m_allObjectTypeLists.end(); ++it)
+			if (*it)
+				s_gxTypes.addFirst((*it)->getListName().str(), *it);
+		s_gxTypes.epoch = s_gxTypesEpoch;
 	}
-	AllObjectTypesIt it;
-
-	for (it = m_allObjectTypeLists.begin(); it != m_allObjectTypeLists.end(); ++it) {
-		if ((*it) == nullptr) {
-			DEBUG_CRASH(("null object type list was unexpected. jkmcd"));
-			continue;
-		}
-
-		if ((*it)->getListName() == objectTypeList) {
-			return (*it);
-		}
-	}
-
-	return nullptr;
+	return s_gxTypes.find(objectTypeList.str());
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -6068,7 +6044,7 @@ Team * ScriptEngine::getTeamNamed(const AsciiString& teamName)
 //-------------------------------------------------------------------------------------------------
 /** getUnitNamed */
 //-------------------------------------------------------------------------------------------------
-/// web port (scriptLookups): the first m_namedObjects entry with this name (verify: against the walk)
+/// web port (scriptLookups): the first m_namedObjects entry with this name
 const NamedRequest *ScriptEngine::gxNamedFind(const AsciiString& unitName)
 {
 	if (s_gxNamed.epoch != s_gxNamedEpoch)
@@ -6078,16 +6054,7 @@ const NamedRequest *ScriptEngine::gxNamedFind(const AsciiString& unitName)
 			s_gxNamed.addFirst(it->first.str(), &*it);
 		s_gxNamed.epoch = s_gxNamedEpoch;
 	}
-	const NamedRequest *p = s_gxNamed.find(unitName.str());
-	if (gxNameMapVerify())
-	{
-		const NamedRequest *ref = nullptr;
-		for (VecNamedRequestsIt it = m_namedObjects.begin(); it != m_namedObjects.end() && !ref; ++it)
-			if (unitName == it->first)
-				ref = &*it;
-		gxNameCheck("namedObjects", unitName.str(), p == ref);
-	}
-	return p;
+	return s_gxNamed.find(unitName.str());
 }
 
 Object * ScriptEngine::getUnitNamed(const AsciiString& unitName)
@@ -6099,17 +6066,9 @@ Object * ScriptEngine::getUnitNamed(const AsciiString& unitName)
 		return m_conditionObject;
 	}
 
-	if (gxNameMapOn(512))
-	{
-		const NamedRequest *r = gxNamedFind(unitName);
-		return r ? r->second : nullptr;
-	}
-	for (VecNamedRequestsIt it = m_namedObjects.begin(); it != m_namedObjects.end(); ++it) {
-		if (unitName == (it->first)) {
-			return it->second;
-		}
-	}
-	return nullptr;
+	gxNameLookup();
+	const NamedRequest *r = gxNamedFind(unitName);
+	return r ? r->second : nullptr;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -6117,17 +6076,9 @@ Object * ScriptEngine::getUnitNamed(const AsciiString& unitName)
 //-------------------------------------------------------------------------------------------------
 Bool ScriptEngine::didUnitExist(const AsciiString& unitName)
 {
-	if (gxNameMapOn(512))
-	{
-		const NamedRequest *r = gxNamedFind(unitName);
-		return r ? (r->second == nullptr) : false;
-	}
-	for (VecNamedRequestsIt it = m_namedObjects.begin(); it != m_namedObjects.end(); ++it) {
-		if (unitName == (it->first)) {
-			return (it->second == nullptr);
-		}
-	}
-	return false;
+	gxNameLookup();
+	const NamedRequest *r = gxNamedFind(unitName);
+	return r ? (r->second == nullptr) : false;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -6391,7 +6342,7 @@ Int ScriptEngine::allocateFlag( const AsciiString& name)
 	return 0; // Shouldn't ever happen.
 }
 
-// web port (switch scriptNames, fifth word bit 8): name -> group / script maps built in the walks' own
+// web port (scriptNames, permanent since phase 18; was fifth word bit 8): name -> group / script maps built in the walks' own
 // order (sides in order; per side the top-level scripts, then each group's scripts), first match kept;
 // rebuilt when g_gxScriptEpoch moved (any script list link, name or side script list changed).
 static GxNameMap<ScriptGroup> s_gxGroups;
@@ -6422,61 +6373,14 @@ static inline void gxScriptMapsFresh()
 		gxBuildScriptMaps();
 }
 
-static ScriptGroup *gxWalkGroup(const AsciiString& name)
-{
-	Int i;
-	for (i=0; i<TheSidesList->getNumSides(); i++) {
-		ScriptList *pSL = TheSidesList->getSideInfo(i)->getScriptList();
-		if (pSL==nullptr) continue;
-		ScriptGroup *pGroup;
-		for (pGroup = pSL->getScriptGroup(); pGroup; pGroup=pGroup->getNext()) {
-			if (pGroup->getName() == name) {
-				return pGroup;
-			}
-		}
-	}
-	return nullptr; // Shouldn't ever happen.
-}
-
-//-------------------------------------------------------------------------------------------------
-/** Locates a script by name. */
-//-------------------------------------------------------------------------------------------------
-static Script *gxWalkScript(const AsciiString& name)
-{
-	Int i;
-	for (i=0; i<TheSidesList->getNumSides(); i++) {
-		ScriptList *pSL = TheSidesList->getSideInfo(i)->getScriptList();
-		if (pSL==nullptr) continue;
-		Script *pScr;
-		for (pScr = pSL->getScript(); pScr; pScr=pScr->getNext()) {
-			if ((name==pScr->getName())) {
-				return pScr;
-			}
-		}
-		ScriptGroup *pGroup;
-		for (pGroup = pSL->getScriptGroup(); pGroup; pGroup=pGroup->getNext()) {
-			for (pScr = pGroup->getScript(); pScr; pScr=pScr->getNext()) {
-				if ((name==pScr->getName())) {
-					return pScr;
-				}
-			}
-		}
-	}
-	return nullptr; // Shouldn't ever happen.
-}
-
 //-------------------------------------------------------------------------------------------------
 /** Locates a group by name. */
 //-------------------------------------------------------------------------------------------------
 ScriptGroup  *ScriptEngine::findGroup(const AsciiString& name)
 {
-	if (!gxNameMapOn(256))
-		return gxWalkGroup(name);
+	gxNameLookup();
 	gxScriptMapsFresh();
-	ScriptGroup *p = s_gxGroups.find(name.str());
-	if (gxNameMapVerify())
-		gxNameCheck("scriptNames group", name.str(), p == gxWalkGroup(name));
-	return p;
+	return s_gxGroups.find(name.str());
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -6484,13 +6388,9 @@ ScriptGroup  *ScriptEngine::findGroup(const AsciiString& name)
 //-------------------------------------------------------------------------------------------------
 Script  *ScriptEngine::findScript(const AsciiString& name)
 {
-	if (!gxNameMapOn(256))
-		return gxWalkScript(name);
+	gxNameLookup();
 	gxScriptMapsFresh();
-	Script *p = s_gxScripts.find(name.str());
-	if (gxNameMapVerify())
-		gxNameCheck("scriptNames script", name.str(), p == gxWalkScript(name));
-	return p;
+	return s_gxScripts.find(name.str());
 }
 
 //-------------------------------------------------------------------------------------------------
