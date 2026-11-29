@@ -177,6 +177,8 @@ private:
 	static void gxKernelSimd( UpdateModulePtr *mods, Int begin, Int end, UnsignedInt now );
 	UpdateSleepTime gxApplyStep( UnsignedInt due );
 	static void gxKernel( UpdateModulePtr *mods, Int begin, Int end );
+	static void gxKernelRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: the job body (own rows only, no verify)
+	static void gxKernelSimdRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: kernelSimd's job body
 	static void gxApply( UpdateModulePtr *mods, Int count );
 
 	GxRow<struct GxSlowDeathBehaviorRow> m_gxSlowDeathBehaviorRow;	///< web port (round 5): this unit's row in TheGxSlowDeathBehaviors

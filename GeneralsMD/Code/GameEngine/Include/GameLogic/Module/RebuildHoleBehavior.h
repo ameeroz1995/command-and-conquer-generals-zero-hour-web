@@ -112,6 +112,7 @@ protected:
 	void newWorkerRespawnProcess( Object *existingWorker );		///< start the worker respawn process (again if existingWorker is non nullptr)
 
 	static void gxKernel( UpdateModulePtr *mods, Int begin, Int end );	///< round 5 addendum: steps the worker wait counter
+	static void gxKernelRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: the job body (own rows only)
 
 	GxRow<struct GxRebuildHoleBehaviorRow> m_gxRebuildHoleBehaviorRow;	///< web port (round 5): this unit's row in TheGxRebuildHoleBehaviors
 	friend struct GxRebuildHoleBehaviorRow;

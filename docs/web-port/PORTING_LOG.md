@@ -5400,3 +5400,21 @@ Level within noise. batchScan on is timed once query's pass lands.
   the jobs are shorter than a futex wake; real kernels are bigger. Max dispatch up to 1.3 ms seen once: watch it.
 - Exact (mt): referee 9000 and merge8-ai7 36004 match, GXVERIFY 0 mismatches. GXJOBS line is printed with GXTIMEEND
   (in the lane's edge log; the bench result doesn't pick it up yet).
+
+## 2026-11-29 (ai): phase 11, ai kernels on gxParallelFor (tenth word bits 18-23, same game)
+- Common/GxAiJobs.h: gxAiRun<P, K>(switch, items, begin, end) runs a kernel's range body through
+  gxParallelFor when its switch is on, else on the game thread. Verify mode keeps every kernel on the game
+  thread (row copies, mismatch counters).
+- Switches: jobContain 18 (13 container kinds), jobRebuildHole 19, jobSlowDeath 20 (scalar and kernelSimd),
+  jobSpawn 21, jobMinefield 22, jobMoodScan 23. Each kernel has an entry (switch tests, verify, s_gxTimeScale
+  on the game thread) and a range body writing its own rows only.
+- jobMoodScan: a contained unit's scan arguments reach Weapon::computeBonus, which fills shared per-frame
+  caches (bonusRows vectors, damageTable map), so such units are marked (gxScanDefer) and worked out by the
+  apply step on the game thread, in list order: same batch, same order.
+- Gates on ai-p11b (mt, all six on): referee matches; referee with verify (kernels serial) 163462 checked,
+  0 mismatches; merge8-ai7 36004 matches (384 s).
+- Ceiling (battle, tickTiming on): aiKernels 1.927 ms/tick all off vs 1.832 all on (of logic ~52).
+- Battle, exclusive (6 cores), draw off, tickTiming off, jobSystem on both arms (off, on, on, off), work ms:
+  jobSlowDeath (load 2-13): armies 20.5 / 22.4 vs 21.2 / 20.2, strikes 23.0 / 24.7 vs 24.3 / 23.3,
+  aftermath 16.4 / 16.6 vs 16.2 / 15.5: ON. jobContain (load 4-5): level (armies 20.9 / 25.0 vs 23.1 / 22.7),
+  OFF. jobMoodScan, jobSpawn, jobRebuildHole, jobMinefield: timed at load 7-29, too noisy; OFF, re-timed below.

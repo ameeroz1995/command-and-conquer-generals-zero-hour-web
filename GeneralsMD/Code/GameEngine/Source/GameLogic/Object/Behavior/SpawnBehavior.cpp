@@ -44,6 +44,7 @@
 #include "GameClient/InGameUI.h" // selection logic
 #include "GameLogic/ExperienceTracker.h" //veterancy logic
 #include "GameLogic/Module/StealthUpdate.h"
+#include "Common/GxAiJobs.h"
 
 // Web port (round 5, units are pure data): SpawnBehavior's per-unit state is a row of TheGxSpawnBehaviors;
 // GXROW_SPAWNBEHAVIOR is this unit's row (the old m_ members), so logic and xfer/CRC order are unchanged.
@@ -231,6 +232,10 @@ Bool SpawnBehavior::gxStep()
 //   writes: its own row only (framesToWait, gxDue, gxKernelFrame, gxSnap).
 // apply: SpawnBehavior::gxApply (registered with the kernel), main thread, list order.
 void SpawnBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
+{
+	gxAiRun<UpdateModulePtr, &SpawnBehavior::gxKernelRange>(GXAJ_SPAWN, mods, begin, end);	// jobSpawn (tenth word bit 21)
+}
+void SpawnBehavior::gxKernelRange( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();	// read only: fixed for the frame
 	for (Int k = begin; k < end; ++k)

@@ -45,6 +45,7 @@
 #include "GameLogic/Module/RebuildHoleBehavior.h"
 #include "GameLogic/Module/StickyBombUpdate.h"
 #include "Common/GxEventIndex.h"
+#include "Common/GxAiJobs.h"
 
 // Web port (round 5, units are pure data): RebuildHoleBehavior's per-unit state is a row of TheGxRebuildHoleBehaviors;
 // GXROW_REBUILDHOLEBEHAVIOR is this unit's row (the old m_ members), so logic and xfer/CRC order are unchanged.
@@ -237,6 +238,10 @@ void RebuildHoleBehavior::transferBombs( Object *reconstruction )
 void RebuildHoleBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 {
 	if (!GameLogic::gxKernelSwitch(GXRULE_CONTAIN_KERNELS_OFF)) return;
+	gxAiRun<UpdateModulePtr, &RebuildHoleBehavior::gxKernelRange>(GXAJ_REBUILD_HOLE, mods, begin, end);	// jobRebuildHole (tenth word bit 19)
+}
+void RebuildHoleBehavior::gxKernelRange( UpdateModulePtr *mods, Int begin, Int end )
+{
 	const UnsignedInt now = TheGameLogic->getFrame();	// read only: fixed for the frame
 	for (Int k = begin; k < end; ++k)
 	{

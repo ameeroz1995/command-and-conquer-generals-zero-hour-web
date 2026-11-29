@@ -848,6 +848,7 @@ struct alignas(64) GxAIUpdateInterfaceRow
 	UnsignedInt gxScanQueued = 0;	///< batchScan: frame this unit was collected (arguments below)
 	Bool gxScanMiss = FALSE;	///< batchScan: left last tick's answer unused; not collected again until its own scan runs
 	Bool gxScanNew = FALSE;	///< batchScan: set by gxMoodScanRange, taken (and cleared) by gxMoodScanApply in list order
+	Bool gxScanDefer = FALSE;	///< batchScan: a contained unit; its arguments are worked out by gxMoodScanApply on the game thread
 	Real gxScanRange = 0.0f;
 	UnsignedInt gxScanFlags = 0;
 	const AttackPriorityInfo *gxScanInfo = nullptr;

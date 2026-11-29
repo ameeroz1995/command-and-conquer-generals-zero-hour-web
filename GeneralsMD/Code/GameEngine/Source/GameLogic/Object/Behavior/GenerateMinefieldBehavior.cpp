@@ -55,6 +55,7 @@
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/Weapon.h"
+#include "Common/GxAiJobs.h"
 
 
 //-------------------------------------------------------------------------------------------------
@@ -157,9 +158,8 @@ static GxMinefieldRow *gxMinefieldRowOf(Object *obj)
 	if (r && r->facade && r->owner == obj) return r;
 	return nullptr;	// (after a load the map is refilled by apply, see below)
 }
-static void gxMinefieldKernel(const Int *slots, Int begin, Int end)
+static void gxMinefieldKernelRange(const Int *slots, Int begin, Int end)
 {
-	if (!s_gxEmpMask) return;
 	for (Int k = begin; k < end; ++k)
 	{
 		Object *obj = TheGxUnitStore.obj[slots[k]];
@@ -168,6 +168,11 @@ static void gxMinefieldKernel(const Int *slots, Int begin, Int end)
 		if (!r) continue;
 		r->gxReplace = r->generated && !r->upgraded && obj->getObjectCompletedUpgradeMask().testForAny(*s_gxEmpMask);
 	}
+}
+static void gxMinefieldKernel(const Int *slots, Int begin, Int end)
+{
+	if (!s_gxEmpMask) return;
+	gxAiRun<const Int, &gxMinefieldKernelRange>(GXAJ_MINEFIELD, slots, begin, end);	// jobMinefield (tenth word bit 22)
 }
 static void gxMinefieldApply(const Int *slots, Int count)
 {

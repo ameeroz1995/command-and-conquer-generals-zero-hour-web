@@ -260,6 +260,7 @@ protected:
 	UnsignedInt gxStep();
 	void gxApplyStep( UnsignedInt due );
 	static void gxKernel( UpdateModulePtr *mods, Int begin, Int end );
+	static void gxKernelRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: the job body (own rows only)
 
 	GxRow<struct GxOpenContainRow> m_gxOpenContainRow;	///< web port (round 5): this unit's row in TheGxOpenContains
 	friend struct GxOpenContainRow;

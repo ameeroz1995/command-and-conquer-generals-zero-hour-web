@@ -197,6 +197,7 @@ private:
 	Bool gxStep();
 	UpdateSleepTime gxApplyStep( Bool due );
 	static void gxKernel( UpdateModulePtr *mods, Int begin, Int end );
+	static void gxKernelRange( UpdateModulePtr *mods, Int begin, Int end );	///< phase 11: the job body (own rows only)
 	static void gxApply( UpdateModulePtr *mods, Int count );
 
 	GxRow<struct GxSpawnBehaviorRow> m_gxSpawnBehaviorRow;	///< web port (round 5): this unit's row in TheGxSpawnBehaviors

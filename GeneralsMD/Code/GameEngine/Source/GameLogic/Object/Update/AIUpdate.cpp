@@ -78,6 +78,7 @@
 #include "GameLogic/Weapon.h"
 #include "Common/Radar.h"									// For TheRadar
 #include "Common/GxSweep.h"
+#include "Common/GxAiJobs.h"
 
 // Web port (round 5, units are pure data): AIUpdateInterface's per-unit state is a row of TheGxAIUpdateInterfaces;
 // GXROW_AIUPDATEINTERFACE is this unit's row (the old m_ members), so logic and xfer/CRC order are unchanged.
@@ -5014,23 +5015,36 @@ void AIUpdateInterface::gxMoodScanKernel( UpdateModulePtr *mods, Int begin, Int 
 {
 	if (!gxMoodScanOn())
 		return;
-	gxMoodScanRange(mods, begin, end);
+	gxAiRun<UpdateModulePtr, &AIUpdateInterface::gxMoodScanRange>(GXAJ_MOOD_SCAN, mods, begin, end);	// jobMoodScan (tenth word bit 23)
 	gxMoodScanApply(mods + begin, end - begin);
 }
 
 // apply (main thread, list order = object-ID order): the units the kernel queued join this tick's batch,
-// in the order the single loop pushed them.
+// in the order the single loop pushed them. A contained unit's arguments are worked out here: its vision
+// range takes its largest weapon range, and Weapon::computeBonus fills shared per-frame caches (bonusRows,
+// damageTable), so that call stays on the game thread. Nothing between the kernel and this apply changes
+// what gxMoodScanArgs reads, so the answer is the one the single loop got.
 void AIUpdateInterface::gxMoodScanApply( UpdateModulePtr *mods, Int count )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();
 	if (s_gxScanWhoFrame != now) { s_gxScanWho.clear(); s_gxScanWhoFrame = now; s_gxScanDoneFrame = ~0u; }
 	for (Int k = 0; k < count; ++k)
 	{
-		GxAIUpdateInterfaceRow &r = static_cast<AIUpdateInterface *>(mods[k])->gxRow();
+		AIUpdateInterface *ai = static_cast<AIUpdateInterface *>(mods[k]);
+		GxAIUpdateInterfaceRow &r = ai->gxRow();
+		if (r.gxScanDefer)
+		{
+			r.gxScanDefer = FALSE;
+			if (!ai->gxMoodScanArgs(r.gxScanRange, r.gxScanFlags))
+				continue;
+			r.gxScanQueued = now; r.gxScanInfo = ai->getAttackInfo();
+			s_gxScanWho.push_back(ai);
+			continue;
+		}
 		if (!r.gxScanNew)
 			continue;
 		r.gxScanNew = FALSE;
-		s_gxScanWho.push_back(static_cast<AIUpdateInterface *>(mods[k]));
+		s_gxScanWho.push_back(ai);
 	}
 }
 
@@ -5038,8 +5052,9 @@ void AIUpdateInterface::gxMoodScanApply( UpdateModulePtr *mods, Int count )
 //   reads: the frame, scanLean switch, each module's next call frame, its row (gxScanQueued/Miss,
 //          nextMoodCheckTime), and through gxMoodScanArgs (read-only calls) its object's status,
 //          team, state machine, controlling player, container, AI data, getAttackInfo();
-//   writes: its own row only (gxScanMiss, gxScanQueued, gxScanRange, gxScanFlags, gxScanInfo, gxScanNew).
-//   No allocation, no globals written: the batch list is filled by gxMoodScanApply.
+//   writes: its own row only (gxScanMiss, gxScanQueued, gxScanRange, gxScanFlags, gxScanInfo, gxScanNew,
+//          gxScanDefer). No allocation, no globals written: the batch list is filled by gxMoodScanApply.
+//   A contained unit is left to the apply (gxScanDefer): its arguments reach Weapon::computeBonus's caches.
 void AIUpdateInterface::gxMoodScanRange( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();
@@ -5058,6 +5073,11 @@ void AIUpdateInterface::gxMoodScanRange( UpdateModulePtr *mods, Int begin, Int e
 			continue;
 		if (gxLean && now < r.nextMoodCheckTime)	// scanLean: gxMoodScanArgs's own frame test, before its virtual calls
 			continue;
+		if (ai->getObject()->getContainedBy())	// computeBonus's caches: worked out on the game thread
+		{
+			r.gxScanDefer = TRUE;
+			continue;
+		}
 		if (!ai->gxMoodScanArgs(r.gxScanRange, r.gxScanFlags))
 			continue;
 		r.gxScanQueued = now; r.gxScanInfo = ai->getAttackInfo();
