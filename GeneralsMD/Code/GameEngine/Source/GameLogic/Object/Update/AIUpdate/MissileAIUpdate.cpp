@@ -143,8 +143,9 @@ MissileAIUpdate::MissileAIUpdate( Thing *thing, const ModuleData* moduleData ) :
 //-------------------------------------------------------------------------------------------------
 MissileAIUpdate::~MissileAIUpdate()
 {
-	GxComponentPool<GxState>::the().release(m_gxRow);
 	tossExhaust();
+	// web port: release the row last (nothing after it may read it; see 48c38be)
+	GxComponentPool<GxState>::the().release(m_gxRow);
 }
 
 //-------------------------------------------------------------------------------------------------

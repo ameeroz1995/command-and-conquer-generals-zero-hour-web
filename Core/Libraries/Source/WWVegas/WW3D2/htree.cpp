@@ -62,6 +62,13 @@
 #include "hrawanim.h"
 #include "motchan.h"
 #include "ww3d.h"
+#include "gxfmadraw.h"
+
+// web port (fmaDraw, drawing only; gxfmadraw.h): the pose updates' matrix products and blends, fused inside a
+// draw scope, plain everywhere else (the pristine bones the game reads among them)
+static inline void gxHtMul(const Matrix3D &a, const Matrix3D &b, Matrix3D *o) { if (gxFmaOn()) gxFmaMul34(a, b, o); else Matrix3D::Multiply(a, b, o); }
+static inline void gxHtPostMul(Matrix3D &m, const Matrix3D &b) { if (gxFmaOn()) gxFmaMul34(m, b, &m); else m.postMul(b); }
+static inline void gxHtSlerp(Quaternion &r, const Quaternion &p, const Quaternion &q, float t) { if (gxFmaOn()) gxFmaFastSlerp(r, p, q, t); else Fast_Slerp(r, p, q, t); }
 
 /***********************************************************************************************
  * HTreeClass::HTreeClass -- constructor                                                       *
@@ -538,7 +545,7 @@ void HTreeClass::Base_Update(const Matrix3D & root)
 		pivot = &Pivot[piv_idx];
 
 		assert(pivot->Parent != nullptr);
-		Matrix3D::Multiply(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
+		gxHtMul(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
 		pivot->IsVisible = 1;
 
 		if (pivot->Is_Captured()) pivot->Capture_Update();
@@ -572,7 +579,7 @@ void HTreeClass::Anim_Update(const Matrix3D & root,HAnimClass * motion,float fra
 
 		// base pose
 		assert(pivot->Parent != nullptr);
-		Matrix3D::Multiply(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
+		gxHtMul(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
 
 		// Don't update this pivot if the HTree doesn't have animation data for it...
 		if (piv_idx < num_anim_pivots) {
@@ -589,7 +596,7 @@ void HTreeClass::Anim_Update(const Matrix3D & root,HAnimClass * motion,float fra
 #ifdef ALLOW_TEMPORARIES
 			pivot->Transform = pivot->Transform * mtx;
 #else
-			pivot->Transform.postMul(mtx);
+			gxHtPostMul(pivot->Transform, mtx);
 #endif
 
 			// visibility
@@ -612,11 +619,11 @@ void HTreeClass::gxAnimUpdateFromPose(const Matrix3D & root, const Vector3 * t, 
 	Pivot[0].IsVisible = true;
 	for (int piv_idx = 1; piv_idx < NumPivots; piv_idx++) {
 		PivotClass * pivot = &Pivot[piv_idx];
-		Matrix3D::Multiply(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
+		gxHtMul(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
 		if (piv_idx < num_anim_pivots) {
 			pivot->Transform.Translate(*t * ScaleFactor);
 			::Build_Matrix3D(*q, mtx);
-			pivot->Transform.postMul(mtx);
+			gxHtPostMul(pivot->Transform, mtx);
 			pivot->IsVisible = *vis;
 			t = (const Vector3 *)((const char *)t + stride);
 			q = (const Quaternion *)((const char *)q + stride);
@@ -668,7 +675,7 @@ void HTreeClass::Anim_Update_Without_Interpolation(const Matrix3D & root,HRawAni
 
 		// base pose
 		assert(pivot->Parent != nullptr);
-		Matrix3D::Multiply(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
+		gxHtMul(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
 
 		// Don't update this pivot if the HTree doesn't have animation data for it...
 		if (pivot < lastAnimPivot)
@@ -750,7 +757,7 @@ void HTreeClass::Blend_Update
 		pivot = &Pivot[piv_idx];
 
 		assert(pivot->Parent != nullptr);
-		Matrix3D::Multiply(pivot->Parent->Transform,pivot->BaseTransform,&(pivot->Transform));
+		gxHtMul(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
 
 		if (piv_idx < num_anim_pivots) {
 			// interpolated translation
@@ -767,11 +774,11 @@ void HTreeClass::Blend_Update
 			Quaternion q1;
 			motion1->Get_Orientation(q1,piv_idx,frame1);
 			Quaternion q;
-			Fast_Slerp(q,q0,q1,percentage);
+			gxHtSlerp(q,q0,q1,percentage);
 #ifdef ALLOW_TEMPORARIES
 			pivot->Transform = pivot->Transform * Build_Matrix3D(q);
 #else
-			pivot->Transform.postMul(Build_Matrix3D(q,mtx));
+			gxHtPostMul(pivot->Transform, Build_Matrix3D(q,mtx));
 #endif
 
 			pivot->IsVisible = (motion0->Get_Visibility(piv_idx,frame0) || motion1->Get_Visibility(piv_idx,frame1));
@@ -823,7 +830,7 @@ void HTreeClass::Combo_Update
 
 		pivot = &Pivot[piv_idx];
 		assert(pivot->Parent != nullptr);
-		Matrix3D::Multiply(pivot->Parent->Transform,pivot->BaseTransform,&(pivot->Transform));
+		gxHtMul(pivot->Parent->Transform, pivot->BaseTransform, &(pivot->Transform));
 
 		if (piv_idx < num_anim_pivots) {
 
@@ -873,7 +880,7 @@ void HTreeClass::Combo_Update
 						if ( wcount == 1 ) {
 							q0 = q1;
 						} else {
-							Fast_Slerp(q0, q0, q1, weight / weight_total );
+							gxHtSlerp(q0, q0, q1, weight / weight_total );
 						}
 #else
 						q0 = q1;

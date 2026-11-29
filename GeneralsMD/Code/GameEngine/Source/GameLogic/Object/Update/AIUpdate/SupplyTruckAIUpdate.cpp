@@ -90,8 +90,9 @@ SupplyTruckAIUpdate::SupplyTruckAIUpdate( Thing *thing, const ModuleData* module
 //-------------------------------------------------------------------------------------------------
 SupplyTruckAIUpdate::~SupplyTruckAIUpdate()
 {
-	GxComponentPool<GxState>::the().release(m_gxRow);
 	deleteInstance(R().supplyTruckStateMachine);
+	// web port: release the row last (the body above still reads it; releasing first read a freed row)
+	GxComponentPool<GxState>::the().release(m_gxRow);
 }
 
 

@@ -5461,3 +5461,115 @@ Level within noise. batchScan on is timed once query's pass lands.
   strikes 23.8 / 25.3 vs 27.6 / 25.7: level to worse. jobMinefield (3-5): strikes 26.3 / 26.8 vs 26.1 / 28.6:
   level. All four stay OFF: their kernels are a few tens of rows each (aiKernels is 1.9 ms/tick in all),
   far below the 1-2 ms run-to-run spread.
+## 2026-11-29 — paths, phase 12 ring #6: routeRing ON (route waiting lists without reshuffling)
+- routeRing (ninth word bit 6, ON, same game): the coarse-waiting list and the overflow list are read from a
+  head index (trimmed once the head passes half the list, or cleared when empty) instead of erasing the front
+  each frame; "is this unit already queued / in overflow?" reads per-ObjectID counts instead of walking the
+  queue. Counts are rebuilt on load and after reset (AIPathfind.cpp). Verify mode walks as before and compares.
+- GXPATHPOOL (measuring only, tickTiming): blocks taken inside route searches, by pool (GameMemory.cpp).
+  Battle, per tick: ~134 small dynamic blocks (dmaPool_16 .. 1024, a few raw); PathPool / PathNodePool take
+  none after start-up (nodePool). These std::vector / new blocks are the target of the per-tick path arena.
+- Gates on paths-rr1 (mt, routeRing on): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; merge8-ai7
+  verify: routeRing 75,390 checks, 0 mismatches (heap4 1.67 M, 0).
+- Measure (routeRing on, tickTiming): allocs 1887/tick, pathAllocs 167.8/tick, pathfind 4.28 ms/tick.
+- Timing (no-draw battle, mt, tickTiming off, swapped pairs, load 4-10), work ms/tick armies / strikes / aftermath:
+  off 27.7 / 35.1 / 21.4 and 34.6 / 44.9 / 27.0; on 28.0 / 34.2 / 20.4 and 30.8 / 39.0 / 25.6. Frames > 100 ms
+  off 7 / 4 and 11 / 7, on 7 / 5 and 7 / 6. Gain in both strikes and aftermath. ON. merge8-ai7 timing pairs
+  were held up by load 15-27 from other lanes (offA 14.0 ms/frame at load 14); they follow.
+- routeRing merge8-ai7 timing (36,004 frames, mt, tickTiming off, load 6-14): 14.0 / 13.25 ms per frame off,
+  13.69 on (the second "on" run lost its lane to another job): level. Stays ON from the battle pairs.
+
+## 2026-11-29 — paths, phase 12 arena: pathScratch ON (route-search lists keep their storage)
+- GXPATHSITE (measuring only, tickTiming): route-search blocks by the innermost marked function (GxPathSite in
+  Common/GxTime.h, tally in GameMemory.cpp). Battle, 1800 frames: heapPush 143 k (the open list's heap: 63%),
+  flowField 96 k (incl. start-up field builds), findPath 46 k, prependCells 7.6 k, internalFindPath 6 k.
+- Cause of heapPush: releaseOpenList swapped the heap into a local vector, so every search grew it again
+  from nothing (16 .. 1024-byte blocks, doubling).
+- pathScratch (ninth word bit 7, ON, same game): releaseOpenList walks the heap in place and clears it (it
+  keeps its storage); findPath's refine points and the flow-field walk's cells use shared lists leased to one
+  user at a time (a nested user gets a local list, as before). Only where the storage lives changes.
+- Gates on paths-ps3 (mt, on): referee.rep 9000 and merge8-ai7.rep 36,004 frames match.
+- Allocations (battle, tickTiming): pathAllocs 164.4 -> 60.8 per tick, all allocs 1196 -> 1091 per tick;
+  heapPush blocks 143,424 -> 11. Pathfind 4.41 -> 4.37 ms/tick.
+- Timing (no-draw battle, mt, tickTiming off, swapped pairs, load 3-9), work ms/tick armies / strikes / aftermath:
+  off 21.8 / 24.9 / 17.8 and 21.6 / 24.5 / 16.9; on 21.6 / 25.1 / 17.3 and 22.3 / 24.7 / 17.4: level. Frames > 100 ms
+  3 / 0 / 0 and 3 / 1 / 0 off, 3 / 1 / 0 and 3 / 0 / 0 on. ON for the allocations (-104 per tick) at no cost.
+
+## 2026-11-29 — paths, phase 11 groundwork (no job core yet; same game, gates only)
+- Range kernels in the job core's shape (query's draft GxJobKernel: ctx, begin, end, chunkIndex), run by
+  gxPkFor in 256-row chunks one after another on the calling thread (GxPathsKernels.h); it becomes
+  gxParallelFor when the core lands.
+- Move pass (AIUpdate.cpp): gxMoveKernel, gxLocoAngleKernel, gxLocoGroundKernel are range kernels with their
+  reads / writes above them. Split out of the kernel: the routes' flat segment lists (cpopSegments) are
+  built on the main thread first (Path::gxPrepareSegs, the same list computePointOnPath built), so the kernel
+  never allocates; the angle kernel's static lists are gone (blocks of 16 rows on the stack; SIMD and scalar
+  angles are the same floats, as verify mode checks). Each route has one owner, so the point-on-path cache a
+  kernel writes is its own row's.
+- False sharing: GxCpopRow and the eight paths module rows run by ai's per-kind hook (DeployStyle, Jet, Missile,
+  Railroad, AnimationSteering, Dock, Float, QueueProductionExit GxState) are alignas(64); kernel counters go to
+  one alignas(64) GxCountSink per chunk (thread_local g_gxCountSink, merged after the join); the route-search
+  site marker is thread_local.
+- Not paths' to split: the physics bulk pass (collide's physBulk; physKernel rides on it, OFF). Route searches
+  write shared grid info and stay on main.
+- Gates on paths-p11a (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match. Counters still add up
+  (moveKernelPoints 465.6 = moveKernelTaken 465.6 per tick).
+
+## 2026-11-29 — paths, phase 11: moveJobs ON (move-pass kernels on the job core)
+- Merged merge9 at fef7027 (query's job core). Ninth-word fallback now carries every default-on bit
+  (0x070031C1: paths 6-8, combat 12-13, collide 0, query 24-26).
+- moveJobs (ninth word bit 8, ON, same game): the move pass's route-point, heading and ground kernels each run as
+  one gxParallelFor (256-row chunks); jobSystem off, or verify mode, runs the chunks serially in row order.
+  Each kernel writes only its own rows, so chunk order changes nothing.
+- Snapshot check: the move kernels read only the unit's own position and route, its locomotor and the
+  pathfinder grid / terrain (fixed during the pass), not other units' positions: not a snapshot reader.
+- Not moved: ai's per-kind module hook (the eight paths module kernels; ~0.1 ms/tick together) is ai's
+  dispatcher; route searches write shared grid info.
+- Gates on paths-p11b (mt, moveJobs + jobSystem on): referee.rep 9000 and merge8-ai7.rep 36,004 frames match.
+  tickTiming: moveKernel 0.885 ms/tick (1.100 on paths-p11a, serial); GXJOBS workers 1, 2 calls/tick, chunks
+  caller 6.1 / worker 3.4 per tick.
+- Timing (no-draw battle, mt, jobSystem on in both arms, tickTiming off, swapped pairs, load 6-8), work ms/tick
+  armies / strikes / aftermath: off 25.5 / 26.5 / 18.5 and 24.7 / 27.2 / 19.2; on 24.5 / 26.1 / 18.0 and
+  25.0 / 27.5 / 19.4. Frames > 100 ms (armies) off 6 / 5, on 4 / 4. Small gain with one worker. ON.
+- moveJobs re-timed on 6 cores (bench exclusive: true, paths-p11b mt, jobSystem on both arms, tickTiming off),
+  work ms/tick armies / strikes / aftermath. off: 20.4 / 24.9 / 17.2, 21.3 / 26.4 / 17.9, 20.5 / 23.8 / 16.7 (a
+  fourth off run at load 7-11 not counted: 24.8 / 34.0 / 22.8). on: 20.9 / 24.5 / 16.5, 21.5 / 25.4 / 17.9,
+  20.0 / 22.9 / 15.8, 23.8 / 26.4 / 17.9 (load 2-5). Means off 20.7 / 25.0 / 17.3, on 21.6 / 24.8 / 17.0; frames
+  > 100 ms 3 / 0-1 / 0 in every run. Level: the move kernels are ~0.9 ms/tick, too little to show on 6 cores
+  against run-to-run noise of ~1-3 ms. Stays ON (not slower).
+- moveJobs default OFF (main, lane rule: level on 6 cores = no gain); the code stays. Not a snapshot reader:
+  the move kernels read no other unit's position. What they read (the unit's own position and route) and
+  write (the route's point-on-path cache) is changed by the unit's own AI update earlier in the same tick,
+  which also calls computePointOnPath on that route, so the kernels cannot overlap other systems on the workers
+  even with a one-tick-behind copy (a race on Path::m_cpop*).
+
+## 2026-11-29 — paths, phase 11 FMA on the drawing side: fmaDraw (tenth word bit 6) built, OFF (no frame gain)
+- Took the tenth switch word (cherry-pick of dc08f7b).
+- gxfmadraw.cpp (the only file built with -mrelaxed-simd -ffp-contract=off, CMake GX_WEB_RELAXED): wasm_f32x4_relaxed_madd
+  for the bone hierarchy's matrix products (HTreeClass pose updates: parent * base, * key rotation), animation
+  decode's quaternion blend (HRawAnim / HTree Fast_Slerp's final beta*p + alpha*q) and CPU skinning's vertex
+  transform (MeshGeometryClass::get_deformed_vertices). 13 fused ops in the relaxed copies, 0 in the normal copies.
+- Never in the game: FMA only while the thread is in a draw scope (W3DDisplay::draw; the draw-only bone / particle
+  workers); the pristine bone cache the logic reads (weapon / turret bones, ModelConditionInfo::validateCachedBones)
+  runs in a no-FMA scope even during a draw.
+- Second copy per variant: build-opt-rs / build-mt-rs (same configure as build-opt / build-mt incl.
+  CMAKE_PROJECT_INCLUDE=/src/cmake/web.cmake, plus GX_WEB_RELAXED=ON), staged as rs/ and mt/rs/ (JS glue
+  byte-identical to the normal copy's). The page loads it when fmaDraw is on and WebAssembly.validate accepts a
+  tiny module using f32x4.relaxed_madd; a failed load falls back mt/rs/ -> mt/ -> normal ("GXFMA copy:" console line).
+  All four wasm validate. Deploying fmaDraw would need the rs/ copies built and shipped too.
+- Gates on paths-fma1 with fmaDraw on (relaxed copy loaded, checked in the log): referee.rep (mt and st) and
+  merge8-ai7.rep (mt, 36,004 frames) match. bench_visual (referee, mt, off vs on): 4 of 1,773,615 pixels differ in
+  each of the 4 shots; nothing moves.
+- Pass cost (single-threaded profile, strikes, inclusive % of the main thread): off Matrix3D:: 0.7, Fast_Slerp 0.4,
+  get_deformed_vertices 0.4; on Matrix3D:: 0.2, gxFma 0.8, get_deformed_vertices 0.3 (about 1.5% -> 1.2% of the
+  frame; HRawAnimClass:: 1.8 both).
+- Frame timing (battle, drawing on, mt, tickTiming off, swapped pairs, load 4-7), work ms / p90 ms armies / strikes /
+  aftermath: off 41.4 / 59.0 / 36.6 (p90 61.3 / 77.1 / 46.0) and 44.0 / 56.2 / 35.4 (60.7 / 74.7 / 42.5); on
+  47.5 / 59.3 / 41.3 (67.4 / 77.9 / 51.0) and 42.5 / 60.3 / 37.0 (62.4 / 76.6 / 45.1). Frames > 100 ms off 7 / 33 / 0
+  and 6 / 9 / 0, on 9 / 13 / 0 and 8 / 10 / 0. The ~0.3% pass saving is below run-to-run noise; no frame gain. OFF.
+
+## 2026-11-29 — paths: GxState rows released last in destructors (48c38be picked; Missile reordered)
+- Cherry-picked collide's 48c38be (six AI module destructors read their GxState row after releasing it).
+- Audit of every hand-written release(m_gxRow) on this branch (45 in .cpp, 7 inline in headers): no other
+  destructor reads its row after the release. MissileAIUpdate released before tossExhaust() (which does not read
+  the row); now released last too.
+- Gates on paths-dtor (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; the battle runs to the end.

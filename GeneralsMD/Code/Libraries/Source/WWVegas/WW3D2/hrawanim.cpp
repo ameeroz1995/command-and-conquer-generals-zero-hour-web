@@ -55,6 +55,10 @@
 #include "chunkio.h"
 #include "assetmgr.h"
 #include "htree.h"
+#include "gxfmadraw.h"
+
+// web port (fmaDraw, drawing only; gxfmadraw.h): the key blend fused inside a draw scope
+static inline void gxHaSlerp(Quaternion &r, const Quaternion &p, const Quaternion &q, float t) { if (gxFmaOn()) gxFmaFastSlerp(r, p, q, t); else Fast_Slerp(r, p, q, t); }
 
 /***********************************************************************************************
  * NodeMotionStruct::NodeMotionStruct -- constructor                                           *
@@ -531,7 +535,7 @@ void HRawAnimClass::Get_Orientation(Quaternion& q, int pividx,float frame) const
 	}
 	else
 	{
-		Fast_Slerp(q, q0, q1, ratio);
+		gxHaSlerp(q, q0, q1, ratio);
 	}
 
 #else
@@ -554,7 +558,7 @@ void HRawAnimClass::Get_Orientation(Quaternion& q, int pividx,float frame) const
 		q1.Set(vals[0],vals[1],vals[2],vals[3]);
 	}
 
-	Fast_Slerp(q, q0, q1, ratio );
+	gxHaSlerp(q, q0, q1, ratio );
 #endif
 }
 

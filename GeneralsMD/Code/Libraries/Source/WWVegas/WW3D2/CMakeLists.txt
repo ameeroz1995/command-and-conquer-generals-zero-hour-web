@@ -85,6 +85,7 @@ set(WW3D2_SRC
     hmorphanim.cpp
     hmorphanim.h
     hrawanim.cpp
+    gxfmadraw.cpp
     hrawanim.h
     #htree.cpp
     #htree.h
@@ -237,6 +238,13 @@ add_library(z_ww3d2 STATIC)
 set_target_properties(z_ww3d2 PROPERTIES OUTPUT_NAME ww3d2)
 
 target_sources(z_ww3d2 PRIVATE ${WW3D2_SRC})
+
+# web port (fmaDraw, gxfmadraw.h): the one draw-only file with fused maths. Its own flags, so no precompiled
+# header; with GX_WEB_RELAXED (the rs/ build) it alone gets relaxed SIMD and no automatic contraction.
+set_source_files_properties(gxfmadraw.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+if(EMSCRIPTEN AND GX_WEB_RELAXED)
+    set_source_files_properties(gxfmadraw.cpp PROPERTIES COMPILE_OPTIONS "-mrelaxed-simd;-ffp-contract=off")
+endif()
 
 target_compile_definitions(z_ww3d2 PRIVATE
     $<$<BOOL:${IS_VS6_BUILD}>:WINVER=0x0500>

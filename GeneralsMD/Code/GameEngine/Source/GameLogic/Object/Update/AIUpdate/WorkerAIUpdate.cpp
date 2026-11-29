@@ -121,13 +121,13 @@ WorkerAIUpdate::WorkerAIUpdate( Thing *thing, const ModuleData* moduleData ) :
 //-------------------------------------------------------------------------------------------------
 WorkerAIUpdate::~WorkerAIUpdate()
 {
-	GxComponentPool<GxState>::the().release(m_gxRow);
 
 	// delete our behavior state machine
 	deleteInstance(R().dozerMachine);
 	deleteInstance(R().supplyTruckStateMachine);
 	deleteInstance(R().workerMachine);
-
+	// web port: release the row last (the body above still reads it; releasing first read a freed row)
+	GxComponentPool<GxState>::the().release(m_gxRow);
 }
 
 //-------------------------------------------------------------------------------------------------
