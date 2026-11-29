@@ -19,7 +19,7 @@
 
 enum GxSnapColumn
 {
-	GXSNAPCOL_X = 1, GXSNAPCOL_Y = 2, GXSNAPCOL_Z = 4, GXSNAPCOL_RADIUS = 8, GXSNAPCOL_CELL = 16
+	GXSNAPCOL_X = 1, GXSNAPCOL_Y = 2, GXSNAPCOL_Z = 4, GXSNAPCOL_RADIUS = 8, GXSNAPCOL_CELL = 16, GXSNAPCOL_SPHERE = 32
 };
 
 enum GxSnapReader
@@ -27,12 +27,14 @@ enum GxSnapReader
 	GXSNAP_COLLIDE_BROAD = 1,	///< collide: the storePairs collision broad phase buckets the other units by their snapshot
 	                          	///< cell / x / y / radius (PartitionManager.cpp gxStoreBroadPhase); the seeker itself and the
 	                          	///< narrow phase stay live. Reads X | Y | RADIUS | CELL.
+	GXSNAP_COMBAT_SPLASH = 2,	///< combat: the splash victim search (also gated by combat's match rule splashSnap). Reads X | Y | Z | SPHERE.
 	// other lanes: add a bit, the columns it reads and the system it belongs to
 };
 
 struct GxSnapReaderInfo { unsigned int bit; unsigned int columns; const char *system; };
 static const GxSnapReaderInfo g_gxSnapReaders[] = {
 	{ GXSNAP_COLLIDE_BROAD, GXSNAPCOL_X | GXSNAPCOL_Y | GXSNAPCOL_RADIUS | GXSNAPCOL_CELL, "collide broad phase (storePairs)" },
+	{ GXSNAP_COMBAT_SPLASH, GXSNAPCOL_X | GXSNAPCOL_Y | GXSNAPCOL_Z | GXSNAPCOL_SPHERE, "combat splash victim search" },
 };
 
 /// is the snapshot rule on in the game being played (and so: does `reader` read the snapshot)?
