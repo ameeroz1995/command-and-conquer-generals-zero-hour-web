@@ -701,17 +701,9 @@ Object* AIDockProcessDockState::findMyDrone()
 	//Iterate the objects in search for a drone with a producer ID of me.
 	if( player )
 	{
-		// web port (hash-map sweep #18, playerKindCounts): no drone at all -> no walk (same answer)
-		const Bool gxSkip = (GLES3_Page_Switches5() & 128) && TheGxUnitStore.kindCount(player->getPlayerIndex(), GxUnitStore::GXK_DRONE) == 0;
-		if (!gxSkip || (GLES3_Page_Switches() & 2097152))
+		// web port (hash-map sweep #18, playerKindCounts, permanent since phase 18): no drone at all -> no walk
+		if (TheGxUnitStore.kindCount(player->getPlayerIndex(), GxUnitStore::GXK_DRONE) != 0)
 			player->iterateObjects( findDrone, &dInfo );
-		if (gxSkip && (GLES3_Page_Switches() & 2097152))
-		{
-			static Int checked = 0, bad = 0;
-			++checked;
-			if (dInfo.drone) { ++bad; dInfo.drone = nullptr; }
-			if (bad || checked % 100 == 0) printf("GXVERIFY playerKindCounts drone checked %d, mismatches %d\n", checked, bad);
-		}
 	}
 
 	//If we found a drone, store it's ID as cached.

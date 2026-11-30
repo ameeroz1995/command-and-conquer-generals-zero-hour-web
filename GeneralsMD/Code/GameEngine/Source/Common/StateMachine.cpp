@@ -28,7 +28,6 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/GxSweep.h"
-#include "Common/GxAiLists.h"
 
 #include "Common/Errors.h"
 #include "Common/StateMachine.h"
@@ -80,11 +79,6 @@ State::State( StateMachine *machine, AsciiString name )
 /**
  * Add another state transition condition for this state
  */
-void State::friend_onCondition( StateTransFuncPtr test, StateID toStateID, void* userData, const char* description )
-{
-	GXROW_STATE.transitions.push_back(TransitionInfo(test, toStateID, userData, description));
-}
-
 void State::friend_setConditions( const StateConditionInfo *conditions )
 {
 	GXROW_STATE.gxConds = conditions;
@@ -116,13 +110,6 @@ std::vector<StateID> * State::getTransitions()
 	// check transition condition list
 	for (const StateConditionInfo *c = GXROW_STATE.gxConds; c && c->test; ++c)
 		ids->push_back(c->toStateID);
-	if (!GXROW_STATE.transitions.empty())
-	{
-		for(std::vector<TransitionInfo>::const_iterator it = GXROW_STATE.transitions.begin(); it != GXROW_STATE.transitions.end(); ++it)
-		{
-			ids->push_back(it->toStateID);
-		}
-	}
 	return ids;
 }
 #endif
@@ -184,8 +171,8 @@ StateReturnType State::friend_checkForTransitions( StateReturnType status )
 			// check transition condition list
 			if (GXROW_STATE.gxConds)
 			{
-				// aiInline: the same tests, in the same order, read from defineState's static table
-				GxNamedScope gxsTests("~sm.tests");
+				// the tests, in order, read from defineState's static table
+				GxNamedScope gxsTests("~sm.tests");	// tickTiming (ai): the condition tests (and any state change they start)
 				for (const StateConditionInfo *c = GXROW_STATE.gxConds; c->test != nullptr; ++c)
 				{
 					if (c->test( this, c->userData ))
@@ -195,38 +182,6 @@ StateReturnType State::friend_checkForTransitions( StateReturnType status )
 						else if (c->toStateID == EXIT_MACHINE_WITH_FAILURE)
 							return STATE_FAILURE;
 						return getMachine()->internalSetState( c->toStateID );
-					}
-				}
-			}
-			else if (!GXROW_STATE.transitions.empty())
-			{
-				GxNamedScope gxsTests("~sm.tests");	// tickTiming (ai): the condition tests (and any state change they start)
-				for(std::vector<TransitionInfo>::const_iterator it = GXROW_STATE.transitions.begin(); it != GXROW_STATE.transitions.end(); ++it)
-				{
-					if (it->test( this, it->userData ))
-					{
-						// test returned true, change to associated state
-
-	#ifdef STATE_MACHINE_DEBUG
-						if (getMachine()->getWantsDebugOutput())
-						{
-							DEBUG_LOG(("%d '%s' -- '%s' condition '%s' returned true!", TheGameLogic->getFrame(), getMachineOwner()->getTemplate()->getName().str(),
-											getMachine()->getName().str(), it->description ? it->description : "[no description]"));
-						}
-	#endif
-
-						// check if machine should exit
-						if (it->toStateID == EXIT_MACHINE_WITH_SUCCESS)
-						{
-							return STATE_SUCCESS;
-						}
-						else if (it->toStateID == EXIT_MACHINE_WITH_FAILURE)
-						{
-							return STATE_FAILURE;//Lorenzen wants to know why...
-						}
-
-						// move to new state
-						return getMachine()->internalSetState( it->toStateID );
 					}
 				}
 			}
@@ -257,7 +212,7 @@ StateReturnType State::friend_checkForSleepTransitions( StateReturnType status )
 	// check transition condition list
 	if (GXROW_STATE.gxConds)
 	{
-		// aiInline: the same tests, in the same order, read from defineState's static table
+		// the tests, in order, read from defineState's static table
 		for (const StateConditionInfo *c = GXROW_STATE.gxConds; c->test != nullptr; ++c)
 		{
 			if (!c->test( this, c->userData ))
@@ -269,39 +224,6 @@ StateReturnType State::friend_checkForSleepTransitions( StateReturnType status )
 			return getMachine()->internalSetState( c->toStateID );
 		}
 		return status;
-	}
-	if (GXROW_STATE.transitions.empty())
-		return status;
-
-	for(std::vector<TransitionInfo>::const_iterator it = GXROW_STATE.transitions.begin(); it != GXROW_STATE.transitions.end(); ++it)
-	{
-		if (!it->test( this, it->userData ))
-			continue;
-
-		// test returned true, change to associated state
-
-#ifdef STATE_MACHINE_DEBUG
-		if (getMachine()->getWantsDebugOutput())
-		{
-			DEBUG_LOG(("%d '%s' -- '%s' condition '%s' returned true!", TheGameLogic->getFrame(), getMachineOwner()->getTemplate()->getName().str(),
-							getMachine()->getName().str(), it->description ? it->description : "[no description]"));
-		}
-#endif
-
-		// check if machine should exit
-		if (it->toStateID == EXIT_MACHINE_WITH_SUCCESS)
-		{
-			return STATE_SUCCESS;
-		}
-		else if (it->toStateID == EXIT_MACHINE_WITH_FAILURE)
-		{
-			return STATE_FAILURE;
-		}
-		else
-		{
-			// move to new state
-			return getMachine()->internalSetState( it->toStateID );
-		}
 	}
 
 	return status;
@@ -332,13 +254,12 @@ StateMachine::StateMachine( Object *owner, AsciiString name )
 }
 
 
-// web port (stateNoMap): every state this machine owns, in ascending ID order (the order the map alone gave):
-// the array's states first when they are not also in the map (IDs < 1024), then the map's.
+// web port (phase 18: stateArray + stateNoMap permanent): every state this machine owns, in ascending ID
+// order (the order the map alone gave): the array's states (IDs < 1024, not in the map), then the map's.
 template <class F> static inline void gxForEachState(GxStateMachineRow &r, F f)
 {
-	if (r.gxNoMap)
-		for (size_t k = 0; k < r.stateById.size(); ++k)
-			if (r.stateById[k]) f(r.stateById[k]);
+	for (size_t k = 0; k < r.stateById.size(); ++k)
+		if (r.stateById[k]) f(r.stateById[k]);
 	for (std::map<StateID, State *>::iterator i = r.stateMap.begin(); i != r.stateMap.end(); ++i)
 		f(i->second);
 }
@@ -579,13 +500,12 @@ void StateMachine::defineState( StateID id, State *state, StateID successID, Sta
 	if (!GXROW_STATEMACHINE.gxDefined)
 	{
 		GXROW_STATEMACHINE.gxDefined = true;
-		GXROW_STATEMACHINE.gxNoMap = gxSweepOn(GXSW_STATE_NOMAP);
-		if (GXROW_STATEMACHINE.gxNoMap) GXROW_STATEMACHINE.stateById.reserve(64);
+		GXROW_STATEMACHINE.stateById.reserve(64);
 	}
-	// map the ID to the state (stateNoMap: only an ID without an array slot)
-	if (!GXROW_STATEMACHINE.gxNoMap || (UnsignedInt)id >= 1024)
+	// map the ID to the state: only an ID without an array slot (IDs are small enums)
+	if ((UnsignedInt)id >= 1024)
 		GXROW_STATEMACHINE.stateMap.insert( std::map<StateID, State *>::value_type( id, state ) );
-	if ((UnsignedInt)id < 1024)	// stateArray: IDs are small enums; a larger one is only in the map
+	if ((UnsignedInt)id < 1024)	// the state by ID in an array; a larger ID is only in the map
 	{
 		std::vector<State *> &v = GXROW_STATEMACHINE.stateById;
 		if (v.size() <= (size_t)id) v.resize((size_t)id + 1, nullptr);
@@ -598,18 +518,10 @@ void StateMachine::defineState( StateID id, State *state, StateID successID, Sta
 	state->friend_onSuccess(successID);
 	state->friend_onFailure(failureID);
 
-	if (conditions && conditions->test != nullptr && gxAiListOn(GXAL_AI_INLINE))
-	{
-		// aiInline (ninth word bit 22, exact): every caller passes a static table, so the state keeps a
-		// pointer to it instead of a vector copy (one allocation less per state with conditions per unit)
+	// web port (phase 12 item 3, permanent): every caller passes a static table, so the state keeps a
+	// pointer to it instead of a vector copy (one allocation less per state with conditions per unit)
+	if (conditions && conditions->test != nullptr)
 		state->friend_setConditions(conditions);
-		conditions = nullptr;
-	}
-	while (conditions && conditions->test != nullptr)
-	{
-		state->friend_onCondition(conditions->test, conditions->toStateID, conditions->userData);
-		++conditions;
-	}
 
 	if (GXROW_STATEMACHINE.defaultStateID == INVALID_STATE_ID)
 		GXROW_STATEMACHINE.defaultStateID = id;
@@ -617,17 +529,15 @@ void StateMachine::defineState( StateID id, State *state, StateID successID, Sta
 
 //-----------------------------------------------------------------------------
 // web port (lazyStates): see StateMachine.h
-extern int GLES3_Page_Switches8();
 void StateMachine::gxDefineStates( const GxLazyState *defs, Int count )
 {
 	GxStateMachineRow &r = GXROW_STATEMACHINE;
 	if (!r.gxDefined)
 	{
 		r.gxDefined = true;
-		r.gxNoMap = gxSweepOn(GXSW_STATE_NOMAP);
-		if (r.gxNoMap) r.stateById.reserve(64);
+		r.stateById.reserve(64);
 	}
-	const Bool lazy = r.gxNoMap && r.gxLazy == nullptr && (GLES3_Page_Switches8() & 8) != 0;
+	const Bool lazy = r.gxLazy == nullptr;	// lazyStates and stateNoMap: permanent since phase 18
 	if (lazy)
 	{
 		for (Int k = 0; k < count; ++k)
@@ -675,23 +585,20 @@ State *StateMachine::gxBuildLazyState( StateID id )
  */
 State *StateMachine::internalGetState( StateID id )
 {
-	if (GXROW_STATEMACHINE.gxNoMap || gxSweepOn(GXSW_STATE_ARRAY))
+	// the state by ID from the array; a larger ID from the map
+	const std::vector<State *> &v = GXROW_STATEMACHINE.stateById;
+	if ((UnsignedInt)id < v.size() && v[id])
+		return v[id];
+	if (GXROW_STATEMACHINE.gxLazy)	// lazyStates: a recipe not built yet
 	{
-		// stateArray: the state by ID from the array (same state as the map's); anything else as before
-		const std::vector<State *> &v = GXROW_STATEMACHINE.stateById;
-		if ((UnsignedInt)id < v.size() && v[id])
-			return v[id];
-		if (GXROW_STATEMACHINE.gxLazy)	// lazyStates: a recipe not built yet
-		{
-			if (State *st = gxBuildLazyState(id))
+		if (State *st = gxBuildLazyState(id))
+			return st;
+		if (State *st = gxBuildLazyState(GXROW_STATEMACHINE.defaultStateID))	// the recovery below lands here
+			if (GXROW_STATEMACHINE.stateMap.find(id) == GXROW_STATEMACHINE.stateMap.end())
+			{
+				DEBUG_CRASH( ("StateMachine::internalGetState(): Invalid state for object %s using state %d", GXROW_STATEMACHINE.owner->getTemplate()->getName().str(), id) );
 				return st;
-			if (State *st = gxBuildLazyState(GXROW_STATEMACHINE.defaultStateID))	// the recovery below lands here
-				if (GXROW_STATEMACHINE.stateMap.find(id) == GXROW_STATEMACHINE.stateMap.end())
-				{
-					DEBUG_CRASH( ("StateMachine::internalGetState(): Invalid state for object %s using state %d", GXROW_STATEMACHINE.owner->getTemplate()->getName().str(), id) );
-					return st;
-				}
-		}
+			}
 	}
 	// locate the actual state associated with the given ID
 	std::map<StateID, State *>::iterator i;
@@ -702,7 +609,7 @@ State *StateMachine::internalGetState( StateID id )
 		DEBUG_CRASH( ("StateMachine::internalGetState(): Invalid state for object %s using state %d", GXROW_STATEMACHINE.owner->getTemplate()->getName().str(), id) );
 		DEBUG_LOG(("Transitioning to state %d", (Int)id));
 		DEBUG_LOG(("Attempting to recover - locating default state..."));
-		if (GXROW_STATEMACHINE.gxNoMap && GXROW_STATEMACHINE.defaultStateID < GXROW_STATEMACHINE.stateById.size() && GXROW_STATEMACHINE.stateById[GXROW_STATEMACHINE.defaultStateID])
+		if (GXROW_STATEMACHINE.defaultStateID < GXROW_STATEMACHINE.stateById.size() && GXROW_STATEMACHINE.stateById[GXROW_STATEMACHINE.defaultStateID])
 			return GXROW_STATEMACHINE.stateById[GXROW_STATEMACHINE.defaultStateID];
 		i = GXROW_STATEMACHINE.stateMap.find(GXROW_STATEMACHINE.defaultStateID);
 		if (i == GXROW_STATEMACHINE.stateMap.end()) {

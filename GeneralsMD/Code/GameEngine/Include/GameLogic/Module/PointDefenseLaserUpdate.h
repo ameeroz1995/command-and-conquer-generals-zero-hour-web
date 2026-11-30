@@ -88,7 +88,7 @@ public:
 	virtual UpdateSleepTime update();
 
 	Object* scanClosestTarget();
-	Object* gxScan(Bool filtered);	///< web port: scanClosestTarget, with or without the search filters (switch laserFilters)
+	Object* gxScan();	///< web port: scanClosestTarget (laserFilters, permanent since phase 18: the filters run inside the search)
 	void gxFireAtRow();	///< web port (missileRows): fireWhenReady for a missile-row target
 	void fireWhenReady();
 

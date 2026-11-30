@@ -436,7 +436,7 @@ void GX_RectBatch_Begin()
 {
 #ifdef __EMSCRIPTEN__
 	Render2DClass::MergeEnabled = (GLES3_Page_Switches3() & 268435456) != 0;	// Settings switch uiMerge
-	if( s_the2DRender && (GLES3_Page_Switches() & 32768) )
+	if( s_the2DRender )	// (uiBatching, permanent since phase 18)
 	{
 		s_rectBatch = s_the2DRender;
 		Render2DClass::PreRenderHook = flushRectBatch;

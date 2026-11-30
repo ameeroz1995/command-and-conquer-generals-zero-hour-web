@@ -1352,10 +1352,9 @@ private:
 	PartitionData*	m_dirtyModules;
 	Bool						m_updatedSinceLastReset;	///< Used to force a return of OBJECTSHROUD_INVALID before update has been called.
 
-	std::queue<SightingInfo *> m_pendingUndoShroudReveals;	///< Anything can queue up an Undo to happen later. This is a queue, because "later" is a constant
-
-	// web port (switch unlookRing, ninth word bit 24; same game): the same FIFO as a ring of entries held by
-	// value (power-of-two capacity, starts at 2048, doubles when full). Used instead of the queue above when on.
+	// Anything can queue up an Undo to happen later, a FIFO because "later" is a constant. web port (unlookRing,
+	// permanent since phase 18; was ninth word bit 24): a ring of entries held by value (power-of-two capacity,
+	// starts at 2048, doubles when full) instead of std::queue<SightingInfo *>.
 	struct GxUnlook { Coord3D where; Real howFar; PlayerMaskType forWhom; UnsignedInt due; };
 	std::vector<GxUnlook> m_gxUnlookRing;
 	UnsignedInt m_gxUnlookHead = 0, m_gxUnlookCount = 0;

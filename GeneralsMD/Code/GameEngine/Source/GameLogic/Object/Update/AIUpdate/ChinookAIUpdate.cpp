@@ -368,10 +368,8 @@ private:
 		Real										ropeLen;
 		Real										ropeLenMax;
 		UnsignedInt							nextDropTime;
-		std::list<ObjectID>			rappellerIDs;
-		std::vector<ObjectID>		gxRappellerVec;	// web port (rappelVec, ninth word bit 4): the same list as a vector, used when gxVec
-		Bool										gxVec = false;	// rappelVec: picked when the rope is made, kept for its life
-		template <class F> void gxIds(F f) { if (gxVec) f(gxRappellerVec); else f(rappellerIDs); }
+		std::vector<ObjectID>		gxRappellerVec;	// web port (rappelVec, permanent): the rappellers, a vector (saved as the original list)
+		template <class F> void gxIds(F f) { f(gxRappellerVec); }
 	};
 
 	void removeDoneRappellers()
@@ -479,16 +477,13 @@ protected:
 				xfer->xferReal(&info.ropeLen);
 				xfer->xferReal(&info.ropeLenMax);
 				xfer->xferUnsignedInt(&info.nextDropTime);
-				if (info.gxVec)	// web port: rappelVec: saved as the same list
-				{
+				{	// web port: rappelVec: saved as the original list
+					std::list<ObjectID> gxList;
 					if (xfer->getXferMode() != XFER_LOAD)
-						info.rappellerIDs.assign(info.gxRappellerVec.begin(), info.gxRappellerVec.end());
-					xfer->xferSTLObjectIDList(&info.rappellerIDs);
-					info.gxRappellerVec.assign(info.rappellerIDs.begin(), info.rappellerIDs.end());
-					info.rappellerIDs.clear();
+						gxList.assign(info.gxRappellerVec.begin(), info.gxRappellerVec.end());
+					xfer->xferSTLObjectIDList(&gxList);
+					info.gxRappellerVec.assign(gxList.begin(), gxList.end());
 				}
-				else
-				xfer->xferSTLObjectIDList(&info.rappellerIDs);
 				if (xfer->getXferMode() == XFER_LOAD)
 				{
 					info.ropeDrawable = nullptr;	// filled in via loadPostProcess
@@ -570,9 +565,7 @@ public:
 			}
 
 			info.nextDropTime = now + GameLogicRandomValue(d->m_perRopeDelayMin, d->m_perRopeDelayMax) - d->m_perRopeDelayMin;
-			info.rappellerIDs.clear();
 			info.gxRappellerVec.clear();
-			info.gxVec = (GLES3_Page_Switches9() & 16) != 0;	// web port: rappelVec (ninth word bit 4), for this rope's life
 
 			R().ropes.push_back(info);
 		}

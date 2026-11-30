@@ -2349,7 +2349,7 @@ static Bool isInBuildVariations(const ThingTemplate* ttWithVariations, const Thi
 
 // ------------------------------------------------------------------------
 /* Try to recruit a unit from other teams of this player. */
-// web port (hash-map sweep #9, switch recruitIndex, fifth word bit 5, value 32): the candidates are this
+// web port (hash-map sweep #9, recruitIndex, permanent in phase 18): the candidates are this
 // player's objects from the unit store's player column, in object-list order (so ties go the same way),
 // instead of a walk over the whole world. Verify mode runs both and compares the pick.
 static Object *gxTryToRecruitOver(Team *self, Object *first, const std::vector<Object*> *list, const ThingTemplate *tTemplate, const Coord3D *teamHome, Real maxDist)
@@ -2420,18 +2420,11 @@ static Object *gxTryToRecruitOver(Team *self, Object *first, const std::vector<O
 Object *Team::tryToRecruit(const ThingTemplate *tTemplate, const Coord3D *teamHome, Real maxDist)
 {
 	Player *myPlayer = getControllingPlayer();
-	if (!myPlayer || !(GLES3_Page_Switches5() & 32))
+	if (!myPlayer)
 		return gxTryToRecruitOver(this, TheGameLogic->getFirstObject(), nullptr, tTemplate, teamHome, maxDist);
 	static std::vector<Object*> s_cand;
 	TheGxUnitStore.playerObjectsInListOrder(myPlayer->getPlayerIndex(), s_cand);
 	Object *got = gxTryToRecruitOver(this, nullptr, &s_cand, tTemplate, teamHome, maxDist);
-	if (GLES3_Page_Switches() & 2097152)
-	{
-		static Int checked = 0, bad = 0;
-		++checked;
-		if (got != gxTryToRecruitOver(this, TheGameLogic->getFirstObject(), nullptr, tTemplate, teamHome, maxDist)) ++bad;
-		if (bad || checked % 50 == 0) printf("GXVERIFY recruitIndex checked %d, mismatches %d\n", checked, bad);
-	}
 	return got;
 }
 

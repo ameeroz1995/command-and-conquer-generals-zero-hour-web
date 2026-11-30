@@ -2128,17 +2128,11 @@ Int BaseHeightMapRenderObjClass::getStaticDiffuse(Int x, Int y)
 	vertex.v2=1;
 
 	RTS3DScene *pMyScene = (RTS3DScene *)Scene;
-	if (pMyScene && gxSweepOn(GXSW_LIGHT_ITER)) {
-		// web port: an iterator on the stack instead of one allocated per vertex (same lights, same order)
+	if (pMyScene) {
+		// web port (lightIter, permanent in phase 18): an iterator on the stack instead of one allocated
+		// per vertex (same lights, same order)
 		RefRenderObjListIterator it(pMyScene->gxLightList());
 		doTheLight(&vertex, lightRay, &normalAtTexel, &it, 1.0f);
-	} else if (pMyScene) {
-		RefRenderObjListIterator *it = pMyScene->createLightsIterator();
-		doTheLight(&vertex, lightRay, &normalAtTexel, it, 1.0f);
-		if (it) {
-		 pMyScene->destroyLightsIterator(it);
-		 it = nullptr;
-		}
 	} else {
 		doTheLight(&vertex, lightRay, &normalAtTexel, nullptr, 1.0f);
 	}

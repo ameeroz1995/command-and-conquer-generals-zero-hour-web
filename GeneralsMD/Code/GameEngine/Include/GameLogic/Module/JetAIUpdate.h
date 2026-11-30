@@ -159,9 +159,7 @@ private:
 		TAXI_IN_PROGRESS
 	};
 
-	std::list<ObjectID>			m_targetedBy;					///< object(s) currently targeting us, if any
-	GxSmallVec<ObjectID, 4>	m_gxTargetedBy;				///< web port (jetTargeters, ninth word bit 19): the same list inline, same order
-	Bool										m_gxTbVec = false;		///< jetTargeters, read when this AI is made
+	GxSmallVec<ObjectID, 4>	m_gxTargetedBy;				///< object(s) currently targeting us, if any (web port phase 12: inline vector, same order)
 
 	void getProducerLocation();
 	void buildLockonDrawableIfNecessary();

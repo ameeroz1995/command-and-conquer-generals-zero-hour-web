@@ -315,11 +315,10 @@ void ControlBar::updateContextMultiSelect()
 	// sanity
 	DEBUG_ASSERTCRASH( selectedDrawables->empty() == FALSE, ("populateMultiSelect: Drawable list is empty") );
 
-	// #58 (switch multiSelectEarlyOut): each button asks the selected units in turn and stops at the
+	// #58 (multiSelectEarlyOut, permanent): each button asks the selected units in turn and stops at the
 	// first that can use it (or that hides it), instead of asking every unit about every button. The
 	// enabled state is the same (enabled when any unit can); the not-ready / can't-afford tint and
 	// the cooldown clock come from the unit it stopped at rather than from the last unit.
-	if (gxBarSwitch(GX_BAR_MULTISELECT_EARLY_OUT))
 	{
 		for( i = 0; i < MAX_COMMANDS_PER_SET; i++ )
 		{
@@ -360,85 +359,7 @@ void ControlBar::updateContextMultiSelect()
 			}
 		}
 	}
-	else
-	// loop through all the selected drawable IDs
-	for( DrawableListCIt it = selectedDrawables->begin();
-			 it != selectedDrawables->end(); ++it )
-	{
 
-		// get the drawable from the ID
-		draw = *it;
-
-		if (draw->getObject()->isKindOf(KINDOF_IGNORED_IN_GUI)) // ignore these guys
-			continue;
-
-
-		// get the object
-		obj = draw->getObject();
-
-		// sanity
-		if( obj == nullptr )
-			continue;
-
-		// for each of the visible command windows make sure the object can execute the command
-		for( i = 0; i < MAX_COMMANDS_PER_SET; i++ )
-		{
-
-			// get the control window
-			win = m_commandWindows[ i ];
-
-			// our implementation doesn't necessarily make use of the max possible command buttons
-			if (!win) continue;
-
-			// don't consider hidden windows
-			if( win->winIsHidden() == TRUE )
-				continue;
-
-			// get the command
-			command = (const CommandButton *)GadgetButtonGetData(win);
-			if( command == nullptr )
-				continue;
-
-			// can we do the command
-			CommandAvailability availability = getCommandAvailability( command, obj, win );
-
-			win->winClearStatus( WIN_STATUS_NOT_READY );
-			win->winClearStatus( WIN_STATUS_ALWAYS_COLOR );
-
-			// enable/disable the window control
-			switch( availability )
-			{
-				case COMMAND_HIDDEN:
-					win->winHide( TRUE );
-					break;
-				case COMMAND_RESTRICTED:
-					win->winEnable( FALSE );
-					break;
-				case COMMAND_NOT_READY:
-					win->winEnable( FALSE );
-					win->winSetStatus( WIN_STATUS_NOT_READY );
-					break;
-				case COMMAND_CANT_AFFORD:
-					win->winEnable( FALSE );
-					win->winSetStatus( WIN_STATUS_ALWAYS_COLOR );
-					break;
-				default:
-					win->winEnable( TRUE );
-					break;
-			}
-
-			//If button is a CHECK_LIKE, then update it's status now.
-			if( BitIsSet( command->getOptions(), CHECK_LIKE ) )
-			{
-				GadgetCheckLikeButtonSetVisualCheck( win, availability == COMMAND_ACTIVE );
-			}
-
-			if( availability == COMMAND_AVAILABLE || availability == COMMAND_ACTIVE )
-					objectsThatCanDoCommand[ i ]++;
-
-		}
-
-	}
 
 	//
 	// for each command, if any objects can do the command we enable the window, otherwise

@@ -1665,9 +1665,8 @@ void GameClient::crc( Xfer *xfer )
 namespace {
 struct GXDebrisPiece
 {
-	DrawableID id;          // drawable path (rowDraw off)
-	UnsignedInt rowKey;     // row path (rowDraw on), 0 = drawable
-	Matrix3D xf;            // row path: current transform
+	UnsignedInt rowKey;     // its row (rowDraw, permanent since phase 18)
+	Matrix3D xf;            // current transform
 	Coord3D vel;
 	Real yaw, pitch, roll;
 	UnsignedInt age, life, fadeFrames;
@@ -1694,27 +1693,9 @@ void gxClientDebris(const GXClientDebris &d)
 		return;
 
 	const GXDebrisAnim *anim = d.anims && d.animCount > 0 ? &d.anims[GameClientRandomValue(0, d.animCount - 1)] : nullptr;
-	const Bool row = gxRowDrawOn();
-	Drawable *draw = nullptr;
-	if (!row)
-	{
-		draw = TheThingFactory->newDrawable(d.tmpl);
-		if (!draw)
-			return;
-		for (DrawModule **dm = draw->getDrawModules(); *dm; ++dm)
-		{
-			DebrisDrawInterface *di = (*dm)->getDebrisDrawInterface();
-			if (!di)
-				continue;
-			di->setModelName(d.model, d.color, (ShadowType)d.shadowType);
-			if (anim)
-				di->setAnimNames(anim->initial, anim->flying, anim->final, d.fxFinal);
-		}
-	}
 
 	GXDebrisPiece p;
-	p.id = draw ? draw->getID() : INVALID_DRAWABLE_ID;
-	p.rowKey = row ? (GXROW_LANE_DEBRIS | (++s_gxDebrisNextKey & 0x0fffffffu)) : 0;
+	p.rowKey = GXROW_LANE_DEBRIS | (++s_gxDebrisNextKey & 0x0fffffffu);
 	p.vel.zero();
 	p.yaw = p.pitch = p.roll = 0.0f;
 	p.age = 0; p.bounces = 0; p.resting = FALSE; p.faded = FALSE;
@@ -1794,9 +1775,6 @@ void gxClientDebris(const GXClientDebris &d)
 	else
 	{ p.xf.Make_Identity(); p.xf.Rotate_Z(orientation); }
 	p.xf.Set_Translation(Vector3(pos.x, pos.y, pos.z));
-	if (draw)
-		draw->setTransformMatrix(&p.xf);
-	else
 	{
 		GXRowSpawn rs;
 		rs.key = p.rowKey; rs.model = d.model; rs.tmpl = d.tmpl; rs.color = d.color; rs.shadowType = d.shadowType;
@@ -1811,8 +1789,6 @@ void gxClientDebris(const GXClientDebris &d)
 		: d.maxFrames ? (UnsignedInt)GameClientRandomValue(d.minFrames, d.maxFrames)
 		: (UnsignedInt)GameClientRandomValue(LOGICFRAMES_PER_SECOND * 3, LOGICFRAMES_PER_SECOND * 5);
 	p.fadeFrames = d.fadeOut ? (p.life / 2 < (UnsignedInt)LOGICFRAMES_PER_SECOND ? p.life / 2 : (UnsignedInt)LOGICFRAMES_PER_SECOND) : 0;
-	if (d.fadeIn && draw)
-		draw->fadeIn(LOGICFRAMES_PER_SECOND / 3);
 	s_gxDebris.push_back(p);
 }
 
@@ -1829,26 +1805,16 @@ void gxClientDebrisUpdate()
 	for (size_t i = 0; i < s_gxDebris.size(); ++i)
 	{
 		GXDebrisPiece &p = s_gxDebris[i];
-		Drawable *draw = p.rowKey ? nullptr : TheGameClient->findDrawableByID(p.id);
-		if (!p.rowKey && !draw)
-			continue;
 		if (++p.age >= p.life)
 		{
-			if (draw)
-				TheGameClient->destroyDrawable(draw);
-			else
-				gxRowEnd(p.rowKey);
+			gxRowEnd(p.rowKey);
 			continue;
 		}
 		if (p.fadeFrames && !p.faded && p.age + p.fadeFrames >= p.life)
-		{
-			if (draw)
-				draw->fadeOut(p.fadeFrames);
 			p.faded = TRUE;
-		}
-		if (p.rowKey && p.faded && gxRowFadeOn())
+		if (p.faded && gxRowFadeOn())
 			gxRowAlpha(p.rowKey, (Real)(p.life - p.age) / (Real)p.fadeFrames);
-		else if (p.rowKey && p.faded && p.resting)
+		else if (p.faded && p.resting)
 		{	// rowFade off: a resting piece sinks into the ground instead of fading
 			Vector3 t = p.xf.Get_Translation();
 			t.Z -= 0.3f;
@@ -1881,8 +1847,7 @@ void gxClientDebrisUpdate()
 				{
 					p.vel.zero();
 					p.resting = TRUE;
-					if (p.rowKey)
-						gxRowLanded(p.rowKey);
+					gxRowLanded(p.rowKey);
 				}
 			}
 			if (!p.resting)
@@ -1890,10 +1855,7 @@ void gxClientDebrisUpdate()
 				p.xf.Rotate_Z(p.yaw); p.xf.Rotate_Y(p.pitch); p.xf.Rotate_X(p.roll);
 			}
 			p.xf.Set_Translation(Vector3(pos.x, pos.y, pos.z));
-			if (draw)
-				draw->setTransformMatrix(&p.xf);
-			else
-				gxRowMove(p.rowKey, p.xf);
+			gxRowMove(p.rowKey, p.xf);
 		}
 		s_gxDebris[out++] = p;
 	}

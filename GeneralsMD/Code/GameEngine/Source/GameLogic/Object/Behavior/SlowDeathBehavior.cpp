@@ -514,9 +514,9 @@ UpdateSleepTime SlowDeathBehavior::gxApplyStep( UnsignedInt due )
 	return UPDATE_SLEEP_NONE;
 }
 
-// SIMD step (switch kernelSimd, fourth word bit 9; same game): with no LOD time scale (the scale branch
+// SIMD step (kernelSimd, permanent in phase 18; same game): with no LOD time scale (the scale branch
 // cannot fire) the step is integer compares and adds, done 4 rows per instruction, branchless; rows are
-// gathered from and scattered back to the pool. Bit-exact with gxStepRow (verify mode checks it).
+// gathered from and scattered back to the pool. Bit-exact with gxStepRow.
 #ifdef __EMSCRIPTEN__
 #include <wasm_simd128.h>
 extern int GLES3_Page_Switches4();
@@ -572,14 +572,14 @@ void SlowDeathBehavior::gxKernelSimd( UpdateModulePtr *mods, Int begin, Int end,
 #endif
 
 // kernel over [begin, end) (phase 11 job-safe outside verify mode):
-//   reads: the frame, the LOD slow-death scale, the kernelSimd / verify switches, each module's INI data
+//   reads: the frame, the LOD slow-death scale, the verify switch, each module's INI data
 //          (sink rate, LOD effects) and its row;
 //   writes: its own row only (sink/midpoint/destruction frames, accelerated scale, gxDue, gxKernelFrame,
 //          gxSnap in verify mode). s_gxTimeScale (verify mode's record of the scale) is written by this
 //          entry on the game thread, before any chunk runs.
-//   Phase 11 (jobSlowDeath, tenth word bit 20): outside verify mode the steps run as job chunks
-//   (gxKernelRange / gxKernelSimdRange). Verify mode keeps a static copy of the rows and counts
-//   mismatches, so it runs here on the game thread.
+//   Phase 11 (jobSlowDeath, permanent in phase 18, under the jobSystem switch): outside verify mode the
+//   steps run as job chunks (gxKernelRange / gxKernelSimdRange); verify mode runs them here on the game
+//   thread.
 // apply: SlowDeathBehavior::gxApply (registered with the kernel; verify check) and gxApplyStep in the
 //        module's own update, main thread.
 void SlowDeathBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
@@ -589,44 +589,26 @@ void SlowDeathBehavior::gxKernel( UpdateModulePtr *mods, Int begin, Int end )
 	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
 	s_gxTimeScale = timeScale;	// game thread, before the chunks
 #ifdef __EMSCRIPTEN__
-	if (timeScale == 1.0f && (GLES3_Page_Switches4() & 512))	// kernelSimd
+	if (timeScale == 1.0f)	// kernelSimd (permanent): 4 rows per wasm SIMD instruction
 	{
-		static std::vector<GxSlowDeathBehaviorRow> before;
-		if (gxVerify)
-		{
-			before.clear();
-			for (Int k = begin; k < end; ++k) before.push_back(static_cast<SlowDeathBehavior *>(mods[k])->gxRow());
-		}
 		if (!gxVerify)
 		{
-			gxAiRun<UpdateModulePtr, &SlowDeathBehavior::gxKernelSimdRange>(GXAJ_SLOW_DEATH, mods, begin, end);
+			gxAiRunJobs<UpdateModulePtr, &SlowDeathBehavior::gxKernelSimdRange>(mods, begin, end);
 			return;
 		}
 		gxKernelSimd(mods, begin, end, now);
+		for (Int k = begin; k < end; ++k)	// the snapshot the apply check compares with
 		{
-			// the scalar step on the rows as they were must give the same rows and results
-			for (Int k = begin; k < end; ++k)
-			{
-				SlowDeathBehavior *m = static_cast<SlowDeathBehavior *>(mods[k]);
-				GxSlowDeathBehaviorRow r = before[k - begin];
-				const UnsignedInt due = gxStepRow(r, m->getSlowDeathBehaviorModuleData(), now, timeScale);
-				const GxSlowDeathBehaviorRow &v = m->gxRow();
-				gxSlowDeathVerify("slowDeathSimd", due == v.gxDue && r.sinkFrame == v.sinkFrame
-					&& r.midpointFrame == v.midpointFrame && r.destructionFrame == v.destructionFrame);
-			}
-			for (Int k = begin; k < end; ++k)	// the snapshot the apply check compares with
-			{
-				GxSlowDeathBehaviorRow &r = static_cast<SlowDeathBehavior *>(mods[k])->gxRow();
-				r.gxSnap[0] = r.sinkFrame; r.gxSnap[1] = r.midpointFrame; r.gxSnap[2] = r.destructionFrame;
-				memcpy(&r.gxSnap[3], &r.acceleratedTimeScale, 4); r.gxSnap[4] = r.flags;
-			}
+			GxSlowDeathBehaviorRow &r = static_cast<SlowDeathBehavior *>(mods[k])->gxRow();
+			r.gxSnap[0] = r.sinkFrame; r.gxSnap[1] = r.midpointFrame; r.gxSnap[2] = r.destructionFrame;
+			memcpy(&r.gxSnap[3], &r.acceleratedTimeScale, 4); r.gxSnap[4] = r.flags;
 		}
 		return;
 	}
 #endif
 	if (!gxVerify)
 	{
-		gxAiRun<UpdateModulePtr, &SlowDeathBehavior::gxKernelRange>(GXAJ_SLOW_DEATH, mods, begin, end);
+		gxAiRunJobs<UpdateModulePtr, &SlowDeathBehavior::gxKernelRange>(mods, begin, end);
 		return;
 	}
 	for (Int k = begin; k < end; ++k)

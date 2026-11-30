@@ -32,35 +32,23 @@
 #include "Common/ThingTemplate.h"
 #include "GameLogic/Object.h"
 
-// web port (switch iterPool, fifth word bit 29): an emptied iterator puts its clumps on a per-thread
-// free list and inserts take from it before the pool, so a warm game allocates no clump per object found.
-// ponytail: the list keeps its high-water count of clumps for the whole session.
-#ifdef __EMSCRIPTEN__
-extern int GLES3_Page_Switches5();
-static inline bool gxIterPool() { return (GLES3_Page_Switches5() & 536870912) != 0; }
-#else
-static inline bool gxIterPool() { return false; }
-#endif
+// web port (iterPool, permanent since phase 18; was fifth word bit 29): an emptied iterator puts its pool clumps
+// on a per-thread free list and inserts take from it before the pool, so a warm game allocates no clump per object
+// found. ponytail: the list keeps its high-water count of clumps for the whole session.
 static thread_local void *s_gxFreeClumps = nullptr;
 
-// web port (switch searchArena, ninth word bit 25; same game): range-search iterators and their entries
-// are bump-allocated from a per-thread arena (Common/System/GameMemory.cpp) that rewinds when nothing in it
-// is alive; MemoryPool::freeBlock recognises arena blocks, so deleteInstance works on them unchanged.
+// web port (searchArena, permanent since phase 18; was ninth word bit 25): range-search iterators and their
+// entries are bump-allocated from a per-thread arena (Common/System/GameMemory.cpp) that rewinds when nothing in
+// it is alive; MemoryPool::freeBlock recognises arena blocks, so deleteInstance works on them unchanged. A full
+// arena falls back to the free list, then the pool.
 #include <new>
-#ifdef __EMSCRIPTEN__
-extern int GLES3_Page_Switches9();
-static inline bool gxSearchArena() { return (GLES3_Page_Switches9() & 33554432) != 0; }
-#else
-static inline bool gxSearchArena() { return false; }
-#endif
 extern void *gxArenaAlloc(size_t n);
 extern bool gxArenaFree(void *p);
 
 SimpleObjectIterator *SimpleObjectIterator::gxNew()
 {
-	if (gxSearchArena())
-		if (void *p = gxArenaAlloc(sizeof(SimpleObjectIterator)))
-			return ::new (p) SimpleObjectIterator();
+	if (void *p = gxArenaAlloc(sizeof(SimpleObjectIterator)))
+		return ::new (p) SimpleObjectIterator();
 	return newInstance(SimpleObjectIterator);
 }
 
@@ -102,25 +90,14 @@ SimpleObjectIterator::~SimpleObjectIterator()
 }
 
 //=============================================================================
-// web port (heap churn): emptied iterators keep their clumps in a per-thread free list (linked through
-// m_nextClump) instead of giving them back to the pool, so a search allocates only past the high-water
-// mark. Nothing resets the pools mid-run (MemoryPoolFactory::reset has no caller).
-#ifdef __EMSCRIPTEN__
-extern int GLES3_Page_Switches4();
-#else
-static int GLES3_Page_Switches4() { return 0; }
-#endif
-static inline bool gxIterReuse() { return (GLES3_Page_Switches4() & 268435456) != 0; }	// fourth word bit 28
-
 void SimpleObjectIterator::insert(Object *obj, Real numeric)
 {
 	DEBUG_ASSERTCRASH(obj, ("sorry, no nulls allowed here"));
 
 	Clump *clump;
-	void *arenaBlock = gxSearchArena() ? gxArenaAlloc(sizeof(Clump)) : nullptr;	// searchArena
-	if (arenaBlock)
+	if (void *arenaBlock = gxArenaAlloc(sizeof(Clump)))	// searchArena
 		clump = ::new (arenaBlock) Clump();
-	else if (s_gxFreeClumps && (gxIterPool() || gxIterReuse()))	// iterPool (query) and iterReuse (combat) share one free list
+	else if (s_gxFreeClumps)	// iterPool
 	{
 		clump = (Clump *)s_gxFreeClumps;
 		s_gxFreeClumps = clump->m_nextClump;
@@ -164,54 +141,17 @@ void SimpleObjectIterator::reset()
 //=============================================================================
 void SimpleObjectIterator::makeEmpty()
 {
-	if (m_firstClump && gxSearchArena())
-	{
-		// searchArena: arena entries only drop their slice's live count; pool entries go where they went before
-		while (m_firstClump)
-		{
-			Clump *next = m_firstClump->m_nextClump;
-			if (!gxArenaFree(m_firstClump))
-			{
-				if (gxIterPool() || gxIterReuse())
-				{
-					m_firstClump->m_nextClump = static_cast<Clump *>(s_gxFreeClumps);
-					s_gxFreeClumps = m_firstClump;
-				}
-				else
-					deleteInstance(m_firstClump);
-			}
-			m_firstClump = next;
-		}
-		m_curClump = nullptr;
-		m_clumpCount = 0;
-		return;
-	}
-	if (m_firstClump && gxIterPool())
-	{
-		Clump *tail = m_firstClump;
-		while (tail->m_nextClump)
-			tail = tail->m_nextClump;
-		tail->m_nextClump = (Clump *)s_gxFreeClumps;
-		s_gxFreeClumps = m_firstClump;
-		m_firstClump = nullptr;
-		m_clumpCount = 0;
-	}
+	// searchArena: arena entries only drop their slice's live count; iterPool: pool entries go to the free list
 	while (m_firstClump)
 	{
 		Clump *next = m_firstClump->m_nextClump;
-		if (gxIterReuse())
+		if (!gxArenaFree(m_firstClump))
 		{
-			m_firstClump->m_nextClump = static_cast<Clump *>(s_gxFreeClumps);	// to the free list (see insert)
+			m_firstClump->m_nextClump = static_cast<Clump *>(s_gxFreeClumps);
 			s_gxFreeClumps = m_firstClump;
 		}
-		else
-			deleteInstance(m_firstClump);
 		m_firstClump = next;
-		--m_clumpCount;
 	}
-	DEBUG_ASSERTCRASH(m_clumpCount == 0, ("hmm"));
-
-	m_firstClump = nullptr;
 	m_curClump = nullptr;
 	m_clumpCount = 0;
 }

@@ -90,11 +90,6 @@ SpawnBehavior::SpawnBehavior( Thing *thing, const ModuleData* moduleData ) : Upd
 	GXROW_SPAWNBEHAVIOR.active = TRUE;
 
 	GXROW_SPAWNBEHAVIOR.replacementTimes.clear();
-	{	// web port: spawnVec (tenth word bit 0): this unit's spawn lists are kept vectors for its life
-		const bool gxVec = (GLES3_Page_Switches10() & 1) != 0;
-		GXROW_SPAWNBEHAVIOR.replacementTimes.setVec(gxVec);
-		GXROW_SPAWNBEHAVIOR.spawnIDs.setVec(gxVec);
-	}
 	// The initializing of the initial bursters is handled in the first update @todo invent an object::postConstructionProcess() some day
 	GXROW_SPAWNBEHAVIOR.initialBurstCountdown = md->m_initialBurst;
 	GXROW_SPAWNBEHAVIOR.initialBurstTimesInited = FALSE;
@@ -965,8 +960,8 @@ void SpawnBehavior::computeAggregateStates()
 
 	GXROW_SPAWNBEHAVIOR.selfTaskingSpawnCount = 0;
 
-	const Bool gxCache = (GLES3_Page_Switches4() & 64) != 0;	// dataBehaviors
-	if (gxCache && GXROW_SPAWNBEHAVIOR.gxSlaved.size() != GXROW_SPAWNBEHAVIOR.spawnIDs.size())
+	// web port (dataBehaviors, permanent): each spawn's slaved-update interface, kept by spawn ID
+	if (GXROW_SPAWNBEHAVIOR.gxSlaved.size() != GXROW_SPAWNBEHAVIOR.spawnIDs.size())
 		GXROW_SPAWNBEHAVIOR.gxSlaved.resize(GXROW_SPAWNBEHAVIOR.spawnIDs.size(), std::make_pair((ObjectID)INVALID_ID, (SlavedUpdateInterface *)nullptr));
 	size_t gxK = 0;
 	for( objectIDListIterator iter = GXROW_SPAWNBEHAVIOR.spawnIDs.begin(); iter != GXROW_SPAWNBEHAVIOR.spawnIDs.end(); iter++, gxK++)
@@ -978,21 +973,9 @@ void SpawnBehavior::computeAggregateStates()
 			//GXROW_SPAWNBEHAVIOR.selfTaskingSpawnCount += ( currentSpawn->isSelf);
 
 			SlavedUpdateInterface* sdu = nullptr;
-			if (gxCache && GXROW_SPAWNBEHAVIOR.gxSlaved[gxK].first == *iter)
+			if (GXROW_SPAWNBEHAVIOR.gxSlaved[gxK].first == *iter)
 			{
 				sdu = GXROW_SPAWNBEHAVIOR.gxSlaved[gxK].second;
-				if (GLES3_Page_Switches() & 2097152)	// verify mode: the scan must find the same module
-				{
-					SlavedUpdateInterface* real = nullptr;
-					for (BehaviorModule** update = currentSpawn->getBehaviorModules(); *update && !real; ++update)
-						real = (*update)->getSlavedUpdateInterface();
-					extern int gx_verify_mismatch, gx_verify_checked;
-					++gx_verify_checked;
-					static int n = 0;
-					if (real != sdu) ++gx_verify_mismatch;
-					if (real != sdu || (++n % 50000) == 0)
-						printf("GXVERIFY spawn slaved cache: %s, checked %d, mismatches %d\n", real == sdu ? "ok" : "MISMATCH", gx_verify_checked, gx_verify_mismatch);
-				}
 			}
 			else
 			{
@@ -1002,8 +985,7 @@ void SpawnBehavior::computeAggregateStates()
 					if (sdu != nullptr)
 						break;
 				}
-				if (gxCache)
-					GXROW_SPAWNBEHAVIOR.gxSlaved[gxK] = std::make_pair(*iter, sdu);
+				GXROW_SPAWNBEHAVIOR.gxSlaved[gxK] = std::make_pair(*iter, sdu);
 			}
 			if (sdu != nullptr)
 				GXROW_SPAWNBEHAVIOR.selfTaskingSpawnCount += ( sdu->isSelfTasking());
@@ -1240,10 +1222,18 @@ void SpawnBehavior::xfer( Xfer *xfer )
 	// replacement times
 	if( xfer->getXferMode() == XFER_LOAD )
 		GXROW_SPAWNBEHAVIOR.replacementTimes.clear();
-	GXROW_SPAWNBEHAVIOR.replacementTimes.xferAsList( xfer, &Xfer::xferSTLIntList );	// web port: spawnVec (same bytes)
+	{	// web port: spawnVec: saved as the original list (same bytes)
+		std::list<Int> gxL(GXROW_SPAWNBEHAVIOR.replacementTimes.begin(), GXROW_SPAWNBEHAVIOR.replacementTimes.end());
+		xfer->xferSTLIntList( &gxL );
+		GXROW_SPAWNBEHAVIOR.replacementTimes.assign( gxL.begin(), gxL.end() );
+	}
 
 	// spawn ids
-	GXROW_SPAWNBEHAVIOR.spawnIDs.xferAsList( xfer, &Xfer::xferSTLObjectIDList );	// web port: spawnVec (same bytes)
+	{	// web port: spawnVec: saved as the original list (same bytes)
+		std::list<ObjectID> gxL(GXROW_SPAWNBEHAVIOR.spawnIDs.begin(), GXROW_SPAWNBEHAVIOR.spawnIDs.end());
+		xfer->xferSTLObjectIDList( &gxL );
+		GXROW_SPAWNBEHAVIOR.spawnIDs.assign( gxL.begin(), gxL.end() );
+	}
 
 	// active
 	xfer->xferBool( &GXROW_SPAWNBEHAVIOR.active );

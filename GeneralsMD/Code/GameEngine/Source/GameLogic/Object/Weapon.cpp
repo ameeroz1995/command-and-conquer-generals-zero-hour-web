@@ -1349,25 +1349,11 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate(
 void WeaponTemplate::trimOldHistoricDamage() const {
   UnsignedInt expirationDate =
       TheGameLogic->getFrame() - TheGlobalData->m_historicDamageLimit;
-  if (m_gxHistOn) {
-    // histRing: same pops from the front
-    const UnsignedInt mask = (UnsignedInt)m_gxHist.size() - 1;
-    while (m_gxHistCount && m_gxHist[m_gxHistHead].frame <= expirationDate) {
-      m_gxHistHead = (m_gxHistHead + 1) & mask;
-      --m_gxHistCount;
-    }
-    return;
-  }
-  while (!m_historicDamage.empty()) {
-    HistoricWeaponDamageInfo &h = m_historicDamage.front();
-    if (h.frame <= expirationDate) {
-      m_historicDamage.pop_front();
-      continue;
-    } else {
-      // since they are in strict chronological order,
-      // stop as soon as we get to a nonexpired one
-      break;
-    }
+  // histRing (permanent): pops from the front
+  const UnsignedInt mask = (UnsignedInt)m_gxHist.size() - 1;
+  while (m_gxHistCount && m_gxHist[m_gxHistHead].frame <= expirationDate) {
+    m_gxHistHead = (m_gxHistHead + 1) & mask;
+    --m_gxHistCount;
   }
 }
 #else
@@ -1423,8 +1409,6 @@ void WeaponTemplate::processHistoricDamage(const Object *source,
   //
 
   if (m_historicBonusCount > 0 && m_historicBonusWeapon != this) {
-    if (m_historicDamage.empty() && m_gxHistCount == 0)
-      m_gxHistOn = (GLES3_Page_Switches9() & 32768) != 0; // histRing: chosen while nothing is kept
     trimOldHistoricDamage();
 
     Real radSqr = m_historicBonusRadius * m_historicBonusRadius;
@@ -1433,51 +1417,20 @@ void WeaponTemplate::processHistoricDamage(const Object *source,
     UnsignedInt oldestThatWillCount =
         frameNow - m_historicBonusTime; // Anything before this frame is "more
                                         // than two seconds ago" eg
-    if (m_gxHistOn) {
-      // histRing: the same count, clear and add on the ring
-      const UnsignedInt mask = (UnsignedInt)m_gxHist.size() - 1;
-      for (UnsignedInt i = 0; i < m_gxHistCount; ++i) {
-        const GxHist &h = m_gxHist[(m_gxHistHead + i) & mask];
-        if (h.frame >= oldestThatWillCount &&
-            is2DDistSquaredLessThan(*pos, h.location, radSqr))
-          ++count;
-      }
-      if (count >= m_historicBonusCount - 1) {
-        TheWeaponStore->createAndFireTempWeapon(m_historicBonusWeapon, source,
-                                                pos);
-        m_gxHistHead = m_gxHistCount = 0;
-      } else {
-        gxHistPush(frameNow, *pos);
-      }
-      return;
-    }
-    for (HistoricWeaponDamageList::const_iterator it = m_historicDamage.begin();
-         it != m_historicDamage.end(); ++it) {
-      if (it->frame >= oldestThatWillCount &&
-          is2DDistSquaredLessThan(*pos, it->location, radSqr)) {
-        // This one is close enough in time and distance, so count it. This is
-        // tracked by template since it applies across units, so don't try to
-        // clear historicDamage on success in here.
+    // histRing (permanent): the count, clear and add on the ring
+    const UnsignedInt mask = (UnsignedInt)m_gxHist.size() - 1;
+    for (UnsignedInt i = 0; i < m_gxHistCount; ++i) {
+      const GxHist &h = m_gxHist[(m_gxHistHead + i) & mask];
+      if (h.frame >= oldestThatWillCount &&
+          is2DDistSquaredLessThan(*pos, h.location, radSqr))
         ++count;
-      }
     }
-
-    if (count >= m_historicBonusCount -
-                     1) // minus 1 since we include ourselves implicitly
-    {
+    if (count >= m_historicBonusCount - 1) {
       TheWeaponStore->createAndFireTempWeapon(m_historicBonusWeapon, source,
                                               pos);
-
-      /** @todo E3 hack! Clear the list for now to make sure we don't have
-       * multiple firestorms remove this when the branches merge back into one.
-       * What is causing the multiple firestorms, who is to say ... this is a
-       * plug, not a fix! */
-      m_historicDamage.clear();
-
+      m_gxHistHead = m_gxHistCount = 0;
     } else {
-
-      // add AFTER checking for historic stuff
-      m_historicDamage.push_back(HistoricWeaponDamageInfo(frameNow, *pos));
+      gxHistPush(frameNow, *pos);
     }
   }
 }
@@ -1611,28 +1564,7 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID,
     Real radius = max(primaryRadius, secondaryRadius);
     if (radius > 0.0f) {
       GxTimeScope gxT(GXT_SPLASH);	// tickTiming
-      iter = (GLES3_Page_Switches4() & 33554432)	// fourth word bit 25, splashSimd
-                 ? ThePartitionManager->gxSplashSearch(pos, radius, DAMAGE_RANGE_CALC_TYPE)
-                 : nullptr;
-      if (iter && (GLES3_Page_Switches() & 2097152)) {
-        // verify mode: the plain walk must give the same units, distances and order
-        static UnsignedInt checked = 0, bad = 0;
-        SimpleObjectIterator *ref = ThePartitionManager->iterateObjectsInRange(pos, radius, DAMAGE_RANGE_CALC_TYPE);
-        Real da, db;
-        Object *a = iter->firstWithNumeric(&da), *b = ref->firstWithNumeric(&db);
-        Bool same = true;
-        for (; a && b && same; a = iter->nextWithNumeric(&da), b = ref->nextWithNumeric(&db))
-          same = a == b && memcmp(&da, &db, sizeof(Real)) == 0;
-        same = same && !a && !b;
-        ++checked;
-        if (!same) {
-          ++bad;
-          printf("GXVERIFY splash mismatch at frame %u\n", TheGameLogic->getFrame());
-        }
-        if (checked % 500 == 0)
-          printf("GXVERIFY splash searches checked %u, mismatches %u\n", checked, bad);
-        deleteInstance(ref);
-      }
+      iter = ThePartitionManager->gxSplashSearch(pos, radius, DAMAGE_RANGE_CALC_TYPE);	// splashSimd (permanent)
       if (!iter)
         iter = ThePartitionManager->iterateObjectsInRange(pos, radius,
                                                           DAMAGE_RANGE_CALC_TYPE);
@@ -1966,26 +1898,12 @@ WeaponTemplate *WeaponStore::newOverride(WeaponTemplate *weaponTemplate) {
 
 //-------------------------------------------------------------------------------------------------
 void WeaponStore::update() {
-  gxWheelUpdate(); // ddiWheel (keeps its frame count even when empty)
-  for (std::list<WeaponDelayedDamageInfo>::iterator ddi = m_weaponDDI.begin();
-       ddi != m_weaponDDI.end();) {
-    UnsignedInt curFrame = TheGameLogic->getFrame();
-    if (curFrame >= ddi->m_delayDamageFrame) {
-      // we never do projectile-detonation-damage via this code path.
-      const Bool isProjectileDetonation = false;
-      ddi->m_delayedWeapon->dealDamageInternal(
-          ddi->m_delaySourceID, ddi->m_delayIntendedVictimID,
-          &ddi->m_delayDamagePos, ddi->m_bonus, isProjectileDetonation);
-      ddi = m_weaponDDI.erase(ddi);
-    } else {
-      ++ddi;
-    }
-  }
+  gxWheelUpdate(); // ddiWheel (permanent): the delayed damage of this frame, in push order
 }
+
 
 //-------------------------------------------------------------------------------------------------
 void WeaponStore::deleteAllDelayedDamage() {
-  m_weaponDDI.clear();
   for (Int i = 0; i < GX_DDI_WHEEL; ++i)
     m_gxWheel[i].clear();
   m_gxOverflow.clear();
@@ -2121,13 +2039,7 @@ void WeaponStore::setDelayedDamage(const WeaponTemplate *weapon,
   wi.m_delaySourceID = sourceID;
   wi.m_delayIntendedVictimID = victimID;
   wi.m_bonus = bonus;
-  if (m_weaponDDI.empty() && m_gxCount == 0)
-    m_gxWheelOn = (GLES3_Page_Switches9() & 16384) != 0; // ddiWheel: chosen only while nothing is pending
-  if (m_gxWheelOn) {
-    gxWheelPush(wi);
-    return;
-  }
-  m_weaponDDI.push_back(wi);
+  gxWheelPush(wi);	// ddiWheel (permanent)
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2356,17 +2268,13 @@ void Weapon::computeBonus(const Object *source,
       flags |= theirContain->getWeaponBonusPassedToPassengers();
   }
 
-  // Round 5 (fourth word bit 26, damageTable; same game): the bonus chain depends only on the
-  // weapon template (its extra bonus set) and the condition flags, so this frame's answers are kept in
-  // a table keyed by both; target evaluation (estimateWeaponDamage per weapon per candidate) then
-  // reads the table instead of walking the bonus sets again.
   const WeaponTemplate *tmpl = TheGxWeapons.tmpl[m_row];
-  // Phase 13 B (eighth word bit 12, bonusRows; same game): the last answer per weapon row, kept in
+  // Phase 13 B (bonusRows, permanent since phase 18): the last answer per weapon row, kept in
   // row-indexed columns with the frame and the condition flags it was made for. The bonus chain reads
   // only the template (fixed per row), the flags and the global bonus set, so a row whose frame and
   // flags match gets the same bonus without walking the sets. Worker-ready: reads its row, writes
   // only its own row's slot.
-  if (GLES3_Page_Switches8() & 4096) {
+  {
     static std::vector<UnsignedInt> bFrame, bFlags;
     static std::vector<WeaponBonus> bVal;
     static std::vector<const WeaponTemplate *> bTmpl;	// rows are reused: the template is part of the key
@@ -2379,38 +2287,7 @@ void Weapon::computeBonus(const Object *source,
     if (tmpl->getExtraBonus())
       tmpl->getExtraBonus()->appendBonuses(flags, bonus);
     bFrame[r] = now; bFlags[r] = (UnsignedInt)flags; bVal[r] = bonus; bTmpl[r] = tmpl;
-    return;
   }
-  const Bool table = (GLES3_Page_Switches4() & 67108864) != 0;
-  unsigned long long key = 0;
-  if (table) {
-    static std::unordered_map<unsigned long long, WeaponBonus> cache;
-    static UnsignedInt cacheFrame = ~0u;
-    if (cacheFrame != TheGameLogic->getFrame()) {
-      cacheFrame = TheGameLogic->getFrame();
-      cache.clear();
-    }
-    key = ((unsigned long long)(uintptr_t)tmpl << 32) | flags;
-    std::unordered_map<unsigned long long, WeaponBonus>::const_iterator it = cache.find(key);
-    if (it != cache.end()) {
-      bonus = it->second;
-      gxCount(GXC_BONUS_HITS);
-      return;
-    }
-    gxCount(GXC_BONUS_MISSES);
-    if (TheGlobalData->m_weaponBonusSet)
-      TheGlobalData->m_weaponBonusSet->appendBonuses(flags, bonus);
-    if (tmpl->getExtraBonus())
-      tmpl->getExtraBonus()->appendBonuses(flags, bonus);
-    cache[key] = bonus;
-    return;
-  }
-
-  if (TheGlobalData->m_weaponBonusSet)
-    TheGlobalData->m_weaponBonusSet->appendBonuses(flags, bonus);
-  const WeaponBonusSet *extra = tmpl->getExtraBonus();
-  if (extra)
-    extra->appendBonuses(flags, bonus);
 }
 
 //-------------------------------------------------------------------------------------------------

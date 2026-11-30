@@ -4811,12 +4811,10 @@ void Drawable::setDrawableHidden( Bool hidden )
 //-------------------------------------------------------------------------------------------------
 void Drawable::updateDrawableClipStatus( UnsignedInt shotsRemaining, UnsignedInt maxShots, WeaponSlotType slot )
 {
-	// clipSkip (second switch word bit 22): runs every frame for every armed unit and weapon slot, but
+	// clipSkip: runs every frame for every armed unit and weapon slot, but
 	// only models that show their loaded missiles do anything; the draw modules are fixed for the
 	// drawable's life, so which slots they show is asked once. Drawing only.
-	extern int GLES3_Page_Switches2();
-	if (GLES3_Page_Switches2() & 4194304)
-	{
+	{	// clipSkip (permanent since phase 18)
 		if (m_gxClipSlots < 0)
 		{
 			Int slots = 0;

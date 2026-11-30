@@ -54,27 +54,27 @@ double gx_work_ms_1s = 0;           // game CPU work per frame, last second (gle
 static int g_PageSwitches = 7 | 16 | 32 | 64 | 4096 | 8192 | 16384 | 32768 | 65536 | 262144 | 524288 | 1048576 | 4194304 | 16777216 | 33554432;      // bit 0: shroud fold, bit 1: terrain tile culling (Module.gxShroudFold / gxTerrainCull = 0 turns one off), bit 2: 30 fps pacing (setting Steady 30 fps, ?pace=0), bit 3: ground cache (Module.gxGroundCache = 0 turns it off), bit 4: specialised shaders, bit 5: skip unchanged texture re-uploads, bit 6: sounds load in the background (the page's performance switches)
 int GLES3_Page_Switches() { return g_PageSwitches; }
 // Second switch word (the first is full): bit 0 contactTable, bit 1 sleepyKeys, bit 2 openHeap, bit 3 contactArray (game logic, same game).
-static int g_PageSwitches2 = 15 | 16777216 | 32 | 64 | 1048576 | 2097152 | 4194304 | 256 | 512 | 65536 | 131072 | 262144 | 524288 | 128 | 67108864 | 268435456 | 33554432 | 1073741824;
+static int g_PageSwitches2 = 13 | 16777216 | 32 | 64 | 1048576 | 2097152 | 4194304 | 256 | 512 | 65536 | 131072 | 262144 | 524288 | 128 | 67108864 | 268435456 | 33554432 | 1073741824;
 int GLES3_Page_Switches2() { return g_PageSwitches2; }
 // Third switch word (round 3 of the logic agents). Bits by owner: paths 0-3, collide 4-7, ai 8-11,
 // query 12-15, combat 16-19; 20-30 free. Default: the bits whose switches default on.
-static int g_PageSwitches3 = 0 | 1 | 16 | 32 | 256 | 16777216 | 128 | 524288 | 134217728 | 33554432 | 1024 | 2048 | 8192 | 32768;	// collide 4-5, ai 8, particleWorker 24 on
+static int g_PageSwitches3 = 0 | 1 | 16 | 32 | 16777216 | 128 | 524288 | 134217728 | 33554432 | 1024 | 2048 | 8192 | 32768;	// collide 4-5, ai 8, particleWorker 24 on
 int GLES3_Page_Switches3() { return g_PageSwitches3; }
 // Fourth switch word (round 5: units as pure data). Bits by owner: collide 0-5, ai 6-11, query 12-17,
 // paths 18-23, combat 24-29. Default: the bits whose switches default on.
 static int g_PageSwitches7 = (int)0x00000031u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches7() { return g_PageSwitches7; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches8 = (int)0x2618B20Fu;	// merge10: default-on bits of every lane, computed from the Settings defaults
+static int g_PageSwitches8 = (int)0x2600B20Fu;	// merge10: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches8() { return g_PageSwitches8; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches9 = (int)0x077DF0D3u;	// merge10: default-on bits of every lane, computed from the Settings defaults
+static int g_PageSwitches9 = (int)0x0701F0D3u;	// merge10: default-on bits of every lane, computed from the Settings defaults (phase 18: ai bits 18-22 permanent, unused)
 int GLES3_Page_Switches9() { return g_PageSwitches9; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches10 = (int)0x00102019u;	// merge10 defaults + collide laserPool (bit 3)
+static int g_PageSwitches10 = (int)0x00002019u;	// merge10 defaults + collide laserPool (bit 3)
 int GLES3_Page_Switches10() { return g_PageSwitches10; }	// non-web builds: callers use a local stub returning 0
-static int g_PageSwitches4 = (int)0xC206D3C6u;	// merge8: default-on bits of every lane, computed from the Settings defaults
+static int g_PageSwitches4 = (int)0xC206C186u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches4() { return g_PageSwitches4; }
-static int g_PageSwitches5 = (int)0x30FFFFF3u;	// merge8: default-on bits of every lane, computed from the Settings defaults
+static int g_PageSwitches5 = (int)0x301FFF93u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches5() { return g_PageSwitches5; }
-static int g_PageSwitches6 = (int)0x71F0010Fu;	// merge8: default-on bits of every lane, computed from the Settings defaults
+static int g_PageSwitches6 = (int)0x11000100u;	// merge8: default-on bits of every lane, computed from the Settings defaults
 int GLES3_Page_Switches6() { return g_PageSwitches6; }	// non-web builds: callers use a local stub returning 0
 static bool g_Scaled3D = false;     // context without MSAA: the offscreen 3D pass is used
 static bool g_In3DPass = false;     // the offscreen framebuffer is bound
@@ -468,106 +468,62 @@ void GLES3_Begin_Scene() {
         double sc = EM_ASM_DOUBLE({ Module.gxFps = $0; Module.gxWorkMs = $1; Module.gxGCHits = $2; Module.gxGCCaptures = $3; Module.gxGCPlain = $4; Module.gxGCSlides = $5; Module.gxGCWhy = $6; return Module.gxRenderScale || 1; }, fps, gx_work_ms_1s, gx_gc_hits, gx_gc_captures, gx_gc_plain, gx_gc_slides, gx_gc_why);
         g_PageSwitches2 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
-            return (o.contactTable === false ? 0 : 1)   // bit 0: touching-pair table sized for big battles (PartitionManager.cpp)
-                 | (o.sleepyKeys === false ? 0 : 2)   // bit 1: update queue keeps each wake-up time next to its entry (GameLogic.cpp)
-                 | (o.openHeap === false ? 0 : 4)   // bit 2: route search candidates in a heap instead of a sorted list (AIPathfind.cpp)
-                 | (o.contactArray === false ? 0 : 8)   // bit 3: touching pairs kept in flat arrays, nothing allocated per pair (PartitionManager.cpp; same game)
-                 | (o.cellBits === false ? 0 : 32)   // bit 5: route searches read a bitmap of occupied cells (AIPathfind.cpp; same game)
-                 | (o.lazyFields === false ? 0 : 64)   // bit 6: flow fields computed only as far as the units asking (AIPathfind.cpp; same routes)
+            return 0   // second word (bits of switches made permanent in phase 18 are unused)
                  | (o.coarseStart === false ? 0 : 128)   // bit 7: match rule coarseStart, units follow the zone-level route while their full route is queued (AIUpdate.cpp)
                  | (o.lazyScans === true ? 4096 : 0)   // bit 12: routine enemy scans that find nothing wait twice as long (AIUpdate.cpp; match rule)
                  | (o.sharedRoutes === true ? 8192 : 0)   // bit 13: units sent to one point plan to free spots near it, sharing its route (AIUpdate.cpp; match rule)
                  | (o.routeBudget === true ? 16384 : 0)   // bit 14: half the route-search work per frame (AIPathfind.cpp; match rule)
-                 | (o.boneCache === false ? 0 : 1048576)   // bit 20: loaded-missile bones found by index, not by name every frame (W3DModelDraw.cpp; drawing only)
-                 | (o.lightCache === false ? 0 : 2097152)   // bit 21: headlight sub-objects listed once per model (W3DModelDraw.cpp; drawing only)
-                 | (o.clipSkip === false ? 0 : 4194304)   // bit 22: loaded-missile display asked only of models that show it (Drawable.cpp; drawing only)
                  | (o.animStagger === true ? 8388608 : 0)   // bit 23 (off: no measured gain): still, small-on-screen units animate every 2nd drawn frame (animobj.cpp; drawing only)
                  | (o.soundStagger === false ? 0 : 33554432)   // bit 25: playing 3D sounds follow their unit every 3rd frame (MilesAudioManager.cpp; sound only)
                  | (o.particleStagger === false ? 0 : 1073741824)   // bit 30: particle systems step every 2nd frame with double steps (ParticleSys.cpp; drawing only)
-                 | (o.cellReuse === false ? 0 : 256)   // bit 8: a moved unit still on the same map squares is moved to the front of their lists, not refilled (PartitionManager.cpp; same game)
-                 | (o.leanPairs === false ? 0 : 512)   // bit 9: touching-pair offers read no unit data and use a 4x smaller table (PartitionManager.cpp; same game)
                  | (o.collideStagger === true ? 1024 : 0)   // bit 10: ground units check collisions every 2nd frame (PartitionManager.cpp; match rule)
                  | (o.collideStagger3 === true ? 2048 : 0)   // bit 11: ... every 3rd frame (wins over bit 10)
-                 | (o.physReuse === false ? 0 : 67108864)   // bit 26: physics reuses its ground height for the airborne check (PhysicsUpdate.cpp; same game)
                  | (o.physBulk === true ? 134217728 : 0)   // bit 27: the whole physics step of all units in one pass over the unit store (PhysicsUpdate.cpp; match rule)
-                 | (o.searchSlotSkip === false ? 0 : 65536)   // bit 16: range searches skip entries of players the relationship filter rejects (PartitionManager.cpp; same game)
-                 | (o.laserFilters === false ? 0 : 131072)   // bit 17: point-defense lasers filter inside the range search (PointDefenseLaserUpdate.cpp; same game)
-                 | (o.denseCellMask === false ? 0 : 262144)   // bit 18: range searches read each cell's player mask from one dense array (PartitionManager.cpp; same game)
-                 | (o.searchCache === false ? 0 : 524288)   // bit 19: range searches turn far entries away by a cached position (PartitionManager.cpp; same game)
-                 | (o.blockMask === false ? 0 : 16777216)   // bit 24: range searches skip 8x8 blocks of map squares with no wanted player (PartitionManager.cpp; same game)
-                 | (o.pairPlace === false ? 0 : 268435456)   // bit 28: touching pairs clearly apart by their kept places are done without reading the units (PartitionManager.cpp; same game)
                  | (o.pairOffer === true ? 536870912 : 0);   // bit 29: match rule spatialPairs: clearly-apart neighbours are not offered as pairs (PartitionManager.cpp; changes the game)
         });
         g_PageSwitches4 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // add lines like: | (o.someSwitch === false ? 0 : 1)   // bit 0: ... (File.cpp)
                  | (o.weaponReload === true ? 16777216 : 0)   // bit 24: weaponReload, with match rule updatePasses: weapon reloads as a system at the start of the tick (Weapon.cpp)
-                 | (o.splashSimd === false ? 0 : 33554432)   // bit 25: splashSimd (on), splash victims found by a SIMD pass over the unit store, in the cell walk's order (PartitionManager.cpp; same game)
                  | (o.damageTable === true ? 67108864 : 0)   // bit 26: damageTable, per-frame table of weapon bonuses for target evaluation (Weapon.cpp; same game)
                  | (o.splashIlp === true ? 134217728 : 0)   // bit 27: splashIlp, with splashSimd: the splash pass does 8 slots per step as two independent chains (PartitionManager.cpp; same game)
                  | (o.iterReuse === true ? 268435456 : 0)   // bit 28: iterReuse, search result lists reuse their entries instead of allocating one per object (SimpleObjectIterator.cpp; same game)
-                 | (o.dataBehaviors === false ? 0 : 64)   // bit 6: behaviours as data: lookups made per frame by name done once (Behavior/*.cpp; same game)
-                 | (o.kernelSimd === false ? 0 : 512)   // bit 9: the slow-death kernel steps 4 dying units per wasm SIMD instruction (SlowDeathBehavior.cpp; same game)
                  | (o.containKernels === false ? 0 : 256)   // bit 8: containers / rebuild holes step their own countdowns in a kernel ahead of the turns (OpenContain.cpp, RebuildHoleBehavior.cpp; under updatePasses; off = match rule containKernelsOff, the host / replay decide)
                  | (o.kindKernels === false ? 0 : 128)   // bit 7: per-kind kernels under updatePasses; off = match rule kindKernelsOff, the host / replay decide (GameLogic.cpp)
-                 | (o.hotInStore === false ? 0 : 4)   // bit 2: objects' position, status, disabled mask, layer, geometry, angle and transform live in the unit store's columns (GxUnitStore.h, Object.h, Thing.h; same game)
-                 | (o.rowKernels === false ? 0 : 4096)   // bit 12: scan countdowns of EnemyNear/AutoFindHealing/PointDefenseLaser run as one kernel per table (GxComponentTable.h; same game)
+
                  | (o.simdSearch === true ? 8192 : 0)   // bit 13: store-list range searches cull 4 units at a time with wasm SIMD (PartitionManager.cpp; same game; off: 0.2 ms/tick slower on pinned no-draw)
-                 | (o.fogStamps === false ? 0 : 16384)   // bit 14: sight circles from precomputed stamps, 8 cells at a time with wasm SIMD over dense shroud counters (PartitionManager.cpp; same game)   // bit 13: store-list range searches cull 4 units at a time with wasm SIMD (PartitionManager.cpp; same game)
-                 | (o.fogKeep === false ? 0 : 32768)   // bit 15: a unit that moves within the same cells keeps fog statuses decided by the cells alone (PartitionManager.cpp; same game)
-                 | (o.cpopSimd === false ? 0 : 262144)   // bit 18: with cpopSegments, the closest route segment found 8 segments per loop with wasm SIMD (AIPathfind.cpp; same game)
+
                  | (o.tickTiming === true ? 65536 : 0)   // bit 16 (measuring only, off): per-tick logic / system ms, work counters, frame p99 as GXTIME lines (Common/GxTime.h)
                  | (o.physSimd === true ? 1 : 0)   // bit 0: with physBulk, physics integration for all due units in one SIMD pass over the store columns (PhysicsUpdate.cpp; rides on match rule physBulk)
-                 | (o.collideSimd === false ? 0 : 2)   // bit 1: with storePairs, the broad phase's distance cut 4 units per instruction over per-cell blocks (PartitionManager.cpp; same pairs as storePairs)
-                 | (o.simdPairs === false ? 0 : 131072)   // bit 17: with pairOffer, the clearly-apart neighbour test 4 at a time with wasm SIMD (PartitionManager.cpp; same game)
-                 | (o.simdBody === false ? 0 : 1073741824)   // bit 30 (query): with simdSearch, the search body's enemy test and 2D distance 8 at a time with wasm SIMD (same game)
-                 | (o.snapPatch === false ? 0 : -2147483648);   // bit 31 (query): scanManager's per-cell lists patched where units crossed a cell edge, not rebuilt, later in a tick (same game)
+
         });
         g_PageSwitches10 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // tenth word (phase 12 / 11): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
                  | (o.jobContain === true ? 262144 : 0)   // bit 18 (ai, phase 11): container door countdowns as job chunks (OpenContain.cpp; same game)
                  | (o.jobRebuildHole === true ? 524288 : 0)   // bit 19 (ai, phase 11): rebuild-hole wait counters as job chunks (RebuildHoleBehavior.cpp; same game)
-                 | (o.jobSlowDeath === false ? 0 : 1048576)   // bit 20 (ai, on, phase 11): slow-death steps as job chunks (SlowDeathBehavior.cpp; same game)
                  | (o.jobSpawn === true ? 2097152 : 0)   // bit 21 (ai, phase 11): spawn wait counters as job chunks (SpawnBehavior.cpp; same game)
                  | (o.jobMinefield === true ? 4194304 : 0)   // bit 22 (ai, phase 11): minefield upgrade test as job chunks (GenerateMinefieldBehavior.cpp; same game)
                  | (o.jobMoodScan === true ? 8388608 : 0)   // bit 23 (ai, phase 11): batchScan's mood-scan collection as job chunks, contained units on the game thread (AIUpdate.cpp; same game)
                  | (o.fmaDraw === true ? 64 : 0)   // bit 6 (paths, phase 11): fused multiply-add (relaxed SIMD) for drawing-side bone, animation and skinning maths, rs/ build only (gxfmadraw.cpp; drawing only, same game)
-                 | (o.jobReload === true ? 4096 : 0)   // bit 12 (combat, phase 11, off: no gain; with weaponReload): the weapon reload kernel's chunks on the job system (Weapon.cpp; same game)
-                 | (o.jobWeaponStatus === false ? 0 : 8192)
+                 | (o.jobReload === true ? 4096 : 0)
+                 | (o.jobWeaponStatus === true ? 8192 : 0)   // bit 13 (combat, phase 11, OFF: bucket growth on a worker goes through the non-thread-safe memory pool and stalled battle start): the weapon-status skip test on the job system (ObjectWeaponStatusHelper.cpp; same game)   // bit 12 (combat, phase 11, off: no gain; with weaponReload): the weapon reload kernel's chunks on the job system (Weapon.cpp; same game)
                  | (o.splashSnap === true ? 16384 : 0)   // bit 14 (combat, phase 11): match rule splashSnap (rule word 2 bit 11, with snapshot): splash victims found on the one-tick-behind snapshot, in object-ID order (PartitionManager.cpp; changes the game)   // bit 13 (combat, phase 11): the weapon-status pass's skip test on the job system (ObjectWeaponStatusHelper.cpp; same game)
                  | (o.pairJobs === true ? 4 : 0)   // bit 2 (collide): with storePairs + collideSimd, the broad phase's pair kernel chunks run on the job system (PartitionManager.cpp; same pairs, same game)
                  | (o.validateWarm === true ? 32 : 0)   // bit 5 (collide): preloaded model templates validate (bones, barrels, turrets) at map load instead of at their first creation (W3DModelDraw.cpp; same game)
-                 | (o.laserPool === false ? 0 : 8)   // bit 3 (collide): a destroyed beam's line render objects are reused by the next beam of its kind (W3DLaserDraw.cpp; client only, same game)
-                 | (o.physJobs === false ? 0 : 16)   // bit 4 (collide): with physSimd, the physics integration chunks run on the job system (PhysicsUpdate.cpp; same game)
-                 | (o.productionVec === true ? 2 : 0)   // bit 1 (collide): a new producer keeps its finished / cancelled production entries for reuse instead of freeing them (ProductionUpdate.cpp; reset to the fresh state, same game)
-                 | (o.spawnVec === false ? 0 : 1);   // bit 0 (collide): a new spawner's (Stinger site, drones, slaves) spawn and replacement lists are kept vectors (SpawnBehavior.cpp, GxListOrVec.h; same order, same game)
+                 | (o.productionVec === true ? 2 : 0)   // bit 1 (collide): a new producer keeps its finished / cancelled production entries for reuse instead of freeing them (ProductionUpdate.cpp; reset to the fresh state, same game);
         });
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
-                 | (o.routeRing === true ? 64 : 0)   // bit 6 (paths, phase 12 ring #6): route waiting lists read from a head index, "already queued?" from per-unit counts (AIPathfind.cpp; same game)
-                 | (o.pathScratch === true ? 128 : 0)   // bit 7 (paths, phase 12 arena): route-search scratch lists (open heap, refine points, flow-field cells) keep their storage between searches (AIPathfind.cpp; same game)
                  | (o.moveJobs === true ? 256 : 0)   // bit 8 (paths, phase 11): the move pass's route-point, heading and ground kernels as job-core fork/joins (AIUpdate.cpp; same game)
-                 | (o.ddiWheel === false ? 0 : 16384)   // bit 14 (combat, phase 12): delayed weapon damage in a 64-frame timing wheel, same order (Weapon.cpp; exact)
-                 | (o.nameIds === false ? 0 : 65536)   // bit 16 (combat, phase 12): per-unit sound names on deaths / rapid fire kept as strings, not built per call (EjectPilotDie, FiringTracker; exact)
-                 | (o.histRing === false ? 0 : 32768)   // bit 15 (combat, phase 12): historic weapon damage in a ring, not a list (Weapon.cpp; exact)
                  | (o.effectRows === true ? 131072 : 0)   // bit 17 (combat): match rule effectRows (rule word 2 bit 10): damage fields and flares are rows, not objects (GxEffectRows.cpp; changes the game, the host / replay decide)
-                 | (o.destroyVec === false ? 0 : 2)   // bit 1 (collide): the end-of-frame destroy list is a kept vector walked by index, not a linked list (GameLogic.cpp; same order, same game)
                  | (o.healVec === true ? 4 : 0)   // bit 2 (collide): whole-player auto-heal fills one reused vector; airfield / carrier healing lists are vectors for each new airfield (AutoHealBehavior.cpp, ParkingPlaceBehavior.cpp, FlightDeckBehavior.cpp; same order, same game)
                  | (o.clientHulks === true ? 8 : 0)   // bit 3 (collide): match rule clientHulks (rule word 2 bit 2): vehicle husks / wrecks are not game objects; the drawing side shows them (ObjectCreationList.cpp; changes the game, the host / replay decide)
                  | (o.snapshot === true ? 32 : 0)   // bit 5 (collide, off: with storePairs + physBulk it crashed the battle, 2026-11-29): match rule snapshot (rule word 2 bit 3): declared readers see the unit store's geometry one tick behind (GxSnapshot.h; changes the game, the host / replay decide)
-                 | (o.rappelVec === false ? 0 : 16)   // bit 4 (collide): a Chinook rope's rappeller list is a vector for each new rope (ChinookAIUpdate.cpp; same order, same game)
-                 | (o.unlookRing === false ? 0 : 16777216)   // bit 24 (query): the fog's delayed un-look queue is a ring of plain entries, not one pooled object each (PartitionManager.cpp; same game)
-                 | (o.searchArena === false ? 0 : 33554432)   // bit 25 (query): range-search result lists come from a per-thread scratch arena, not the memory pools (SimpleObjectIterator.cpp, GameMemory.cpp; same game)
+
                  | (o.missileRows === true ? 8192 : 0)   // bit 13 (combat): match rule missileRows (rule word 2 bit 9): plain missiles fly as rows, not objects (GxMissileRows.cpp; changes the game, the host / replay decide)
-                 | (o.robjPool === false ? 0 : 4096)   // bit 12 (combat): render objects of destroyed model draws reused per model / scale / color (W3DModelDraw.cpp; client only, same game)
                  | (o.preloadAnims === false ? 0 : 1)   // bit 0 (collide, on): with preloadAssets, the preloaded things' animations (and state transitions) load at game start too (W3DModelDraw.cpp; drawing only, same game)
-                 | (o.crcRing === false ? 0 : 262144)   // bit 18 (ai, on, phase 12 ring #7): replay CRC queue in a reused buffer with a head index (Recorder.cpp; exact)
-                 | (o.jetTargeters === false ? 0 : 524288)   // bit 19 (ai, on, ring #8): a jet's targeted-by list as an inline vector of 4, same order (JetAIUpdate.cpp; exact)
-                 | (o.sellVec === false ? 0 : 1048576)   // bit 20 (ai, on, ring #12): the sell list as a vector, same order (BuildAssistant.cpp; exact)
-                 | (o.groupVec === false ? 0 : 2097152)   // bit 21 (ai, on, ring #11): AI group members as a vector with tombstones, same order (AIGroup.cpp; exact)
-                 | (o.aiInline === false ? 0 : 4194304)   // bit 22 (ai, on, phase 12 item 3): states point at their static condition table instead of a vector copy (StateMachine.cpp; exact)
                  | (o.jobSystem === false ? 0 : 67108864)   // bit 26 (query): job-system workers take kernel chunks on the multithreaded build; off: the game thread runs every chunk (GxJobs.cpp; same game)
                  | (o.jobSelfTest === true ? 134217728 : 0)
                  | (o.snapJobs === true ? 268435456 : 0)   // bit 28 (query): with the job system, the range searches' per-tick cell lists compute every unit's cell box as one kernel (PartitionManager.cpp; same game)
@@ -579,28 +535,18 @@ void GLES3_Begin_Scene() {
                  | (o.laserCells === true ? 32 : 0)   // bit 5 (query): point-defense laser scans skip map cells holding nothing a laser could target (PartitionManager.cpp; same game)
                  | (o.stealthCells === true ? -2147483648 : 0)   // bit 31 (query, main's bit lent): stealth detector scans skip map cells holding nothing stealthed or garrisonable (PartitionManager.cpp; same game)
                  | (o.moduleCost === true ? 16777216 : 0)   // bit 24 (query): with tickTiming, cost per module type and per created object template, printed as GXMOD / GXSPAWN lines (GxTime.h; measuring only)
-                 | (o.powerRows === false ? 0 : 33554432)   // bit 25 (query): the script check "special power ready" reads the power's own module list, not every unit of the player (ScriptConditions.cpp; same game)
-                 | (o.areaRows === false ? 0 : 67108864)   // bit 26 (query): script checks counting a player's units or their value in an area read the area's own list of units inside it (ScriptConditions.cpp; same game)
                  | (o.tmplRowsIncr === true ? 134217728 : 0)   // bit 27 (query): a player's per-type unit index takes each team join / leave instead of being rebuilt (Player.cpp; same game)
                  | (o.liveCountRows === true ? 268435456 : 0)   // bit 28 (query): counts of a player's live units of some types (script check "player lost object type" and others) read the per-type index, not every unit (Player.cpp; same game)
-                 | (o.typeCache === false ? 0 : 536870912)   // bit 29 (query): script count checks keep the unit types a parameter names, resolved once, until an object type list changes (ScriptConditions.cpp; same game)
                  | (o.physKernel === true ? 128 : 0)   // bit 7 (paths): with physSimd (rides on match rule physBulk), the bulk pass also looks up each due unit's ground height at its next position (PhysicsUpdate.cpp; same game as physBulk)
                  | (o.locoKernel === true ? 256 : 0)   // bit 8 (paths): the locomotor's two terrain checks at each served unit's position computed in the movement pass before anyone moves (AIUpdate.cpp, Locomotor.cpp; same game)
-                 | (o.xfSame === true ? 512 : 0)   // bit 9 (paths): a transform change that leaves the matrix, position and angle bit-for-bit the same skips the reactions (Object.cpp; same game)
                  | (o.triggerMask === true ? 1024 : 0)   // bit 10 (paths): a moved unit tests only the trigger areas whose bounds touch its 64-unit cell (PolygonTrigger.cpp, Object.cpp; same game)
                  | (o.xfNoColumns === true ? 2048 : 0)   // bit 11 (paths): with geomColumns, the transform is not copied into the store's plain columns; the direction reads the stored matrix (GxUnitStore.h; same game)
                  | (o.drawSync === true ? 64 : 0)   // bit 6 (paths): an object's transform change reaches its drawable's draw modules on their next use, the next change or before the client update (Drawable.cpp; same game)
                  | (o.priorityNoSort === true ? 262144 : 0)   // bit 18 (ai): findClosestEnemy with attack priorities picks in one pass, no near-to-far sort (AI.cpp; exact)
-                 | (o.filterOrder === false ? 0 : 524288)   // bit 19 (ai, on): guard searches test weapons last (AIGuard.cpp; exact)
-                 | (o.attackTests === false ? 0 : 1048576)   // bit 20 (ai, on): attack machines' per-frame transition tests run the cheap tests first (range before line of sight; AIStates.cpp; exact)
                  | (o.preloadAssets === false ? 0 : 1)   // bit 0 (collide, on): models / textures of the map's objects, the factions' buildable things (KINDOF_PRELOAD), debris and particles load at game start, not at first creation (GameLogic.cpp, GameClient.cpp; drawing only, same game)
-                 | (o.objectRows === false ? 0 : 2)   // bit 1 (collide): a dead object's block and module arrays are kept per template and the next object of that template is constructed in them (Object.cpp; same game)
                  | (o.clientDebris === true ? 4 : 0)   // bit 2 (collide): match rule clientDebris (rule word 2 bit 1): generic debris not created as game objects (ObjectCreationList.cpp; changes the game, the host / replay decide)
-                 | (o.bonusRows === false ? 0 : 4096)   // bit 12 (combat): weapon bonus answer kept per weapon row for the frame (Weapon.cpp computeBonus; same game)
-                 | (o.chooseRows === false ? 0 : 8192)   // bit 13 (combat): weapon choice reads victim anti mask / AI once, no range walk for PREFER_MOST_DAMAGE (WeaponSet.cpp; same game)
                  | (o.fireBoneCache === true ? 16384 : 0)   // bit 14 (combat): fire-bone transform kept per frame per render object and bone (W3DModelDraw.cpp; client only)
-                 | (o.fireFXQueue === false ? 0 : 32768)   // bit 15 (combat): weapon fire FX queued in the logic tick, played at the start of GameClient::update (W3DModelDraw.cpp; client random only, same game)
-                 | (o.lazyStates === false ? 0 : 8)   // bit 3 (collide, on): a new unit's AI states are built the first time it enters each one, not all ~40 at creation (StateMachine.cpp, AIStates.cpp; same game)
+
                  | (o.lazyCaption === true ? 16 : 0);   // bit 4 (collide): a new drawable's construction-percent text is made at its first construction draw, not at creation (Drawable.cpp; drawing only, same game)
         });
         g_PageSwitches7 = EM_ASM_INT({
@@ -608,60 +554,29 @@ void GLES3_Begin_Scene() {
             return 0   // seventh word: bit 0 collide, 1-31 spare
                  | (o.aiScripts === false ? 0 : 1)   // bit 0 (collide): the skirmish / multiplayer AI scripts (Data/Scripts/*.scb, loose files) are loaded at boot (EmscriptenMain.cpp, which reads the same setting at boot; changes the game: off for recordings made before 2c7e213)
                  | (o.splashFlat === true ? 256 : 0)   // bit 8 (combat, straight-line kernels): splash near-slot pass over restrict column pointers with branchless compaction into a sized buffer (PartitionManager.cpp; same game)
-                 | (o.searchKernel === false ? 0 : 16)   // bit 4 (paths): route-search line walk without per-step virtual calls; terrain-only movement checks answered from the footprint bounds (AIPathfind.cpp; same game)
-                 | (o.lineKernel === false ? 0 : 32)   // bit 5 (paths): with searchKernel, the route search's line walk calls its step directly and makes the terrain-only check inline (AIPathfind.cpp; same game)
                  | (o.passKernel === true ? 64 : 0);   // bit 6 (paths): isLinePassable (route following, every moving unit) walks with its step called directly and the crusher test once (AIPathfind.cpp; same game)
         });
         g_PageSwitches6 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // sixth word: ai 0-3, collide 4-7, query 8-11, combat 12-15, paths 16-19, ai 20-23, collide 24-27, ai 28-31
-                 | (o.passPos === true ? 1 : 0)   // bit 0 (ai): update pass removal by stored position (GameLogic.cpp; same game)
-                 | (o.passKeyArray === true ? 2 : 0)   // bit 1 (ai): pass sort keys and kinds by NameKey in arrays (GameLogic.cpp; same game)
-                 | (o.supplyOnce === true ? 4 : 0)   // bit 2 (ai): AI supply search collects the warehouses once (AIPlayer.cpp; same game)
-                 | (o.teamOneWalk === true ? 1048576 : 0)   // bit 20 (ai, second range 20-23): AI team build checks factories in one walk (AIPlayer.cpp; same game)
-                 | (o.lightIter === true ? 2097152 : 0)   // bit 21 (ai, second range): terrain vertex lighting keeps its lights iterator on the stack (BaseHeightMap.cpp; same picture)
-                 | (o.audioNames === true ? 4194304 : 0)   // bit 22 (ai): sound file names built once per event and sound (AudioEventRTS.cpp; same game)
-                 | (o.attackReuse === true ? 8388608 : 0)   // bit 23 (ai): an attack's state machine recycled for the next attack (AIStates.cpp; same game)
                  | (o.deathDeselect === true ? 268435456 : 0)   // bit 28 (ai, range 28-31): match rule bit 31, a dying unit leaves only selections that hold it (GameLogic.cpp)
-                 | (o.scanLean === true ? 536870912 : 0)   // bit 29 (ai): batchScan collects only modules due this tick, mood frame tested first (GameLogic.cpp, AIUpdate.cpp; same game)
-                 | (o.stateNoMap === true ? 1073741824 : 0)   // bit 30 (ai): states with an array slot are not also in the state map (StateMachine.cpp; same game)
                  | (o.mergeBuf === true ? (1 << 31) : 0)   // bit 31 (ai): gxPassMerge sorts and merges through a kept buffer (GameLogic.cpp; same game)
-                 | (o.fastRemove === true ? 8 : 0)   // bit 3 (ai): unit group and radar removal by stored node / back link (AIGroup.cpp, Radar.cpp; same game)
-                 | (o.circleReuse === false ? 0 : 16777216)   // bit 24 (collide): shroud-cover / threat / value affects regenerate one scratch DiscreteCircle per call site instead of a new edge vector per call (PartitionManager.cpp, DiscreteCircle.cpp; same game)
-                 | (o.searchTable === false ? 0 : 256);   // bit 8 (query): the scan manager's per-tick answers in a flat table with reused entries, not a map rebuilt each tick (PartitionManager.cpp; same game)
+
         });
         g_PageSwitches5 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // add lines like: | (o.someSwitch === false ? 0 : 1)   // bit 0: ... (File.cpp)
                  | (o.batchScan === true ? 1 : 0)   // bit 0 (value 1): batchScan, due mood scans of AI units collected per phase and searched in one pass over the unit store (AIUpdate.cpp, PartitionManager.cpp; off until timed)
-                 | (o.attackPrioArray === true ? 2097152 : 0)   // bit 21: attack priority by template ID in an array (ScriptEngine.cpp; same game)
-                 | (o.stateArray === true ? 4194304 : 0)   // bit 22: state machine states by ID in an array (StateMachine.cpp; same game)
-                 | (o.disabledPop === true ? 8388608 : 0)   // bit 23: disabled list removal by stored index (GameLogic.cpp; same game)
                  | (o.heap4 === true ? 1048576 : 0)   // value 1048576: heap4, the update queue as a 4-ary heap (match rule; GameLogic.cpp; off until timed)
-                 | (o.commandSetMap === true ? 4096 : 0)   // bit 12 (combat, #58): command sets found by name in a hash map (ControlBar.cpp; same game)
-                 | (o.multiSelectEarlyOut === true ? 8192 : 0)   // bit 13 (combat, #58): multi-select command bar asks units per button until one can (ControlBarMultiSelect.cpp; client only)
-                 | (o.beaconCount === true ? 16384 : 0)   // bit 14 (combat, #57): beacon button reads a kept count, no walk over every unit (Player.cpp, ControlBar.cpp; client only)
-                 | (o.selectTypeOnePass === true ? 32768 : 0)   // bit 15 (combat, #64): select-all-of-type walks the units once for every type (InGameUI.cpp; client only)
                  | (o.tmplIndex === true ? 16777216 : 0)   // bit 24 (combat, hash-map #1): per-player template counts kept on team join / leave answer countObjectsByThingTemplate (Player.cpp; same game)
                  | (o.assistList === true ? 33554432 : 0)   // bit 25 (combat, hash-map #8): per-player list of assist-capable units in walk order answers weapon assist requests (Weapon.cpp; same game)
                  | (o.buildMoreIndex === true ? 67108864 : 0)   // bit 26 (combat, hash-map #2): per-player objects by template answer canBuildMoreOfType (Player.cpp; same game)
                  | (o.eventIndex === true ? 134217728 : 0)   // bit 27 (combat, hash-map #11): mines and AI objects listed in object-list order answer building sale / capture / rebuild-hole events (GxEventIndex.h; same game)
                  | (o.scanAlign === true ? 8 : 0)   // value 8: scanAlign, routine mood checks on every 4th frame so batchScan batches more (match rule; AIUpdate.cpp; off until timed)
-                 | (o.recruitIndex === false ? 0 : 32)   // bit 5 (value 32): team recruiting looks at the player's objects from the unit store, in object-list order, not the whole world (Team.cpp; same game)
-                 | (o.aiWorldIndex === false ? 0 : 64)   // bit 6 (value 64): AI dozer search over the player's objects from the unit store, rebuild holes by spawner index (AIPlayer.cpp, RebuildHoleBehavior.cpp; same game)
-                 | (o.playerKindCounts === false ? 0 : 128)   // bit 7 (value 128): per-player black-market / drone counts skip the player walks when there are none (GxUnitStore, StealthUpdate.cpp, AIDock.cpp; same game)
-                 | (o.geomColumns === false ? 0 : 16)   // bit 4 (value 16): with hotInStore, geometry and transform also as plain store columns read by the partition fill, collision z test and direction (GxUnitStore.h; same game)
+
                  | (o.failCache === false ? 0 : 524288)   // bit 19: match rule failCache (rule word 2 bit 0), a terrain-only route search that failed is answered again from a list until an obstacle, cell type or zone changes (AIPathfind.cpp)
-                 | (o.nodePool === false ? 0 : 262144)   // bit 18: freed route points and routes reused from a stack before the pool's blobs (GameMemory.cpp; same game)
-                 | (o.pathTail === false ? 0 : 131072)   // bit 17: a route point is linked after the kept tail instead of walking the route to its end (AIPathfind.cpp; same game)
                  | (o.orderQueue === false ? 0 : 65536)   // bit 16: match rule orderQueue, a group order does no route search on its tick; the kinds' routes are searched in the route queue (AIGroup.cpp)
-                 | (o.locoSimd === false ? 0 : 2)   // bit 1 (value 2): match rule locoSimd, locomotor headings by a fixed polynomial atan2, 4 movers per wasm SIMD op (Locomotor.cpp, GxLocoAngle.h)
-                 | (o.scriptNames === false ? 0 : 256)   // bit 8 (query): scripts and script groups found by name through a map, first match kept (ScriptEngine.cpp; same game)
-                 | (o.scriptLookups === false ? 0 : 512)   // bit 9 (query): named units, object type lists, trigger areas and waypoints found by name through maps (ScriptEngine.cpp, TerrainLogic.cpp; same game)
-                 | (o.upgradeKeys === false ? 0 : 1024)   // bit 10 (query): upgrades found by name key through a map, veterancy upgrades cached (Upgrade.cpp; same game)
-                 | (o.powerKeys === false ? 0 : 2048)   // bit 11 (query): special powers found by name or ID through maps (SpecialPower.cpp; same game)
-                 | (o.iterPool === false ? 0 : 536870912)   // bit 29 (query): search result lists reuse their entries instead of allocating one per unit found (SimpleObjectIterator.cpp; same game)
-                 | (o.scienceKeys === false ? 0 : 268435456);   // bit 28 (query): sciences found through a map (Science.cpp; same game)
+                 | (o.locoSimd === false ? 0 : 2);   // bit 1 (value 2): match rule locoSimd, locomotor headings by a fixed polynomial atan2, 4 movers per wasm SIMD op (Locomotor.cpp, GxLocoAngle.h)
         });
         g_PageSwitches3 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
@@ -671,23 +586,18 @@ void GLES3_Begin_Scene() {
                  | (o.uiMerge === false ? 0 : 268435456)   // bit 28: consecutive interface pictures with one texture drawn together (render2d.cpp)
                  | (o.lightDrawableUpdate === false ? 0 : 1024)   // bit 10: off-screen units skip their per-frame visual update on 3 frames of 4 when nothing with a visible end is under way (GameClient.cpp, Drawable.cpp; drawing only)
                  | (o.lightSounds === false ? 0 : 2048)   // bit 11: sounds of off-screen units follow them every 6th call; deaths still stop them at once (MilesAudioManager.cpp; sound only)
-                 | (o.rowDraw === false ? 0 : 8192)   // bit 13: debris and projectile rows drawn from pooled models, no per-piece Drawable (GXRowDraw.cpp; drawing only)
                  | (o.rowFade === true ? 16384 : 0)   // bit 14 (off: see-through pieces are drawn one by one, +2.5 ms in strikes): rows (debris, projectiles) fade out through the see-through pass instead of sinking (GXRowDraw.cpp, W3DScene.cpp; drawing only)
                  | (o.rowAlpha === false ? 0 : 32768)   // bit 15: fading rows stay in the batched unit draw, each with its own opacity (WebGPU only; dx8renderer.cpp, gles3_webgpu.cpp, W3DScene.cpp; drawing only)
                  | (o.lightOffscreen === false ? 0 : 33554432)   // bit 25: units and particle systems off screen do less per-frame visual work (W3DView.cpp, ParticleSys.cpp; drawing only)
                  | (o.sortMaterials === false ? 0 : 67108864)   // bit 26: see-through draws with equal materials merge (sortingrenderer.cpp)
-                 | (o.cpopSegments === false ? 0 : 1)   // bit 0: route-following reads each route's segments from one flat array (AIPathfind.cpp; same game)
                  | (o.moveAfterTick === true ? 2 : 0)   // bit 1: match rule moveAfterTick, every unit's locomotion in one pass at the end of the tick (AIUpdate.cpp)
                  | (o.groupRoute === true ? 4 : 0)   // bit 2: match rule groupRoute, one route search per group order (AIGroup.cpp)
                  | (o.routeQueue === true ? 8 : 0)   // bit 3: match rule routeQueue, no dropped route requests (AIPathfind.cpp)
                  | (o.routeCache === true ? 1048576 : 0)   // bit 20: match rule routeCache, recent routes reused (AIPathfind.cpp)
                  | (o.routeRefine === true ? 2097152 : 0)   // bit 21: match rule routeRefine, detailed search only for the next stretch (AIPathfind.cpp)
                  | (o.flowCover === true ? 4194304 : 0)   // bit 22: match rule flowCover, flow fields for moves over 8 cells (AIPathfind.cpp)
-                 | (o.crushFirst === false ? 0 : 16)   // bit 4: crush tests compare crush levels before the ally lookup (Object.cpp; same game)
-                 | (o.collideList === false ? 0 : 32)   // bit 5: each unit lists its collide modules once instead of asking every module per collision (Object.cpp; same game)
                  | (o.storePairs === true ? 64 : 0)   // bit 6: match rule storePairs, collision broad phase over the unit store's cells (PartitionManager.cpp)
                  | (o.positionInStore ? 128 : 0)   // bit 7: positions live in the unit store (Thing.h / GxUnitStore; same game; fixed per object when it enters the store)
-                 | (o.disabledList === false ? 0 : 256)   // bit 8: end-of-tick disabled check visits a list of disabled objects, not every object (GameLogic.cpp; same game)
                  | (o.updatePasses === true ? 512 : 0)   // bit 9: match rule updatePasses, every-frame update modules run as flat passes per phase (GameLogic.cpp)
                  | (o.scanManager === true ? 4096 : 0)   // bit 12: match rule scanManager, range searches as a manager: per-tick store lists, scan pass, result cache (PartitionManager.cpp)
                  | (o.weaponPass === true ? 65536 : 0)   // bit 16: match rule weaponPass, armed units' weapon status in one end-of-tick pass in object-ID order (ObjectWeaponStatusHelper.cpp)
@@ -707,29 +617,18 @@ void GLES3_Begin_Scene() {
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             var gc = Module.gxGroundCache !== 0 && o.groundCache !== false && !!st && st.antialias === false;
             return (Module.gxShroudFold === 0 || o.shroudFold === false ? 0 : 1) | (Module.gxTerrainCull === 0 || o.terrainCull === false ? 0 : 2)
-                 | (pace ? 4 : 0) | (gc ? 8 : 0) | (o.fastShaders === false ? 0 : 16) | (o.skipSameUploads === false ? 0 : 32)
+                 | (pace ? 4 : 0) | (gc ? 8 : 0)   // bits 4 (fastShaders) and 5 (skipSameUploads): permanent since phase 18, unused
                  | (o.asyncSounds === false ? 0 : 64)
                  // Pan cache (experiment, off unless switched on): bit 7, and in bits 8-11 how many
                  // frames one real ground draw serves while the camera moves (Module.gxPanFrames, 3).
                  | (o.panCache === true ? 128 : 0) | ((Math.max(2, Math.min(8, Module.gxPanFrames | 0 || 3))) << 8)
-                 | (o.unitBatching === false ? 0 : 4096) // bit 12: identical unit parts drawn together (dx8renderer.cpp)
-                 | (o.skipCompare === false ? 0 : 8192) // bit 13: always-changing buffers are sent without comparing (d3d8.h)
-                 | (o.gpuSkinning === false ? 0 : 16384)  // bit 14: skinned meshes animated in the vertex shader (dx8renderer.cpp)
-                 | (o.uiBatching === false ? 0 : 32768)  // bit 15: unit status bars collected into one draw (W3DDisplay.cpp)
-                 | (o.sortBatching === false ? 0 : 65536)  // bit 16: see-through draws with the same state merged (sortingrenderer.cpp)
-                 | (o.uiScanCache === false ? 0 : 262144)  // bit 18: the command bar's object searches answered once per logic frame (Player.cpp)
-                 | (o.freeTextureCopies === false ? 0 : 524288)  // bit 19: texture copies the graphics chip already has are dropped (d3d8.h)
-                 | (o.fastDestroy === false ? 0 : 1048576)  // bit 20: destroyed objects' updates found from the object (GameLogic.cpp)
+
                  | (Module.gxVerify === 1 ? 2097152 : 0)  // bit 21: test only: run old and new code side by side and count differences
                  | (o.asyncShaders === false ? 0 : 4194304)  // bit 22: new shaders compile in the background, the general one draws meanwhile
                  | (o.fastInvSqrt === true ? 8388608 : 0)  // bit 23: fast inverse square root (single player only; changes the simulation slightly)
-                 | (o.reuseLayouts === false ? 0 : 16777216)  // bit 24: one vertex layout per buffer setup, re-pointed when the offset changes
-                 | (o.flowFields === false ? 0 : 33554432) // bit 25: long ground paths from shared flow fields (on; single player only, changes the simulation)
                  | (o.gpuFlowFields === true ? 67108864 : 0)  // bit 26: the flow fields are built on the GPU (exact integer relaxation)
                  | (o.ignoreUnitsInPaths === true ? 134217728 : 0)  // bit 27: path planning ignores other units (single player)
-                 | (o.enemySearchSkip === false ? 0 : 268435456)  // bit 28: enemy searches skip map squares with no possible enemy (PartitionManager.cpp; same game)
-                 | (o.collisionOrder === false ? 0 : 536870912)  // bit 29: collision pairs: the cheap status test before the shape test (same game)
-                 | (o.allyTable === false ? 0 : 1073741824); // bit 30: who-is-an-ally answers from a table (Player.cpp; same game)
+
         });
         g_RenderScale = sc < 0.25 ? 0.25 : sc > 1.0 ? 1.0 : sc;
         {   // GXCAT: draws per frame by kind over the last second (benchmark logs)
@@ -1285,7 +1184,6 @@ bool GLES3_Set_Shroud_Fold(GLuint tex, const float* d3d_matrix) {
     // freed), refuse, so the engine draws the separate shroud pass instead of no shroud.
     if (tex && GLES3_Free_Program_Slots() < 64) tex = 0;
     if (GXW_On()) tex = 0; // not on WebGPU yet: the engine draws the shroud pass
-    if (!(g_PageSwitches & 16)) tex = 0; // specialised shaders switched off: only they can fold
     g_State.shroud_tex = tex;
     if (!tex) return false;
     if (d3d_matrix) memcpy(g_State.shroud_matrix, d3d_matrix, sizeof(g_State.shroud_matrix));
@@ -1417,16 +1315,16 @@ static void GLES3_Layouts_Clear() {
 // switch, one layout per buffer setup is kept and only re-pointed when the offset changes.
 
 bool GLES3_Bind_Layout(GLuint vbo, GLuint ibo, unsigned int fvf, unsigned int stride, unsigned int base) {
-    const bool reuse = (g_PageSwitches & 16777216) != 0;
-    GLES3_LayoutKey k = { vbo, ibo, fvf, stride, reuse ? 0u : base };
+    // (reuseLayouts, permanent since phase 18: one layout per buffer setup, re-pointed when the offset moves)
+    GLES3_LayoutKey k = { vbo, ibo, fvf, stride, 0u };
     static GLES3_LayoutKey last_key = {};
     static GLuint last_vao = 0;
-    if (last_vao && last_vao == g_BoundVAO && k == last_key && (!reuse || g_LayoutBase[last_vao] == base)) return true; // same layout as the last draw
+    if (last_vao && last_vao == g_BoundVAO && k == last_key && g_LayoutBase[last_vao] == base) return true; // same layout as the last draw
     auto it = g_Layouts.find(k);
     if (it != g_Layouts.end()) {
         Bind_VAO(it->second, ibo);
         last_key = k; last_vao = it->second;
-        if (reuse) {
+        {
             unsigned int& b = g_LayoutBase[it->second];
             if (b != base) {	// same buffers, new offset: the caller re-points the attributes
                 b = base;
@@ -1441,7 +1339,7 @@ bool GLES3_Bind_Layout(GLuint vbo, GLuint ibo, unsigned int fvf, unsigned int st
     GLuint vao = 0;
     glGenVertexArrays(1, &vao);
     g_Layouts.emplace(k, vao);
-    if (reuse) g_LayoutBase[vao] = base;
+    g_LayoutBase[vao] = base;
     Bind_VAO(vao, ~0u);
     last_key = k; last_vao = vao;
     GLES3_Bind_Array_Buffer(vbo);
@@ -2147,7 +2045,7 @@ void GLES3_Draw_Triangles_Instanced(unsigned int prim_type,
 static GLES3_FFKey g_SlotKey[GLES3_PROGRAM_SLOTS]; // the setup of each specialised program slot
 const int* gx_multi_counts = nullptr; const int* gx_multi_offsets = nullptr; unsigned int gx_multi_count = 0;
 const float* gx_multi_matrices = nullptr; const float* gx_multi_uv = nullptr; const float* gx_multi_lights = nullptr;
-bool GLES3_Multi_Draw_Available() { return g_MultiDraw && !GXW_On() && (g_PageSwitches & 16); }
+bool GLES3_Multi_Draw_Available() { return g_MultiDraw && !GXW_On(); }	// (fastShaders, permanent)
 EM_JS(void, gx_js_multi_draw, (const int* counts, const int* offsets, int n), {
   var e = GLctx.gxMD || (GLctx.gxMD = GLctx.getExtension('WEBGL_multi_draw'));
   e.multiDrawElementsWEBGL(0x0004, HEAP32, counts >> 2, 0x1403, HEAP32, offsets >> 2, n);
@@ -2705,7 +2603,6 @@ void GLES3_Precompile_Programs() {
 }
 
 unsigned int GLES3_ShaderManager::Program_Slot(const GLES3_PipelineState& state, unsigned int hash) {
-    if (!(g_PageSwitches & 16)) return hash; // performance switch: the general (interpreting) shaders
     const bool ps = (hash & 32) != 0;
     const int stages = ps ? 0 : (int)((hash >> 6) & 7);
     const bool pre = (hash & 8) != 0;

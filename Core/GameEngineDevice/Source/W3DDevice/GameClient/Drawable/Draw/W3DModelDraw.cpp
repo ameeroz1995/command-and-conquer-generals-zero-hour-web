@@ -1909,8 +1909,6 @@ const char *gxDefaultModelName(const ThingTemplate *tmpl)
 RenderObjClass *gxRobjTake(const char *model, Real scale, Int hexColor)
 {
 	if (gxCostOn()) ++s_gxRobjTakes;	// moduleCost (phase 13 D split)
-	if (!(GLES3_Page_Switches9() & 4096))
-		return W3DDisplay::m_assetManager->Create_Render_Obj(model, scale, hexColor);
 	g_gxRobjPoolClear = &gxRobjPoolClear;
 	GxRobjPoolEntry &e = gxRobjPool()[gxRobjKey(model, scale, hexColor)];
 	if (!e.free.empty())
@@ -1958,8 +1956,7 @@ RenderObjClass *gxRobjTake(const char *model, Real scale, Int hexColor)
 void gxRobjGive(RenderObjClass *r, const char *model, Real scale, Int hexColor)
 {
 	if (!r) return;
-	if (GLES3_Page_Switches9() & 4096)
-	{
+	{	// robjPool (permanent since phase 18)
 		auto it = gxRobjPool().find(gxRobjKey(model, scale, hexColor));
 		if (it != gxRobjPool().end() && it->second.poolable && it->second.free.size() < 32 && r->Num_Refs() == 1)
 		{
@@ -2639,19 +2636,10 @@ void W3DModelDraw::doHideShowSubObjs(const std::vector<ModelConditionInfo::HideS
 }
 
 //-------------------------------------------------------------------------------------------------
-// gx: switches boneCache (second word bit 20) and lightCache (bit 21). Client only (what is drawn),
-// never the game. Verify mode looks every cached index up by name again and counts differences.
+// gx: boneCache and lightCache (permanent since phase 18): sub-object indices found by name once per render
+// object. Client only (what is drawn), never the game.
 extern int GLES3_Page_Switches();
 extern int GLES3_Page_Switches2();
-static int gx_bone_verify_checked, gx_bone_verify_mismatch;
-static void gxBoneVerify(Bool same)
-{
-	++gx_bone_verify_checked;
-	if (!same)
-		++gx_bone_verify_mismatch;
-	if (gx_bone_verify_checked % 20000 == 0)
-		printf("GXVERIFY sub-object index cache checked %d, mismatches %d\n", gx_bone_verify_checked, gx_bone_verify_mismatch);
-}
 
 void W3DModelDraw::gxForgetSubObjIndices()
 {
@@ -3145,7 +3133,7 @@ void W3DModelDraw::hideGarrisonFlags(Bool hide)
 /** Hides all subobjects which are headlights.  Used to disable lights on models during the day.*/
 void W3DModelDraw::hideAllHeadlights(Bool hide)
 {
-	if (m_renderObject && (GLES3_Page_Switches2() & 2097152))
+	if (m_renderObject)	// lightCache (permanent since phase 18)
 	{
 		// lightCache: the headlight sub-objects are found once per render object (every model state
 		// change used to scan every sub-object's name), then hidden or shown in the same order.
@@ -3161,40 +3149,11 @@ void W3DModelDraw::hideAllHeadlights(Bool hide)
 			}
 			m_gxLightsRobj = m_renderObject;
 		}
-		else if (GLES3_Page_Switches() & 2097152)
-		{
-			size_t k = 0;
-			Bool same = TRUE;
-			for (Int subObj = 0; subObj < m_renderObject->Get_Num_Sub_Objects(); subObj++)
-			{
-				RenderObjClass* test = m_renderObject->Get_Sub_Object(subObj);
-				if (strstr(test->Get_Name(),"HEADLIGHT"))
-				{
-					if (k >= m_gxLights.size() || m_gxLights[k] != subObj)
-						same = FALSE;
-					++k;
-				}
-				test->Release_Ref();
-			}
-			gxBoneVerify(same && k == m_gxLights.size());
-		}
+
 		for (size_t i = 0; i < m_gxLights.size(); ++i)
 		{
 			RenderObjClass* test = m_renderObject->Get_Sub_Object(m_gxLights[i]);
 			test->Set_Hidden(hide);
-			test->Release_Ref();
-		}
-		return;
-	}
-	if (m_renderObject)
-	{
-		for (Int subObj = 0; subObj < m_renderObject->Get_Num_Sub_Objects(); subObj++)
-		{
-			RenderObjClass* test = m_renderObject->Get_Sub_Object(subObj);
-			if (strstr(test->Get_Name(),"HEADLIGHT"))
-			{
-				test->Set_Hidden(hide);
-			}
 			test->Release_Ref();
 		}
 	}
@@ -4137,11 +4096,11 @@ Bool W3DModelDraw::handleWeaponFireFX(WeaponSlotType wslot, Int specificBarrelTo
 		if (info.m_fxBone && m_renderObject)
 		{
 			const Object *logicObject = getDrawable()->getObject();// This is slow, so store it
-			// Phase 13 (eighth word bit 15, fireFXQueue; same game): FXList uses only the client random
+			// Phase 13 (fireFXQueue, permanent since phase 18): FXList uses only the client random
 			// stream and makes only drawables / particles, so the FX is queued here and played by
 			// GameClient::update after the logic tick, where the bone transform is current anyway.
 			// Recoil / muzzle flash state below still changes now; `handled` is the same either way.
-			if ((GLES3_Page_Switches8() & 32768) && (!m_renderObject->Is_Hidden() || logicObject == nullptr))
+			if (!m_renderObject->Is_Hidden() || logicObject == nullptr)	// fireFXQueue (permanent since phase 18)
 			{
 				GxFireFX q;
 				q.id = getDrawable()->getID(); q.draw = this; q.state = m_curState; q.robj = m_renderObject;
@@ -4150,17 +4109,6 @@ Bool W3DModelDraw::handleWeaponFireFX(WeaponSlotType wslot, Int specificBarrelTo
 				extern void (*g_gxDrainFireFX)(Bool);	// GameClient.cpp: drained at the start of the client update
 				g_gxDrainFireFX = &W3DModelDraw::gxDrainFireFX;
 				gxFireFXQueue().push_back(q);
-			}
-			else
-			if( ! m_renderObject->Is_Hidden() || (logicObject == nullptr) )
-			{
-				// I can ask the drawable's bone position if I am not hidden (if I have no object I have no choice)
-				Matrix3D mtx = gxBoneTransform(m_renderObject, info.m_fxBone);
-				Coord3D pos;
-				pos.x = mtx.Get_X_Translation();
-				pos.y = mtx.Get_Y_Translation();
-				pos.z = mtx.Get_Z_Translation();
-				FXList::doFXPos(fxl, &pos, &mtx, weaponSpeed, victimPos, damageRadius);
 			}
 			else
 			{
@@ -4383,7 +4331,7 @@ void W3DModelDraw::doHideShowProjectileObjects( UnsignedInt showCount, UnsignedI
 	}
 	Int hideCount = maxCount - showCount;
 
-	if (GLES3_Page_Switches2() & 1048576)
+	// boneCache (permanent since phase 18)
 	{
 		// boneCache: this runs every frame for every unit showing its loaded missiles. The bone names
 		// used to be formatted and searched among all sub-objects each time; now their indices are
@@ -4393,7 +4341,7 @@ void W3DModelDraw::doHideShowProjectileObjects( UnsignedInt showCount, UnsignedI
 		GxProjBones& c = m_gxProjBones[slot];
 		const Bool oneName = !m_curState->m_weaponProjectileHideShowName[slot].isEmpty();
 		const Bool rebuild = c.robj != m_renderObject || c.state != m_curState || c.maxCount != maxCount;
-		if (rebuild || (GLES3_Page_Switches() & 2097152))
+		if (rebuild)
 		{
 			std::vector<Int> found;
 			AsciiString name;
@@ -4415,15 +4363,10 @@ void W3DModelDraw::doHideShowProjectileObjects( UnsignedInt showCount, UnsignedI
 				}
 				found.push_back(objIndex);
 			}
-			if (rebuild)
-			{
-				c.idx.swap(found);
-				c.robj = m_renderObject;
-				c.state = m_curState;
-				c.maxCount = maxCount;
-			}
-			else
-				gxBoneVerify(found == c.idx);
+			c.idx.swap(found);
+			c.robj = m_renderObject;
+			c.state = m_curState;
+			c.maxCount = maxCount;
 		}
 		for (size_t k = 0; k < c.idx.size(); ++k)
 		{
@@ -4434,27 +4377,6 @@ void W3DModelDraw::doHideShowProjectileObjects( UnsignedInt showCount, UnsignedI
 			updateSubObjects();
 		return;
 	}
-
-	std::vector<ModelConditionInfo::HideShowSubObjInfo> showHideVector;
-	ModelConditionInfo::HideShowSubObjInfo oneEntry;
-	if (m_curState->m_weaponProjectileHideShowName[slot].isEmpty())
-	{
-		for( UnsignedInt projectileIndex = 0; projectileIndex < maxCount; projectileIndex++ )
-		{
-			oneEntry.subObjName.format("%s%02d", m_curState->m_weaponProjectileLaunchBoneName[slot].str(), (projectileIndex + 1));
-			oneEntry.hide = (projectileIndex < hideCount);
-			showHideVector.push_back( oneEntry );
-		}
-	}
-	else
-	{
-		oneEntry.subObjName = m_curState->m_weaponProjectileHideShowName[slot];
-		oneEntry.hide = (0 < hideCount);
-		showHideVector.push_back( oneEntry );
-	}
-
-	// Rather than duplicate recursive utility stuff, I will build a vector like those used by the main ShowHide setting
-	doHideShowSubObjs(&showHideVector);
 }
 
 //-------------------------------------------------------------------------------------------------

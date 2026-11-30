@@ -25,6 +25,11 @@
 #include <pthread.h>
 #endif
 #include "Common/GxUnitStore.h"	// GLES3_Page_Switches9 (stub on non-web builds)
+#include "GameLogic/ObjectIter.h"	// self-test: a pool object made and freed on a worker
+
+extern thread_local bool g_gxJobThread;	// GameMemory.cpp: job workers never use the pools / DMA
+extern void gxJobsDrainFrees();
+extern unsigned gxJobsOffPoolCount();
 
 static inline double gxNowMs()
 {
@@ -132,7 +137,7 @@ static void workerLoop(int self)
 		++s_stat[self].wakes;
 	}
 }
-static void *workerMain(void *arg) { t_gxJobWorker = true; workerLoop((int)(intptr_t)arg); return nullptr; }
+static void *workerMain(void *arg) { t_gxJobWorker = true; g_gxJobThread = true; workerLoop((int)(intptr_t)arg); return nullptr; }
 #endif
 
 void gxJobsWarm()
@@ -284,8 +289,9 @@ void gxParallelFor(GxJobKernel kernel, void *ctx, int count, int chunk)
 		if ((i & 1023) == 1023 && gxNowMs() - t0 > GX_JOB_STALL_MS)
 		{
 			gxJobStall(kernel, ctx, count, chunk, chunks);
-			break;
+			return;	// a stalled worker may still write its free list: leave it (leak) rather than race it
 		}
+	gxJobsDrainFrees();	// every chunk is done: no worker is inside a kernel, so their queued pool frees are ours now
 }
 
 // ---- self-test (jobSelfTest, measuring only; touches no game state) --------------------------------------
@@ -294,7 +300,10 @@ struct SelfTest
 {
 	GxAlignedColumn<uint32_t> in;
 	GxChunkOut<uint32_t> out;
+	unsigned run = 0;
 };
+/// self-test bucket padding: varies per run and chunk, so buckets grow on workers now and then
+inline int gxSelfTestPad(unsigned run, int c) { return (int)((run * 7u + (unsigned)c * 13u) % 600u); }
 SelfTest s_test;
 
 void selfTestKernel(void *ctx, int b, int e, int c)
@@ -310,6 +319,19 @@ void selfTestKernel(void *ctx, int b, int e, int c)
 	std::vector<uint32_t> &o = t.out.fresh(c);
 	o.push_back(h);
 	o.push_back((uint32_t)b);
+	// stress: grow the bucket (frees a buffer the game thread may have allocated), a local vector, a DMA string and a
+	// pool object, all on whatever thread runs the chunk (job workers must get malloc and never the pools)
+	const int pad = gxSelfTestPad(t.run, c);
+	for (int k = 0; k < pad; ++k)
+		o.push_back(h ^ (uint32_t)k);
+	std::vector<int> tmp((size_t)(16 + pad));
+	tmp.back() = pad;
+	AsciiString name("selfTest");
+	name.concat("x");
+	SimpleObjectIterator *it = newInstance(SimpleObjectIterator);
+	deleteInstance(it);
+	if (tmp.back() != pad || name.getLength() != 9)
+		o.push_back(0xdeadbeefu);	// a corrupted allocation shows up as a mismatch
 }
 
 void emptyKernel(void *, int, int, int) {}
@@ -331,6 +353,13 @@ void gxJobsTick()
 	s_test.in.resize(n);
 	for (int i = 0; i < n; ++i) s_test.in[i] = (uint32_t)(i * 2654435761u) ^ (uint32_t)s_testCalls;
 	s_test.out.prepare(gxJobChunks(n));
+	s_test.run = (unsigned)s_testCalls;
+	if (s_testCalls % 7 == 0)	// buckets with a fresh small buffer from the game thread: a worker's growth frees it
+		for (int c = 0; c < gxJobChunks(n); ++c)
+		{
+			std::vector<uint32_t>().swap(s_test.out[c]);
+			s_test.out[c].reserve(4);
+		}
 	gxParallelFor(selfTestKernel, &s_test, n);
 	uint32_t par = 0;
 	s_test.out.apply([&](uint32_t v) { par = par * 31u + v; });
@@ -342,6 +371,8 @@ void gxJobsTick()
 		for (int i = b; i < e; ++i) { h ^= s_test.in[i]; h *= 16777619u; }
 		ser = ser * 31u + h;
 		ser = ser * 31u + (uint32_t)b;
+		for (int k = 0, pad = gxSelfTestPad(s_test.run, c); k < pad; ++k)
+			ser = ser * 31u + (h ^ (uint32_t)k);
 	}
 	if (par != ser) ++s_testMismatch;
 	++s_testCalls;
@@ -357,6 +388,7 @@ void gxJobsPrint(unsigned long long ticks)
 	k += snprintf(buf + k, sizeof(buf) - k, "; wakes");
 	for (int i = 1; i <= s_workers && i <= GX_JOB_MAX_WORKERS; ++i)
 		k += snprintf(buf + k, sizeof(buf) - k, " %.2f/tick", (double)s_stat[i].wakes / ticks);
+	k += snprintf(buf + k, sizeof(buf) - k, "; off-pool allocations on workers %u", gxJobsOffPoolCount());
 	if (s_testCalls)
 		snprintf(buf + k, sizeof(buf) - k, "; selfTest %llu runs, %llu mismatches, empty dispatch %.4f ms avg, %.3f max",
 			s_testCalls, s_testMismatch, s_dispatchMs / s_testCalls, s_dispatchMax);

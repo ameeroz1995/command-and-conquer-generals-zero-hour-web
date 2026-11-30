@@ -52,9 +52,8 @@
 #include "WW3D2/assetmgr.h"
 #include <unordered_map>
 #include <vector>
-extern int GLES3_Page_Switches10();	// laserPool (gles3_wrapper.cpp)
 
-// Phase 13 D (collide, switch laserPool, tenth word bit 3; client only, same game): a destroyed beam keeps its
+// Phase 13 D (collide, laserPool, permanent since phase 18; client only, same game): a destroyed beam keeps its
 // line render objects (and its texture reference) per module data, and the next beam of that module data takes
 // them instead of making new ones. The constructor's setters run on them again in the same order (texture,
 // shader, width, colour, scroll rate, mapping mode, scene add, hidden), plus Reset_Line() for the scroll state a
@@ -64,7 +63,6 @@ static std::unordered_map<const void *, std::vector<GxLaserSet>> &gxLaserPool()
 {
 	static std::unordered_map<const void *, std::vector<GxLaserSet>> p; return p;
 }
-static inline Bool gxLaserPoolOn() { return (GLES3_Page_Switches10() & 8) != 0; }
 
 
 
@@ -138,7 +136,6 @@ W3DLaserDraw::W3DLaserDraw( Thing *thing, const ModuleData* moduleData ) :
 
 	// laserPool: a kept set of this module data's lines and texture
 	Bool gxReused = FALSE;
-	if (gxLaserPoolOn())
 	{
 		auto it = gxLaserPool().find(data);
 		if (it != gxLaserPool().end() && !it->second.empty())
@@ -258,7 +255,7 @@ W3DLaserDraw::~W3DLaserDraw()
 	const W3DLaserDrawModuleData *data = getW3DLaserDrawModuleData();
 
 	// laserPool: keep the lines and the texture reference for the next beam of this module data
-	if (gxLaserPoolOn() && m_line3D)
+	if (m_line3D)
 	{
 		std::vector<GxLaserSet> &v = gxLaserPool()[data];
 		if (v.size() < 64)

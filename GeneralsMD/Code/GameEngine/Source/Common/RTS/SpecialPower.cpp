@@ -39,7 +39,7 @@
 #include "Common/GxNameMap.h"
 #include <vector>
 
-// web port (switch powerKeys, fifth word bit 11): name / ID -> template, first match in the store's
+// web port (powerKeys, permanent since phase 18; was fifth word bit 11, now unused): name / ID -> template, first match in the store's
 // vector order; rebuilt when s_gxPowerEpoch moved (every write of the vector or of a name/ID)
 static UnsignedInt s_gxPowerEpoch = 1;
 typedef std::vector<SpecialPowerTemplate *> GxPowerVec;
@@ -296,14 +296,6 @@ static void gxPowerMapsFresh(const GxPowerVec &v)
 	s_gxPowerNames.epoch = s_gxPowerEpoch;
 }
 
-static SpecialPowerTemplate *gxWalkPowerName(const GxPowerVec &v, const AsciiString &name)
-{
-	for (size_t i = 0; i < v.size(); ++i)
-		if (v[i]->getName() == name)
-			return v[i];
-	return nullptr;
-}
-
 static SpecialPowerTemplate *gxWalkPowerId(const GxPowerVec &v, UnsignedInt id)
 {
 	for (size_t i = 0; i < v.size(); ++i)
@@ -314,22 +306,9 @@ static SpecialPowerTemplate *gxWalkPowerId(const GxPowerVec &v, UnsignedInt id)
 
 SpecialPowerTemplate* SpecialPowerStore::findSpecialPowerTemplatePrivate( AsciiString name )
 {
-	if (gxNameMapOn(2048))
-	{
-		gxPowerMapsFresh(m_specialPowerTemplates);
-		SpecialPowerTemplate *p = s_gxPowerNames.find(name.str());
-		if (gxNameMapVerify())
-			gxNameCheck("powerName", name.str(), p == gxWalkPowerName(m_specialPowerTemplates, name));
-		return p;
-	}
-
-	// search the template list for matching name
-	for( size_t i = 0; i < m_specialPowerTemplates.size(); ++i )
-		if( m_specialPowerTemplates[ i ]->getName() == name )
-			return m_specialPowerTemplates[ i ];
-
-	return nullptr;  // not found
-
+	gxNameLookup();
+	gxPowerMapsFresh(m_specialPowerTemplates);	// web port (powerKeys, permanent since phase 18)
+	return s_gxPowerNames.find(name.str());
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -337,24 +316,12 @@ SpecialPowerTemplate* SpecialPowerStore::findSpecialPowerTemplatePrivate( AsciiS
 //-------------------------------------------------------------------------------------------------
 const SpecialPowerTemplate *SpecialPowerStore::findSpecialPowerTemplateByID( UnsignedInt id )
 {
-	if (gxNameMapOn(2048))
-	{
-		gxPowerMapsFresh(m_specialPowerTemplates);
-		SpecialPowerTemplate *p = id < s_gxPowerIds.size() ? s_gxPowerIds[id] : nullptr;
-		if (p == nullptr && id >= 65536)
-			p = gxWalkPowerId(m_specialPowerTemplates, id);
-		if (gxNameMapVerify())
-			gxNameCheck("powerId", "(id)", p == gxWalkPowerId(m_specialPowerTemplates, id));
-		return p;
-	}
-
-	// search the template list for matching name
-	for( size_t i = 0; i < m_specialPowerTemplates.size(); ++i )
-		if( m_specialPowerTemplates[ i ]->getID() == id )
-			return m_specialPowerTemplates[ i ];
-
-	return nullptr;  // not found
-
+	gxNameLookup();
+	gxPowerMapsFresh(m_specialPowerTemplates);	// web port (powerKeys, permanent since phase 18)
+	SpecialPowerTemplate *p = id < s_gxPowerIds.size() ? s_gxPowerIds[id] : nullptr;
+	if (p == nullptr && id >= 65536)
+		p = gxWalkPowerId(m_specialPowerTemplates, id);
+	return p;
 }
 
 //-------------------------------------------------------------------------------------------------

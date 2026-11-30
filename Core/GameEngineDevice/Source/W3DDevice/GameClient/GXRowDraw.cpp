@@ -159,11 +159,6 @@ Bool visibleTo(const Coord3D &pos)
 
 } // namespace
 
-Bool gxRowDrawOn()
-{
-	return (GLES3_Page_Switches3() & 8192) != 0;
-}
-
 Bool gxRowFadeOn()
 {
 	extern bool GXW_On();

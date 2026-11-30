@@ -61,11 +61,10 @@
 #include "Common/GxNameMap.h"	// web port: verify helpers (powerRows)
 #include <unordered_map>
 
-/// switch areaRows (eighth word bit 26, phase 13 E): area counts and values from the trigger area's own list
+/// areaRows (phase 13 E; permanent since phase 18, eighth word bit 26 unused): area counts and values from the trigger area's own list
 /// (Object::gxTriggerRows: every object whose trigger flags say it is inside, the same flags isInside reads),
 /// kept to the objects of the player's teams (controlling player of the object's team, as the team walk).
-/// A sum, so order does not matter. Verify (first word bit 21) runs the walk too and compares.
-static inline Bool gxAreaRowsOn() { return (GLES3_Page_Switches8() & 67108864) != 0; }
+/// A sum, so order does not matter.
 template <class TmplOk, class ObjValue>
 static Int gxAreaRows(Player *p, const PolygonTrigger *pTrig, TmplOk tmplOk, ObjValue objValue)
 {
@@ -102,7 +101,7 @@ public:
 	}
 };
 
-/// switch typeCache (eighth word bit 29, phase 13 E): the templates a type parameter names (an object type list
+/// typeCache (phase 13 E; permanent since phase 18, eighth word bit 29 unused): the templates a type parameter names (an object type list
 /// or one template name), resolved as prepForPlayerCounting does, kept per parameter until any object type list
 /// changes (g_gxTypeContentGen, ScriptEngine.cpp). Saves the ObjectTypes copy and the name lookups per call.
 extern UnsignedInt g_gxTypeContentGen;
@@ -116,18 +115,7 @@ struct GxTypeRow
 static std::unordered_map<const Parameter *, GxTypeRow> s_gxTypeRows;
 static const GxTypeRow *gxTypeRow(Parameter *pTypeParm)
 {
-	if (!(GLES3_Page_Switches8() & 536870912))
-		return nullptr;
 	GxTypeRow &r = s_gxTypeRows[pTypeParm];
-	if (r.gen == g_gxTypeContentGen && r.name == pTypeParm->getString() && gxNameMapVerify())
-	{
-		// verify: the kept row is what a fresh resolve gives now
-		GxTypeRow kept = r;
-		r.gen = 0;
-		gxTypeRow(pTypeParm);
-		gxNameCheck("typeCache", r.name.str(), kept.tmpls == r.tmpls && kept.nameIsTmpl == r.nameIsTmpl);
-		return &r;
-	}
 	if (r.gen != g_gxTypeContentGen || r.name != pTypeParm->getString())
 	{
 		r.gen = g_gxTypeContentGen;
@@ -561,40 +549,8 @@ Bool ScriptConditions::evaluatePlayerHasUnitTypeInArea(Condition *pCondition, Pa
 	objectTypesFromParam(pTypeParm, types.m_types);
 
 	Int count = 0;
-	Int gxRows = gxAreaRowsOn() ? gxAreaRows(pPlayer, pTrig, [&](const ThingTemplate *t) { return types.m_types->isInSet(t); },
-		[&](Object *pObj) { return (pObj->isInside(pTrig) && (!(pObj->isEffectivelyDead() || pObj->isKindOf(KINDOF_INERT)) || pObj->isKindOf( KINDOF_CRATE ))) ? 1 : 0; }) : -1;
-	if (gxRows >= 0 && !gxNameMapVerify()) count = gxRows;
-	else {
-	for (it = pPlayer->getPlayerTeams()->begin(); it != pPlayer->getPlayerTeams()->end(); ++it) {
-		for (DLINK_ITERATOR<Team> iter = (*it)->iterate_TeamInstanceList(); !iter.done(); iter.advance()) {
-			Team *team = iter.cur();
-			if (!team) {
-				continue;
-			}
-			for (DLINK_ITERATOR<Object> iter = team->iterate_TeamMemberList(); !iter.done(); iter.advance()) {
-				Object *pObj = iter.cur();
-				if (!pObj) {
-					continue;
-				}
-
-				if (types.m_types->isInSet(pObj->getTemplate())) {
-					if (pObj->isInside(pTrig)) {
-
-						//
-						// dead objects will not be considered, except crates ... they are "dead" cause
-						// they have no body and health, but are a class of object we want to
-						// trigger this stuff
-						//
-						if (!(pObj->isEffectivelyDead() || pObj->isKindOf(KINDOF_INERT)) || pObj->isKindOf( KINDOF_CRATE ) ) {
-							count++;
-						}
-					}
-				}
-			}
-		}
-	}
-	if (gxRows >= 0) gxNameCheck("areaRows", "typeInArea", gxRows == count);
-	}
+	count = gxAreaRows(pPlayer, pTrig, [&](const ThingTemplate *t) { return types.m_types->isInSet(t); },
+		[&](Object *pObj) { return (pObj->isInside(pTrig) && (!(pObj->isEffectivelyDead() || pObj->isKindOf(KINDOF_INERT)) || pObj->isKindOf( KINDOF_CRATE ))) ? 1 : 0; });	// web port (areaRows, permanent since phase 18): the area's own list of units inside
 
 	Bool comparison = false;
 	switch (pComparisonParm->getInt())
@@ -659,33 +615,8 @@ Bool ScriptConditions::evaluatePlayerHasUnitKindInArea(Condition *pCondition, Pa
 
 
 	Int count = 0;
-	Int gxRows = gxAreaRowsOn() ? gxAreaRows(pPlayer, pTrig, [&](const ThingTemplate *t) { return t->isKindOf(kind); },
-		[&](Object *pObj) { return (pObj->isInside(pTrig) && !(pObj->isEffectivelyDead() || pObj->isKindOf(KINDOF_INERT))) ? 1 : 0; }) : -1;
-	if (gxRows >= 0 && !gxNameMapVerify()) count = gxRows;
-	else {
-	for (it = pPlayer->getPlayerTeams()->begin(); it != pPlayer->getPlayerTeams()->end(); ++it) {
-		for (DLINK_ITERATOR<Team> iter = (*it)->iterate_TeamInstanceList(); !iter.done(); iter.advance()) {
-			Team *team = iter.cur();
-			if (!team) {
-				continue;
-			}
-			for (DLINK_ITERATOR<Object> iter = team->iterate_TeamMemberList(); !iter.done(); iter.advance()) {
-				Object *pObj = iter.cur();
-				if (!pObj) {
-					continue;
-				}
-				if (pObj->isKindOf(kind)) {
-					if (pObj->isInside(pTrig)) {
-						if (!(pObj->isEffectivelyDead() || pObj->isKindOf(KINDOF_INERT))) {
-							count++;
-						}
-					}
-				}
-			}
-		}
-	}
-	if (gxRows >= 0) gxNameCheck("areaRows", "kindInArea", gxRows == count);
-	}
+	count = gxAreaRows(pPlayer, pTrig, [&](const ThingTemplate *t) { return t->isKindOf(kind); },
+		[&](Object *pObj) { return (pObj->isInside(pTrig) && !(pObj->isEffectivelyDead() || pObj->isKindOf(KINDOF_INERT))) ? 1 : 0; });	// web port (areaRows, permanent since phase 18): the area's own list of units inside
 
 	Bool comparison = false;
 	switch (pComparisonParm->getInt())
@@ -989,26 +920,6 @@ Bool ScriptConditions::evaluateBuiltByPlayer(Condition *pCondition, Parameter* p
 		if (tr->tmpls.empty())
 			return 0;
 		sumOfObjs = gxTypeRowCount(pPlayer, tr, false);
-	} else {
-	const ThingTemplate* pTemplate = TheThingFactory->findTemplate(pTypeParm->getString());
-	if (!pTemplate) {
-		return false;
-	}
-
-	ObjectTypesTemp types;
-	objectTypesFromParam(pTypeParm, types.m_types);
-
-	std::vector<Int> counts;
-	std::vector<const ThingTemplate *> templates;
-
-	Int numTemplates = types.m_types->prepForPlayerCounting(templates, counts);
-	if (numTemplates > 0) {
-		pPlayer->countObjectsByThingTemplate(numTemplates, &(*templates.begin()), false, &(*counts.begin()));
-	} else {
-		return 0;
-	}
-
-	sumOfObjs = rts::sum(counts);
 	}
 	pCondition->setCustomData(-1); // false.
 	if (sumOfObjs != 0) {
@@ -1910,22 +1821,6 @@ Bool ScriptConditions::evaluatePlayerUnitCondition(Condition *pCondition, Parame
 		if (!tr->tmpls.empty())
 			count = gxTypeRowCount(pPlayer, tr, false);
 	}
-	else
-	{
-	ObjectTypesTemp types;
-	objectTypesFromParam(pUnitTypeParm, types.m_types);
-
-	std::vector<Int> counts;
-	std::vector<const ThingTemplate *> templates;
-
-	Int numObjs = types.m_types->prepForPlayerCounting(templates, counts);
-
-	if (numObjs > 0)
-	{
-		pPlayer->countObjectsByThingTemplate(numObjs, &(*templates.begin()), false, &(*counts.begin()));
-		count = rts::sum(counts);
-	}
-	}
 
 	Bool comparison = false;
 	switch (pComparisonParm->getInt())
@@ -2009,32 +1904,6 @@ Bool ScriptConditions::evaluatePlayerHasComparisonValueExcessPower(Parameter *pP
 //-------------------------------------------------------------------------------------------------
 /** evaluateSkirmishSpecialPowerIsReady - does any unit have this special power ready to use? */
 //-------------------------------------------------------------------------------------------------
-/// powerRows verify: the original walk, answer only (true if ready, else nextFrame lowered)
-static Bool gxPowerReadyWalk(Player *pPlayer, const SpecialPowerTemplate *power, Int &nextFrame)
-{
-	for (Player::PlayerTeamList::const_iterator it = pPlayer->getPlayerTeams()->begin(); it != pPlayer->getPlayerTeams()->end(); ++it) {
-		for (DLINK_ITERATOR<Team> iter = (*it)->iterate_TeamInstanceList(); !iter.done(); iter.advance()) {
-			Team *team = iter.cur();
-			if (!team) continue;
-			for (DLINK_ITERATOR<Object> iter = team->iterate_TeamMemberList(); !iter.done(); iter.advance()) {
-				Object *pObj = iter.cur();
-				if (!pObj) continue;
-				if( pObj->getStatusBits().test( OBJECT_STATUS_UNDER_CONSTRUCTION ) || pObj->isDisabled() )
-					continue;
-				SpecialPowerModuleInterface *mod = pObj->getSpecialPowerModule(power);
-				if (mod)
-				{
-					if (!TheSpecialPowerStore->canUseSpecialPower(pObj, power))
-						continue;
-					if (mod->isReady()) return true;
-					if (mod->getReadyFrame()<nextFrame) nextFrame = mod->getReadyFrame();
-				}
-			}
-		}
-	}
-	return false;
-}
-
 Bool ScriptConditions::evaluateSkirmishSpecialPowerIsReady(Parameter *pSkirmishPlayerParm, Parameter *pPower)
 {
 	if (pPower->getInt() == -1) return false;
@@ -2047,18 +1916,14 @@ Bool ScriptConditions::evaluateSkirmishSpecialPowerIsReady(Parameter *pSkirmishP
 		pPower->friend_setInt(-1); // flag as never true.
 		return false;
 	}
-	Bool found = false;
-	Player::PlayerTeamList::const_iterator it;
 	Player *pPlayer = playerFromParam(pSkirmishPlayerParm);
 	if (pPlayer==nullptr)
 		return false;
 
-	// switch powerRows (eighth word bit 25, phase 13 B/E): the power's own module list instead of every
+	// powerRows (phase 13 B/E; permanent since phase 18, eighth word bit 25 unused): the power's own module list instead of every
 	// member of every team of the player. Same objects (a team member whose team's prototype the player
 	// owns), the first module of that power on each, the same tests; true if any is ready, else the
-	// soonest ready frame, neither of which depends on the order. Verify (first word bit 21) checks
-	// both answers against the walk below.
-	if (GLES3_Page_Switches8() & 33554432)
+	// soonest ready frame, neither of which depends on the order.
 	{
 		Int rowsNext = nextFrame;
 		Bool rowsReady = false;
@@ -2083,46 +1948,9 @@ Bool ScriptConditions::evaluateSkirmishSpecialPowerIsReady(Parameter *pSkirmishP
 				if (mi->getReadyFrame() < rowsNext) rowsNext = mi->getReadyFrame();	// unsigned compare, as the walk
 			}
 		}
-		if (!gxNameMapVerify())
-		{
-			if (!rowsReady) pPower->friend_setInt(rowsNext);
-			return rowsReady;
-		}
-		// verify: the walk below decides; compare its answer
-		Int walkNext = nextFrame;
-		Bool walkReady = gxPowerReadyWalk(pPlayer, power, walkNext);
-		gxNameCheck("powerRows", power->getName().str(), walkReady == rowsReady && (walkReady || walkNext == rowsNext));
-		if (!walkReady) pPower->friend_setInt(walkNext);
-		return walkReady;
+		if (!rowsReady) pPower->friend_setInt(rowsNext);
+		return rowsReady;
 	}
-
-	for (it = pPlayer->getPlayerTeams()->begin(); it != pPlayer->getPlayerTeams()->end(); ++it) {
-		for (DLINK_ITERATOR<Team> iter = (*it)->iterate_TeamInstanceList(); !iter.done(); iter.advance()) {
-			Team *team = iter.cur();
-			if (!team) continue;
-			for (DLINK_ITERATOR<Object> iter = team->iterate_TeamMemberList(); !iter.done(); iter.advance()) {
-				Object *pObj = iter.cur();
-				if (!pObj) continue;
-				if( pObj->getStatusBits().test( OBJECT_STATUS_UNDER_CONSTRUCTION ) || pObj->isDisabled() )
-				{
-					continue; // can't fire if under construction or disabled.
-				}
-				SpecialPowerModuleInterface *mod = pObj->getSpecialPowerModule(power);
-				if (mod)
-				{
-					if (!TheSpecialPowerStore->canUseSpecialPower(pObj, power)) {
-						continue;
-					}
-					found = true;
-					if (mod->isReady()) return true;
-					if (mod->getReadyFrame()<nextFrame) nextFrame = mod->getReadyFrame();
-				}
-
-			}
-		}
-	}
-	pPower->friend_setInt(nextFrame);
-	return false;
 }
 
 
@@ -2328,35 +2156,8 @@ Bool ScriptConditions::evaluateSkirmishValueInArea(Condition *pCondition, Parame
 		if (pCondition->getCustomData()==1) return true;
 	}
 	Int totalCost = 0;
-	Int gxRows = gxAreaRowsOn() ? gxAreaRows(player, pTrig, [&](const ThingTemplate *t) { return !t->isKindOf(KINDOF_INERT); },
-		[&](Object *pObj) { return (pObj->isInside(pTrig) && !pObj->isEffectivelyDead()) ? pObj->getTemplate()->friend_getBuildCost() : 0; }) : -1;
-	if (gxRows >= 0 && !gxNameMapVerify()) totalCost = gxRows;
-	else {
-	for (it = player->getPlayerTeams()->begin(); it != player->getPlayerTeams()->end(); ++it) {
-		for (DLINK_ITERATOR<Team> iter = (*it)->iterate_TeamInstanceList(); !iter.done(); iter.advance()) {
-			Team *team = iter.cur();
-			if (!team) {
-				continue;
-			}
-			for (DLINK_ITERATOR<Object> iter = team->iterate_TeamMemberList(); !iter.done(); iter.advance()) {
-				Object *pObj = iter.cur();
-				if (!pObj) {
-					continue;
-				}
-				if (!pObj->isKindOf(KINDOF_INERT) && pObj->isInside(pTrig)) {
-					if (!pObj->isEffectivelyDead()) {
-						const ThingTemplate *tt = pObj->getTemplate();
-						if (!tt) {
-							continue;
-						}
-						totalCost += tt->friend_getBuildCost();
-					}
-				}
-			}
-		}
-	}
-	if (gxRows >= 0) gxNameCheck("areaRows", "valueInArea", gxRows == totalCost);
-	}
+	totalCost = gxAreaRows(player, pTrig, [&](const ThingTemplate *t) { return !t->isKindOf(KINDOF_INERT); },
+		[&](Object *pObj) { return (pObj->isInside(pTrig) && !pObj->isEffectivelyDead()) ? pObj->getTemplate()->friend_getBuildCost() : 0; });	// web port (areaRows, permanent since phase 18): the area's own list of units inside
 
 	Bool comparison = false;
 	switch (pComparisonParm->getInt())
@@ -2889,21 +2690,6 @@ Bool ScriptConditions::evaluatePlayerLostObjectType(Parameter *pPlayerParm, Para
 		if (tr->tmpls.empty())
 			return FALSE;
 		sumOfObjs = gxTypeRowCount(player, tr, true);
-	} else {
-	ObjectTypesTemp objs;
-	objectTypesFromParam(pTypeParm, objs.m_types);
-
-	std::vector<Int> counts;
-	std::vector<const ThingTemplate *> templates;
-
-	Int numTemplates = objs.m_types->prepForPlayerCounting(templates, counts);
-	if (numTemplates > 0) {
-		player->countObjectsByThingTemplate(numTemplates, &(*templates.begin()), true, &(*counts.begin()));
-	} else {
-		return FALSE;
-	}
-
-	sumOfObjs = rts::sum(counts);
 	}
 	Int currentCount = TheScriptEngine->getObjectCount(player->getPlayerIndex(), pTypeParm->getString());
 

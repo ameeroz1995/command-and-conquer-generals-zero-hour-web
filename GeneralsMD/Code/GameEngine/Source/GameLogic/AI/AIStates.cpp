@@ -1253,69 +1253,10 @@ Squad *AIStateMachine::getGoalSquad()
  * Return true if the machine's owner's current weapon's range
  * cannot reach the goalObject.
  */
-// attackTests (eighth word bit 20, exact): the attack machines' per-frame transition tests in the
-// old order (kept as the reference) and with the cheap tests first. Every test here only reads, so
-// the order decides how soon the answer is known, never the answer (checked in verify mode).
-static Bool gxOutOfWeaponRangeObjectFull( State *thisState, void* userData )
-{
-	Object *obj = thisState->getMachineOwner();
-	Object *victim = thisState->getMachineGoalObject();
-	Weapon *weapon = obj->getCurrentWeapon();
-
-	CRCDEBUG_LOG(("outOfWeaponRangeObject()"));
-	if (victim && weapon)
-	{
-		Bool viewBlocked = false;
-		AIUpdateInterface *ai = obj->getAI();
-		Bool onGround = true;
-		if (ai) {
-			onGround = ai->isDoingGroundMovement();
-		}
-		if( obj->isKindOf(KINDOF_IMMOBILE) ) {
-			onGround = true;
-		}
-		// brutal special case for stinger soldiers, who
-		// generally don't have locomotors, but are still on the ground.
-		if (obj->isKindOf(KINDOF_SPAWNS_ARE_THE_WEAPONS))
-		{
-			onGround = true;
-		}
-		Object *containedBy = obj->getContainedBy();
-		if( containedBy && (containedBy->isKindOf( KINDOF_STRUCTURE ) || !containedBy->isAirborneTarget()) )
-		{
-			//Contained objects on the ground -- garrisoned buildings for example!
-			onGround = true;
-		}
-		// srj sez: at tiny ranges, isAttackViewBlockedByObstacle() can return false positives,
-		// so just skip it for contact weapons
-		if (victim && !weapon->isContactWeapon() && onGround && !victim->isSignificantlyAboveTerrain())
-		{
-			GxNamedScope gxs("~cond.viewBlocked");	// tickTiming (ai): the pathfinder's line-of-sight test
-			viewBlocked = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), victim, *victim->getPosition());
-		}
-		// A weapon with leech range temporarily has unlimited range and is locked onto its target.
-		if (!weapon->hasLeechRange() && viewBlocked)
-		{
-			//CRCDEBUG_LOG(("outOfWeaponRangeObject() - object %d (%s) view is blocked for attacking %d (%s)",
-			//	obj->getID(), obj->getTemplate()->getName().str(),
-			//	victim->getID(), victim->getTemplate()->getName().str()));
-			return true;
-		}
-		Bool gxInRange;
-		{ GxNamedScope gxs("~cond.inRange"); gxInRange = weapon->hasLeechRange() || weapon->isWithinAttackRange(obj, victim); }
-		if (!gxInRange)
-		{
-			//CRCDEBUG_LOG(("outOfWeaponRangeObject() - object %d (%s) is out of range for attacking %d (%s)",
-			//	obj->getID(), obj->getTemplate()->getName().str(),
-			//	victim->getID(), victim->getTemplate()->getName().str()));
-			return true;
-		}
-	}
-
-	return false;
-}
-
-// attackTests: true when the attacker's ground status lets the line-of-sight test run at all
+// web port (attackTests, permanent in phase 18): the attack machines' per-frame transition tests run
+// the cheap tests first. Every test here only reads, so the order decides how soon the answer is
+// known, never the answer.
+// true when the attacker's ground status lets the line-of-sight test run at all
 static Bool gxAttackOnGround( Object *obj )
 {
 	Bool onGround = true;
@@ -1334,34 +1275,16 @@ static Bool gxAttackOnGround( Object *obj )
 	return onGround;
 }
 
-// attackTests: Pathfinder::isAttackViewBlockedByObstacle answers false first for these two, so the
+// Pathfinder::isAttackViewBlockedByObstacle answers false first for these two, so the
 // ground-status and terrain tests in front of it only matter when both hold
 static inline Bool gxAttackNeedsSight( const Object *obj )
 {
 	return TheAI->getAiData()->m_attackUsesLineOfSight && obj->isKindOf(KINDOF_ATTACK_NEEDS_LINE_OF_SIGHT);
 }
 
-#ifdef __EMSCRIPTEN__
-extern int GLES3_Page_Switches();
-extern int gx_verify_mismatch, gx_verify_checked;	// GameLogic.cpp
-static void gxAttackTestsVerify( const char *what, Bool fast, Bool full )
-{
-	if (!(GLES3_Page_Switches() & 2097152)) return;
-	static Int s_checked = 0, s_bad = 0;
-	++gx_verify_checked;
-	if (fast != full) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY attackTests %s mismatch: %d vs %d\n", what, (int)fast, (int)full); }
-	if (++s_checked % 20000 == 0) printf("GXVERIFY attackTests checked %d, mismatches %d\n", s_checked, s_bad);
-}
-#define GX_ATTACKTESTS_VERIFY(what, fast, fullCall) do { if (GLES3_Page_Switches() & 2097152) gxAttackTestsVerify(what, fast, fullCall); } while (0)
-#else
-#define GX_ATTACKTESTS_VERIFY(what, fast, fullCall) do { } while (0)
-#endif
 
 Bool outOfWeaponRangeObject( State *thisState, void* userData )
 {
-	if (!(GLES3_Page_Switches8() & (1 << 20)))
-		return gxOutOfWeaponRangeObjectFull(thisState, userData);
-
 	// out of range when not leeching and either out of weapon range or the view is blocked: the
 	// range test (a distance) goes before the line-of-sight walk, which runs only when in range
 	Object *obj = thisState->getMachineOwner();
@@ -1380,7 +1303,6 @@ Bool outOfWeaponRangeObject( State *thisState, void* userData )
 			out = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), victim, *victim->getPosition());
 		}
 	}
-	GX_ATTACKTESTS_VERIFY("objectRange", out, gxOutOfWeaponRangeObjectFull(thisState, userData));
 	return out;
 }
 
@@ -1389,13 +1311,9 @@ static Bool inWeaponRangeObject(State *thisState, void* userData)
 	return !outOfWeaponRangeObject(thisState, userData);
 }
 
-static Bool gxWantToSquishTargetFull( State *thisState, void* userData );
 Bool wantToSquishTarget( State *thisState, void* userData )
 {
-	if (!(GLES3_Page_Switches8() & (1 << 20)))
-		return gxWantToSquishTargetFull(thisState, userData);
-
-	// attackTests: the rule-wide and player tests (true for few units) before the victim's container,
+	// the rule-wide and player tests (true for few units) before the victim's container,
 	// the turret lookup and the crush test
 	Object *obj = thisState->getMachineOwner();
 	Object *victim = thisState->getMachineGoalObject();
@@ -1404,46 +1322,12 @@ Bool wantToSquishTarget( State *thisState, void* userData )
 		&& !victim->getContainedBy()
 		&& obj->getAI() && obj->getAI()->getWhichTurretForCurWeapon() != TURRET_INVALID
 		&& obj->canCrushOrSquish(victim) && !obj->isKindOf(KINDOF_DONT_AUTO_CRUSH_INFANTRY);
-	GX_ATTACKTESTS_VERIFY("squish", want, gxWantToSquishTargetFull(thisState, userData));
 	return want;
 }
 
-static Bool gxWantToSquishTargetFull( State *thisState, void* userData )
-{
-	Object *obj = thisState->getMachineOwner();
-	Object *victim = thisState->getMachineGoalObject();
-
-	if (obj && victim)
-	{
-		if (victim->getContainedBy()) {
-			return false; // can't crush guys in buildings or vehicles.
-		}
-		if( obj->getAI() && (obj->getAI()->getWhichTurretForCurWeapon() != TURRET_INVALID) )
-		{
-			// I can only decide to crush-attack if I am attacking with a turreted weapon.
-			if (TheAI->getAiData()->m_aiCrushesInfantry) {
-				if (obj && obj->getControllingPlayer() &&
-					obj->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER) {
-					if (obj->canCrushOrSquish(victim)) {
-						if (!obj->isKindOf(KINDOF_DONT_AUTO_CRUSH_INFANTRY)) {
-							return true;
-						}
-					}
-				}
-			}
-		}
-	}
-
-	return false;
-}
-
-static Bool gxOutOfWeaponRangePositionFull( State *thisState, void* userData );
 Bool outOfWeaponRangePosition( State *thisState, void* userData )
 {
-	if (!(GLES3_Page_Switches8() & (1 << 20)))
-		return gxOutOfWeaponRangePositionFull(thisState, userData);
-
-	// attackTests: out when the view is blocked or out of range; the range test first
+	// out when the view is blocked or out of range; the range test first
 	Object *obj = thisState->getMachineOwner();
 	const Coord3D *pos = thisState->getMachineGoalPosition();
 	Weapon *weapon = obj->getCurrentWeapon();
@@ -1455,55 +1339,7 @@ Bool outOfWeaponRangePosition( State *thisState, void* userData )
 		else if (gxAttackNeedsSight(obj) && gxAttackOnGround(obj))
 			out = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), nullptr, *pos);
 	}
-	GX_ATTACKTESTS_VERIFY("positionRange", out, gxOutOfWeaponRangePositionFull(thisState, userData));
 	return out;
-}
-
-static Bool gxOutOfWeaponRangePositionFull( State *thisState, void* userData )
-{
-	Object *obj = thisState->getMachineOwner();
-	const Coord3D *pos = thisState->getMachineGoalPosition();
-	Weapon *weapon = obj->getCurrentWeapon();
-
-	if (weapon && pos)
-	{
-		AIUpdateInterface *ai = obj->getAI();
-		Bool onGround = true;
-		if (ai) {
-			onGround = ai->isDoingGroundMovement();
-		}
-		if( obj->isKindOf(KINDOF_IMMOBILE) ) {
-			onGround = true;
-		}
-		// brutal special case for stinger soldiers, who
-		// generally don't have locomotors, but are still on the ground.
-		if (obj->isKindOf(KINDOF_SPAWNS_ARE_THE_WEAPONS))
-		{
-			onGround = true;
-		}
-		Object *containedBy = obj->getContainedBy();
-		if( containedBy && (containedBy->isKindOf( KINDOF_STRUCTURE ) || !containedBy->isAirborneTarget()) )
-		{
-			//Contained objects on the ground -- garrisoned buildings for example!
-			onGround = true;
-		}
-
-		Bool viewBlocked = false;
-		if (onGround)
-		{
-			viewBlocked = TheAI->pathfinder()->isAttackViewBlockedByObstacle(obj, *obj->getPosition(), nullptr, *pos);
-		}
-		if (viewBlocked)
-		{
-			return true;
-		}
-		if (!weapon->isWithinAttackRange(obj, pos))
-		{
-			return true;
-		}
-	}
-
-	return false;
 }
 
 /**
@@ -5841,11 +5677,11 @@ StateReturnType AIAttackState::onEnter()
 	// create new state machine for attack behavior
 	//CRCDEBUG_LOG(("AIAttackState::onEnter() - constructing state machine for object %d", getMachineOwner()->getID()));
 	{
-		// web port attackReuse (sixth word bit 23): the machine the last attack left, recycled, when it
+		// web port (attackReuse, permanent in phase 18): the machine the last attack left, recycled, when it
 		// was built from the same inputs; else a new one as before
 		const Int gxKey = (GXROW_AIATTACKSTATE.follow ? 1 : 0) | (GXROW_AIATTACKSTATE.isAttackingObject ? 2 : 0) | (GXROW_AIATTACKSTATE.isForceAttacking ? 4 : 0)
 			| (source->isKindOf(KINDOF_IMMOBILE) ? 8 : 0) | (source->isKindOf(KINDOF_PORTABLE_STRUCTURE) && source->isKindOf(KINDOF_CAN_ATTACK) ? 16 : 0);
-		if (GXROW_AIATTACKSTATE.gxKept && GXROW_AIATTACKSTATE.gxKeptKey == gxKey && gxSweepOn(GXSW_ATTACK_REUSE))
+		if (GXROW_AIATTACKSTATE.gxKept && GXROW_AIATTACKSTATE.gxKeptKey == gxKey)
 		{
 			GXROW_AIATTACKSTATE.attackMachine = GXROW_AIATTACKSTATE.gxKept;
 			GXROW_AIATTACKSTATE.gxKept = nullptr;
@@ -6039,9 +5875,9 @@ void AIAttackState::onExit( StateExitType status )
 	// turn it off when we do setCurrentVictim(nullptr).
 	//addSelfAsTargeter(false);
 
-	// destroy the attack machine (attackReuse: recycle it for the next attack instead; the same
+	// destroy the attack machine (web port: recycle it for the next attack instead; the same
 	// exits run now, and it comes back as a new one would be)
-	if (GXROW_AIATTACKSTATE.attackMachine && gxSweepOn(GXSW_ATTACK_REUSE) && !GXROW_AIATTACKSTATE.gxKept)
+	if (GXROW_AIATTACKSTATE.attackMachine && !GXROW_AIATTACKSTATE.gxKept)
 	{
 		GXROW_AIATTACKSTATE.attackMachine->gxRecycle();
 		GXROW_AIATTACKSTATE.gxKept = GXROW_AIATTACKSTATE.attackMachine;

@@ -559,29 +559,15 @@ void GenerateMinefieldBehavior::placeMines()
 
 // The minefield system: one step for one unit's row. Its only per-frame work is testing whether the
 // EMP-mines upgrade has completed; the upgrade is looked up by name once instead of every frame
-// (fourth switch word bit 6, same game: the upgrade list is fixed once the INI is loaded).
+// (dataBehaviors, permanent: the upgrade list is fixed once the INI is loaded).
 static const UpgradeTemplate *gxEmpMinesUpgrade()
 {
-	extern int GLES3_Page_Switches4();
-	if (!(GLES3_Page_Switches4() & 64))
-		return TheUpgradeCenter->findUpgrade( "Upgrade_ChinaEMPMines" );
 	static const UpgradeCenter *s_center = nullptr;
 	static const UpgradeTemplate *s_upgrade = nullptr;
 	if (s_center != TheUpgradeCenter)
 	{
 		s_center = TheUpgradeCenter;
 		s_upgrade = TheUpgradeCenter->findUpgrade( "Upgrade_ChinaEMPMines" );
-	}
-	extern int GLES3_Page_Switches();
-	if (GLES3_Page_Switches() & 2097152)	// verify mode: the cached template is the one the lookup finds
-	{
-		extern int gx_verify_mismatch, gx_verify_checked;
-		++gx_verify_checked;
-		if (s_upgrade != TheUpgradeCenter->findUpgrade( "Upgrade_ChinaEMPMines" ))
-		{
-			++gx_verify_mismatch;
-			printf("GXVERIFY minefield upgrade cache mismatch\n");
-		}
 	}
 	return s_upgrade;
 }

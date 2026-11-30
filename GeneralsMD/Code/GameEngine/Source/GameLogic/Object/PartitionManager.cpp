@@ -1107,19 +1107,6 @@ PartitionManager *ThePartitionManager = nullptr;  ///< the object manager single
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
 
-class PartitionContactListNode : public MemoryPoolObject
-{
-	MEMORY_POOL_GLUE_WITH_USERLOOKUP_CREATE(PartitionContactListNode, "PartitionContactListNode" )
-
-public:
-	PartitionContactListNode*			m_nextHash;	///< next node with same hash value
-	PartitionContactListNode*			m_next;			///< next node
-	PartitionData*								m_obj;			///< one object that is possibly colliding
-	PartitionData*								m_other;		///< the other object (or null for collisions with the terrain)
-	Int														m_hashValue;///< index into hash table
-};
-
-inline PartitionContactListNode::~PartitionContactListNode() { }
 
 //-----------------------------------------------------------------------------
 
@@ -1127,97 +1114,29 @@ class PartitionContactList
 {
 private:
 
-	/*
-		socketcount should be prime (and "not too close to a power of 2) for best results.
-
-		if this one isn't large enough, try this website:
-		http://www.utm.edu/research/primes/lists/small/1000.txt
-
-		So how is this chosen? Eh, pretty much based on experimentation.
-	*/
-	enum { PartitionContactList_SOCKET_COUNT = 5381 };
-
-
-	PartitionContactListNode* m_contactHash[PartitionContactList_SOCKET_COUNT];
-	PartitionContactListNode* m_contactList;
-
-	// Web port (switch contactTable, second switch word bit 0): big battles add tens of thousands
-	// of pairs a frame, so 5381 buckets meant long chains to walk for every pair. This table has
-	// 2^18 buckets (allocated once, emptied through the list). Only the duplicate check uses the
-	// table; the list order, and so the game, is the same.
-	enum { GX_BIG_BITS = 18 };
-	static PartitionContactListNode** s_gxBig;
-	PartitionContactListNode** m_gxHash;	// the big table, or null for m_contactHash
-
-	// Web port (switch contactArray, second switch word bit 3): the pair list rebuilt as flat
-	// arrays. Pairs go into one array in the order they are found; the original list put each new
-	// pair at its head, so it is walked backwards here. Repeats (either order) are turned away by
-	// an open-addressing table of pointer pairs whose slots belong to one frame's generation, so
-	// nothing is allocated, freed or cleared per pair. Same pairs, same order, same reactions.
+	// Web port (contactArray + leanPairs, permanent since phase 18): this frame's touching pairs as one flat
+	// array in the order they are found (the original list put each new pair at its head, so it is walked
+	// backwards). Offers read only the two partition-data pointers; repeats (either order) are turned away by
+	// an open-addressing table of 8-byte keys (0 = empty) whose used slots are listed and emptied at reset.
+	// Pairs with an object-less side (ghosts of fogged dead buildings) are kept and skipped when processed;
+	// that does not change the order of the other pairs. Same pairs, same order, same reactions.
 	struct GxPair { PartitionData* a; PartitionData* b; };
-	struct GxSlot { unsigned long long key; UnsignedInt gen; };
 	static std::vector<GxPair> s_gxPairs;
-	static GxSlot* s_gxSlots;
-	static UnsignedInt s_gxSlotBits, s_gxGen;
-	Bool m_gxArray;
-	Bool m_gxVerify;	///< verify mode: the old list is built too and compared before processing
-	static void gxGrow();
-
-	// Web port (switch leanPairs, second switch word bit 9; needs contactArray): offers read only
-	// the two partition-data pointers. Pairs with an object-less side (ghosts of fogged dead
-	// buildings) are kept and skipped when processed instead of being turned away here; that
-	// does not change the order of the other pairs. Repeats are found in a table of 8-byte keys
-	// (0 = empty) a quarter of the size of the generation table; the used slots are listed and
-	// emptied when the list is reset.
 	static unsigned long long* s_gxKeys;
 	static UnsignedInt s_gxKeyBits;
 	static std::vector<UnsignedInt> s_gxUsed;
-	Bool m_gxLean;
 	static void gxGrowLean();
 
 public:
 
 	PartitionContactList()
 	{
-		memset(m_contactHash, 0, sizeof(m_contactHash));
-		m_contactList = nullptr;
-		m_gxHash = nullptr;
-		m_gxArray = false;
-		m_gxVerify = false;
-		m_gxLean = false;
-#ifdef __EMSCRIPTEN__
-		if (GLES3_Page_Switches2() & 8)
+		s_gxPairs.clear();
+		if (!s_gxKeys)
 		{
-			m_gxArray = true;
-			m_gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
-			s_gxPairs.clear();
-			if (GLES3_Page_Switches2() & 512)
-			{
-				m_gxLean = true;
-				if (!s_gxKeys)
-				{
-					s_gxKeyBits = 17;
-					s_gxKeys = (unsigned long long*)calloc((size_t)1 << s_gxKeyBits, sizeof(unsigned long long));
-				}
-			}
-			if (!s_gxSlots)
-			{
-				s_gxSlotBits = 18;
-				s_gxSlots = (GxSlot*)calloc((size_t)1 << s_gxSlotBits, sizeof(GxSlot));
-			}
-			if (++s_gxGen == 0)	// wrapped: old stamps could match again
-			{
-				memset(s_gxSlots, 0, sizeof(GxSlot) << s_gxSlotBits);
-				s_gxGen = 1;
-			}
+			s_gxKeyBits = 17;
+			s_gxKeys = (unsigned long long*)calloc((size_t)1 << s_gxKeyBits, sizeof(unsigned long long));
 		}
-		else if (GLES3_Page_Switches2() & 1)
-		{
-			if (!s_gxBig)
-				s_gxBig = (PartitionContactListNode**)calloc((size_t)1 << GX_BIG_BITS, sizeof(PartitionContactListNode*));
-			m_gxHash = s_gxBig;
-		}
-#endif
 	}
 
 	~PartitionContactList()
@@ -2120,21 +2039,6 @@ ObjectShroudStatus PartitionData::getShroudedStatus(Int playerIndex)
 			const Int gs = gxSlot();	// ghost-only: nothing kept
 			GxUnitStore &S = TheGxUnitStore;
 			if (gs >= 0) { if (fogBranch) S.fogPure[gs] &= ~bit; else S.fogPure[gs] |= bit; }
-			if (gs >= 0 && (S.fogKeptMask[gs] & bit))
-			{
-				extern int gx_verify_mismatch, gx_verify_checked;
-				S.fogKeptMask[gs] &= ~bit;
-				++gx_verify_checked;
-				const Int kept = (Int)(S.fogKept[gs] >> (4 * playerIndex) & 15);
-				if (kept != m_shroudedness[playerIndex])
-				{
-					++gx_verify_mismatch;
-					printf("GXVERIFY fogKeep mismatch: object %u player %d kept %d now %d\n", m_object ? m_object->getID() : 0, playerIndex, kept, m_shroudedness[playerIndex]);
-				}
-				static Int s_gxKeepChecks;
-				if (++s_gxKeepChecks % 20000 == 0)
-					printf("GXVERIFY fogKeep checked %d (mismatches so far: all checks %d)\n", s_gxKeepChecks, gx_verify_mismatch);
-			}
 		}
 #ifndef DISABLE_INVALID_PREVENTION
  		if (m_coiInUseCount && updateShroudednessPrevious)
@@ -2470,13 +2374,13 @@ void PartitionData::addPossibleCollisions(PartitionContactList *ctList)
 		if (cell->getCoiCount() < 2)
 			continue;
 
-		// switch simdPairs (fourth word bit 17; same game as pairOffer alone): the clearly-apart test for 4
+		// simdPairs (permanent since phase 18; same game as pairOffer alone): the clearly-apart test for 4
 		// neighbours at a time with wasm SIMD, the same f32 expression as below; a lane it keeps runs the
 		// scalar test too, so the result is the scalar one
 		UnsignedInt gxLanes = ~0u;
 		Int gxLane = 0;
 #ifdef __wasm_simd128__
-		const Bool gxSimd = gxOffer && (GLES3_Page_Switches4() & 131072);
+		const Bool gxSimd = gxOffer;	// simdPairs: permanent since phase 18 (rides on pairOffer)
 #endif
 		for (CellAndObjectIntersection *coi = cell->getFirstCoiInCell(); coi; coi = coi->getNextCoi(), ++gxLane)
 		{
@@ -2512,20 +2416,6 @@ void PartitionData::addPossibleCollisions(PartitionContactList *ctList)
 			}
 			if (gxSimd && !((gxLanes >> (gxLane & 7)) & 1))
 			{
-				if (GLES3_Page_Switches() & 2097152)
-				{
-					// verify: the scalar test must turn this neighbour away too
-					static unsigned s_checked, s_bad;
-					const Real dx = coi->gxX() - gxMx, dy = coi->gxY() - gxMy, lim = (coi->gxR() + gxMr) * 1.4143f + 1.0f;
-					++s_checked;
-					if (!(dx * dx + dy * dy > lim * lim))
-					{
-						++s_bad;
-						printf("GXVERIFY simdPairs mismatch: kept by the scalar test (d2 %g lim2 %g)\n", dx * dx + dy * dy, lim * lim);
-					}
-					if (s_checked % 200000 == 0)
-						printf("GXVERIFY simdPairs dropped lanes checked %u, mismatches %u\n", s_checked, s_bad);
-				}
 				continue;
 			}
 #endif
@@ -2563,7 +2453,7 @@ Bool PartitionData::collidesWith(const PartitionData *that, CollideLocAndNormal 
 
 	// web port (geomColumns): the z test and the shape pick from the store's plain columns, so a pair
 	// apart in height never builds its CollideInfos (same test, same floats)
-	if (thisObj->gxHotInStore() && thatObj->gxHotInStore() && gxGeomColumnsOn())
+	if (thisObj->gxHotInStore() && thatObj->gxHotInStore())	// geomColumns: permanent
 	{
 		const GxUnitStore &st = TheGxUnitStore;
 		const int a = thisObj->gxStoreSlot(), b = thatObj->gxStoreSlot();
@@ -2651,7 +2541,7 @@ void PartitionData::updateCellsTouched()
 
 	Object *obj = getObject();
 
-	if (obj && obj->gxHotInStore() && gxGeomColumnsOn())
+	if (obj && obj->gxHotInStore())	// geomColumns: permanent
 	{
 		// web port (geomColumns): the same values from the store's plain columns
 		const GxUnitStore &st = TheGxUnitStore;
@@ -2727,12 +2617,10 @@ void PartitionData::updateCellsTouched()
 			if (key[i] != m_gxFillKey[i])
 				key[0] = 0;
 	}
-	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
-	// verify mode: the fast path runs on odd frames (so the range-search check sees lists it reordered)
-	// and the fill check on even ones
-	const Bool gxVerifyFast = gxVerify && TheGameLogic && (TheGameLogic->getFrame() & 1);
-	const Bool gxSameCells = key[0] != 0;	// the fill makes the same cells as last time (cellReuse's key; verified)
-	if (key[0] && (GLES3_Page_Switches2() & 256) && (!gxVerify || gxVerifyFast))
+	const Bool gxSameCells = key[0] != 0;	// the fill makes the same cells as last time (cellReuse's key)
+	// web port (cellReuse, permanent since phase 18): same cells as the last fill: each COI moves to the front
+	// of its cell's list, which is all a refill would change
+	if (key[0])
 	{
 		const Int slot = gxSlotOf(this);
 		CellAndObjectIntersection *coi = m_coiArray;
@@ -2745,12 +2633,6 @@ void PartitionData::updateCellsTouched()
 	}
 	else
 	{
-	PartitionCell *gxOld[64];
-	const Bool gxCheck = gxVerify && key[0] && m_coiInUseCount <= 64;
-	if (gxCheck)
-		for (Int i = 0; i < m_coiInUseCount; ++i)
-			gxOld[i] = m_coiArray[i].getCell();
-	const Int gxOldCount = m_coiInUseCount;
 	removeAllTouchedCells();
 	if (isSmall)
 	{
@@ -2780,20 +2662,6 @@ void PartitionData::updateCellsTouched()
 			}
 		};
 	}
-	if (gxCheck)
-	{
-		Bool same = gxOldCount == m_coiInUseCount;
-		for (Int i = 0; same && i < m_coiInUseCount; ++i)
-			same = gxOld[i] == m_coiArray[i].getCell();
-		++gx_verify_checked;
-		if (!same)
-		{
-			++gx_verify_mismatch;
-			printf("GXVERIFY cellReuse mismatch: kind %d, %d cells vs %d\n", key[1], gxOldCount, m_coiInUseCount);
-		}
-		if (gx_verify_checked % 20000 == 0)
-			printf("GXVERIFY cellReuse checked %d, mismatches %d\n", gx_verify_checked, gx_verify_mismatch);
-	}
 	}
 	key[0] = m_coiInUseCount;
 	memcpy(m_gxFillKey, key, sizeof(key));
@@ -2816,25 +2684,19 @@ void PartitionData::updateCellsTouched()
 
 	// if we have moved, our shroudedness status might be different for all players,
 	// so it must all be invalidated.
-	if (gxSameCells && (GLES3_Page_Switches4() & 32768))
+	if (gxSameCells)
 	{
-		// switch fogKeep: same cells, so a status decided by the cells' shroud alone still holds (a cell's
+		// fogKeep (permanent since phase 18): same cells, so a status decided by the cells' shroud alone still holds (a cell's
 		// shroud change invalidates its objects itself); the rest are invalidated as before
 		const Int gs = gxSlot();
 		GxUnitStore &S = TheGxUnitStore;
 		const UnsignedShort gxPure = gs >= 0 ? S.fogPure[gs] : 0;
+		const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;	// fogKeep's verify mode (query)
 		for (Int i = 0; i < MAX_PLAYER_COUNT; ++i)
 		{
 			if ((gxPure >> i & 1) && m_shroudedness[i] != OBJECTSHROUD_INVALID)
 			{
 				gxCount(GXC_FOG_KEPT);	// tickTiming
-				if (!gxVerify)
-					continue;
-				const ObjectShroudStatus kept = m_shroudedness[i];
-				invalidateShroudedStatusForPlayer(i);
-				// verify: recompute and compare (unless a real invalidation comes first)
-				S.fogKept[gs] = (S.fogKept[gs] & ~(15ull << (4 * i))) | ((unsigned long long)kept << (4 * i));
-				S.fogKeptMask[gs] |= (UnsignedShort)(1u << i);
 				continue;
 			}
 			invalidateShroudedStatusForPlayer(i);
@@ -2861,11 +2723,6 @@ void PartitionData::updateCellsTouched()
 //-----------------------------------------------------------------------------
 void PartitionData::invalidateShroudedStatusForPlayer(Int playerIndex)
 {
-	{
-		const Int gs = gxSlot();	// fogKeep verify: a real invalidation, nothing to compare
-		if (gs >= 0)
-			TheGxUnitStore.fogKeptMask[gs] &= (UnsignedShort)~(1u << playerIndex);
-	}
 #ifndef DISABLE_INVALID_PREVENTION
 	if (m_shroudedness[playerIndex] != OBJECTSHROUD_INVALID && m_shroudedness[playerIndex] != OBJECTSHROUD_INVALID_BUT_PREVIOUS_VALID)
 #endif
@@ -3103,20 +2960,6 @@ void PartitionData::detachFromGhostObject()
 }
 
 //-----------------------------------------------------------------------------
-inline UnsignedInt hash2ints(Int a, Int b)
-{
-	// do it this way so that [a,b] always hashes to the same value as [b,a].
-	// this is unsophisticated but reasonable, since all ObjectIDs will
-	// quite likely be well below 65536...
-	if (a < b)
-	{
-		return (a<<16)+b;
-	}
-	else
-	{
-		return (b<<16)+a;
-	}
-}
 
 
 //-----------------------------------------------------------------------------
@@ -3129,180 +2972,31 @@ void PartitionContactList::addToContactList( PartitionData *obj, PartitionData *
 	if (obj == other || obj == nullptr || other == nullptr)
 		return;
 
-	if (m_gxLean)
-	{
-		const UnsignedInt pa = (UnsignedInt)(uintptr_t)obj, pb = (UnsignedInt)(uintptr_t)other;
-		const unsigned long long key = pa < pb ? ((unsigned long long)pa << 32) | pb : ((unsigned long long)pb << 32) | pa;
-		if (s_gxPairs.size() * 2 >= ((size_t)1 << s_gxKeyBits))
-			gxGrowLean();
-		const UnsignedInt mask = (1u << s_gxKeyBits) - 1;
-		UnsignedInt h = (UnsignedInt)((key * 0x9E3779B97F4A7C15ull) >> (64 - s_gxKeyBits));
-		Bool repeat = false;
-		for (unsigned long long k; (k = s_gxKeys[h]) != 0; h = (h + 1) & mask)
-			if (k == key)
-			{
-				repeat = true;
-				break;
-			}
-		if (!repeat)
-		{
-			s_gxKeys[h] = key;
-			s_gxUsed.push_back(h);
-			GxPair np = { obj, other };
-			s_gxPairs.push_back(np);
-		}
-		if (!m_gxVerify)
-			return;
-	}
-
-	Object* obj_obj = obj->getObject();
-	Object* other_obj = other->getObject();
-	if (obj_obj == nullptr || other_obj == nullptr)
-		return;
-
-	if (m_gxArray && !m_gxLean)
-	{
-		const UnsignedInt pa = (UnsignedInt)(uintptr_t)obj, pb = (UnsignedInt)(uintptr_t)other;
-		const unsigned long long key = pa < pb ? ((unsigned long long)pa << 32) | pb : ((unsigned long long)pb << 32) | pa;
-		if (s_gxPairs.size() * 2 >= ((size_t)1 << s_gxSlotBits))
-			gxGrow();
-		const UnsignedInt mask = (1u << s_gxSlotBits) - 1;
-		UnsignedInt h = (UnsignedInt)((key * 0x9E3779B97F4A7C15ull) >> (64 - s_gxSlotBits));
-		for (;; h = (h + 1) & mask)
-		{
-			GxSlot &slot = s_gxSlots[h];
-			if (slot.gen != s_gxGen)
-			{
-				slot.gen = s_gxGen;
-				slot.key = key;
-				break;
-			}
-			if (slot.key == key)
-			{
-				if (!m_gxVerify)
-					return;	// already noted
-				goto gxOld;
-			}
-		}
-		{
-			GxPair np = { obj, other };
-			s_gxPairs.push_back(np);
-		}
-		if (!m_gxVerify)
-			return;
-	}
-gxOld:
-
-	// compute hash index based on object's ids.
-	UnsignedInt hashValue = hash2ints(obj_obj->getID(), other_obj->getID());
-	PartitionContactListNode** table = m_contactHash;
-	if (m_gxHash)
-	{
-		table = m_gxHash;
-		hashValue = (hashValue * 2654435761u) >> (32 - GX_BIG_BITS);	// mixes both ids into 18 bits
-	}
-	else
-		hashValue %= PartitionContactList_SOCKET_COUNT;
-
-	// make sure given hit has not already been recorded
-	for (PartitionContactListNode* cd = table[ hashValue ]; cd; cd = cd->m_nextHash )
-	{
-		if ((cd->m_obj == obj && cd->m_other == other) ||
-				(cd->m_obj == other && cd->m_other == obj))
-		{
-			// already noted
-			return;
-		}
-	}
-
-	// new hit
-	PartitionContactListNode *ncd = newInstance(PartitionContactListNode);
-	ncd->m_obj = obj;
-	ncd->m_other = other;
-	ncd->m_hashValue = hashValue;
-
-	// add to hash table
-	ncd->m_nextHash = table[ hashValue ];
-	table[ hashValue ] = ncd;
-
-	// add to list of contacts for this frame
-	ncd->m_next = m_contactList;
-	m_contactList = ncd;
-
-
-#if 0
-
-Int depth = 0;
-for (PartitionContactListNode *cd2 = m_contactHash[ hashValue ]; cd2; cd2 = cd2->m_nextHash )
-{
-	depth++;
-}
-if (depth > 3)
-{
-	DEBUG_LOG(("depth is %d for %s %08lx (%d) - %s %08lx (%d)",
-		depth,obj_obj->getTemplate()->getName().str(),obj_obj,obj_obj->getID(),
-		other_obj->getTemplate()->getName().str(),other_obj,other_obj->getID()
-		));
-
-	for (cd2 = m_contactHash[ hashValue ]; cd2; cd2 = cd2->m_nextHash )
-	{
-		UnsignedInt rawhash = djb2hash2ints(cd2->m_obj->getObject()->getID(), cd2->m_other->getObject()->getID());
-		//hashValue %= PartitionContactList_SOCKET_COUNT;
-
-
-		DEBUG_LOG(("ENTRY: %s %08lx (%d) - %s %08lx (%d) [rawhash %d]",
-			cd2->m_obj->getObject()->getTemplate()->getName().str(),cd2->m_obj->getObject(),cd2->m_obj->getObject()->getID(),
-			cd2->m_other->getObject()->getTemplate()->getName().str(),cd2->m_other->getObject(),cd2->m_other->getObject()->getID(),
-			rawhash));
-	}
-}
-
-static Real aggtotal = 0;
-static Real aggfull = 0;
-static Real aggcount = 0;
-for (int ii = 0; ii < PartitionContactList_SOCKET_COUNT; ++ii)
-{
-	if (m_contactHash[ii])
-		aggfull += 1.0f;
-
-	for (cd2 = m_contactHash[ ii ]; cd2; cd2 = cd2->m_nextHash )
-	{
-		aggtotal += 1.0f;
-	}
-}
-aggcount += 1.0f;
-DEBUG_ASSERTLOG(((Int)aggcount)%1000!=0,("avg hash depth at %f is %f, fullness %f%%",
-aggcount,aggtotal/(aggcount*PartitionContactList_SOCKET_COUNT),(aggfull*100)/(aggcount*PartitionContactList_SOCKET_COUNT)));
-#endif
-
-
+	const UnsignedInt pa = (UnsignedInt)(uintptr_t)obj, pb = (UnsignedInt)(uintptr_t)other;
+	const unsigned long long key = pa < pb ? ((unsigned long long)pa << 32) | pb : ((unsigned long long)pb << 32) | pa;
+	if (s_gxPairs.size() * 2 >= ((size_t)1 << s_gxKeyBits))
+		gxGrowLean();
+	const UnsignedInt mask = (1u << s_gxKeyBits) - 1;
+	UnsignedInt h = (UnsignedInt)((key * 0x9E3779B97F4A7C15ull) >> (64 - s_gxKeyBits));
+	for (unsigned long long k; (k = s_gxKeys[h]) != 0; h = (h + 1) & mask)
+		if (k == key)
+			return;	// already noted
+	s_gxKeys[h] = key;
+	s_gxUsed.push_back(h);
+	GxPair np = { obj, other };
+	s_gxPairs.push_back(np);
 }
 
 //-----------------------------------------------------------------------------
 void PartitionContactList::removeSpecificPartitionData(PartitionData* data)
 {
-	if (m_gxArray)
-	{
-		for (GxPair &p : s_gxPairs)
-			if (p.a == data || p.b == data)
-				p.a = p.b = nullptr;
-		return;
-	}
-	for (PartitionContactListNode* cd = m_contactList; cd; cd = cd->m_next)
-	{
-		if (cd->m_obj == data || cd->m_other == data)
-		{
-			cd->m_obj = nullptr;
-			cd->m_other = nullptr;
-		}
-	}
+	for (GxPair &p : s_gxPairs)
+		if (p.a == data || p.b == data)
+			p.a = p.b = nullptr;
 }
 
 //-----------------------------------------------------------------------------
-PartitionContactListNode** PartitionContactList::s_gxBig = nullptr;
 
-PartitionContactList::GxSlot* PartitionContactList::s_gxSlots = nullptr;
-UnsignedInt PartitionContactList::s_gxSlotBits = 0, PartitionContactList::s_gxGen = 0;
 std::vector<PartitionContactList::GxPair> PartitionContactList::s_gxPairs;
 unsigned long long* PartitionContactList::s_gxKeys = nullptr;
 UnsignedInt PartitionContactList::s_gxKeyBits = 0;
@@ -3329,50 +3023,13 @@ void PartitionContactList::gxGrowLean()
 }
 
 // More pairs than half the slots: twice the slots, the current pairs put back.
-void PartitionContactList::gxGrow()
-{
-	free(s_gxSlots);
-	++s_gxSlotBits;
-	s_gxSlots = (GxSlot*)calloc((size_t)1 << s_gxSlotBits, sizeof(GxSlot));
-	s_gxGen = 1;
-	const UnsignedInt mask = (1u << s_gxSlotBits) - 1;
-	for (const GxPair &p : s_gxPairs)
-	{
-		// removed pairs (nulled) can't occur while pairs are still being added
-		const UnsignedInt pa = (UnsignedInt)(uintptr_t)p.a, pb = (UnsignedInt)(uintptr_t)p.b;
-		const unsigned long long key = pa < pb ? ((unsigned long long)pa << 32) | pb : ((unsigned long long)pb << 32) | pa;
-		UnsignedInt h = (UnsignedInt)((key * 0x9E3779B97F4A7C15ull) >> (64 - s_gxSlotBits));
-		while (s_gxSlots[h].gen == s_gxGen)
-			h = (h + 1) & mask;
-		s_gxSlots[h].gen = s_gxGen;
-		s_gxSlots[h].key = key;
-	}
-}
 
 void PartitionContactList::resetContactList()
 {
-	if (m_gxArray)
-	{
-		s_gxPairs.clear();
-		for (UnsignedInt h : s_gxUsed)
-			s_gxKeys[h] = 0;
-		s_gxUsed.clear();
-		if (!m_gxVerify)
-			return;
-	}
-	// remove items from hash table
-	PartitionContactListNode* cdnext;
-	for (PartitionContactListNode* cd = m_contactList; cd; cd = cdnext)
-	{
-		cdnext = cd->m_next;
-		if (m_gxHash)
-			m_gxHash[cd->m_hashValue] = nullptr;
-		deleteInstance(cd);
-	}
-
-	if (!m_gxHash)
-		memset(m_contactHash, 0, sizeof(m_contactHash));
-	m_contactList = nullptr;
+	s_gxPairs.clear();
+	for (UnsignedInt h : s_gxUsed)
+		s_gxKeys[h] = 0;
+	s_gxUsed.clear();
 }
 
 //-----------------------------------------------------------------------------
@@ -3383,34 +3040,16 @@ void PartitionContactList::gxProcessPair(PartitionData*& a, PartitionData*& b)
 	if (a == nullptr || b == nullptr)
 		return;
 
-	// Web port (switch pairPlace, second word bit 28): two units whose kept places are farther apart
+	// Web port (pairPlace, permanent since phase 18; g_gxPairOff is the gxPairTiming measuring mode): two units whose kept places are farther apart
 	// than both bounding radii times sqrt 2 plus one unit can't touch (every shape test is a
 	// footprint test; the box test treats a circle as its bounding square, whose corner is r * sqrt 2
 	// out), so the pair is done without reading either object. Exact: the places follow every move
 	// (Object::reactToTransformChange).
-	if ((GLES3_Page_Switches2() & 268435456) && !g_gxPairOff)
+	if (!g_gxPairOff)
 	{
 		const Real dx = a->gxX() - b->gxX(), dy = a->gxY() - b->gxY(), lim = (a->gxR() + b->gxR()) * 1.4143f + 1.0f;
 		if (dx * dx + dy * dy > lim * lim)
 		{
-			if (GLES3_Page_Switches() & 2097152)
-			{
-				// verify mode: the full test must agree
-				Object *o1 = a->getObject(), *o2 = b->getObject();
-				CollideLocAndNormal ci;
-				++gx_verify_checked;
-				if (o1 && o2 && a->friend_collidesWith(b, &ci))
-				{
-					++gx_verify_mismatch;
-					printf("GXVERIFY pair place mismatch: %u and %u touch; kept %.1f,%.1f r%.1f / %.1f,%.1f r%.1f; real %.1f,%.1f r%.1f type %d / %.1f,%.1f r%.1f type %d; %s / %s\n", o1->getID(), o2->getID(),
-						a->gxX(), a->gxY(), a->gxR(), b->gxX(), b->gxY(), b->gxR(),
-						o1->getPosition()->x, o1->getPosition()->y, o1->getBoundingCircleRadius(), (int)o1->getGeometryInfo().getGeomType(),
-						o2->getPosition()->x, o2->getPosition()->y, o2->getBoundingCircleRadius(), (int)o2->getGeometryInfo().getGeomType(),
-						o1->getTemplate()->getName().str(), o2->getTemplate()->getName().str());
-				}
-				if (gx_verify_checked % 50000 == 0)
-					printf("GXVERIFY pair place checked %d, mismatches %d (all checks)\n", gx_verify_checked, gx_verify_mismatch);
-			}
 			return;
 		}
 	}
@@ -3420,10 +3059,9 @@ void PartitionContactList::gxProcessPair(PartitionData*& a, PartitionData*& b)
 	if (obj == nullptr || other == nullptr)
 		return;	// only with leanPairs: a pair with a ghost, which the original never listed
 
-	// Web port (switch collisionOrder, page bit 29): the bit test first, then the geometry.
+	// Web port (collisionOrder, permanent since phase 18): the bit test first, then the geometry.
 	// Both only decide whether to skip this pair and change nothing, so the order is free.
-	const Bool gxStatusFirst = (GLES3_Page_Switches() & 536870912) != 0;
-	if( gxStatusFirst && ( obj->getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) ||
+	if( ( obj->getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) ||
 			other->getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) ) )
 		return;
 
@@ -3431,10 +3069,6 @@ void PartitionContactList::gxProcessPair(PartitionData*& a, PartitionData*& b)
 	// before proceeding...
 	CollideLocAndNormal cinfo;
 	if (!a->friend_collidesWith(b, &cinfo))
-		return;
-
-	if( !gxStatusFirst && ( obj->getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) ||
-			other->getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) ) )
 		return;
 
 	DEBUG_ASSERTCRASH(!(obj->isKindOf(KINDOF_IMMOBILE) && other->isKindOf(KINDOF_IMMOBILE)),
@@ -3478,40 +3112,9 @@ void PartitionContactList::gxProcessPair(PartitionData*& a, PartitionData*& b)
 
 void PartitionContactList::processContactList()
 {
-	if (m_gxArray)
-	{
-		if (m_gxVerify)
-		{
-			size_t k = s_gxPairs.size(), n = 0;
-			Bool same = true;
-			// leanPairs also lists pairs with a ghost side, which the old list never has
-			#define GX_SKIP_GHOSTS while (m_gxLean && k > 0 && (!s_gxPairs[k-1].a->getObject() || !s_gxPairs[k-1].b->getObject())) --k
-			for (PartitionContactListNode* cd = m_contactList; cd; cd = cd->m_next, ++n)
-			{
-				GX_SKIP_GHOSTS;
-				if (k == 0 || s_gxPairs[--k].a != cd->m_obj || s_gxPairs[k].b != cd->m_other)
-					same = false;
-			}
-			GX_SKIP_GHOSTS;
-			#undef GX_SKIP_GHOSTS
-			++gx_verify_checked;
-			if (!same || k != 0)
-			{
-				++gx_verify_mismatch;
-				printf("GXVERIFY contact array mismatch: %d pairs vs %d\n", (int)s_gxPairs.size(), (int)n);
-			}
-			if (gx_verify_checked % 300 == 0)
-				printf("GXVERIFY contact array frames checked %d, mismatches %d\n", gx_verify_checked, gx_verify_mismatch);
-		}
-		// newest first, as the original list was built by putting each new pair at its head
-		for (size_t k = s_gxPairs.size(); k-- > 0; )
-			gxProcessPair(s_gxPairs[k].a, s_gxPairs[k].b);
-		return;
-	}
-	for (PartitionContactListNode* cd = m_contactList; cd; cd = cd->m_next)
-	{
-		gxProcessPair(cd->m_obj, cd->m_other);
-	}
+	// newest first, as the original list was built by putting each new pair at its head
+	for (size_t k = s_gxPairs.size(); k-- > 0; )
+		gxProcessPair(s_gxPairs[k].a, s_gxPairs[k].b);
 }
 
 //-----------------------------------------------------------------------------
@@ -3965,11 +3568,7 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 
 	std::sort(seekers.begin(), seekers.end(), [](const PartitionData *a, const PartitionData *b) { return gxBefore(a, b); });
 
-	// web port (round 5, switch collideSimd, fourth word bit 1; same pairs as above): the distance cut
-	// tests 4 units per instruction over the per-cell blocks
-	const Bool simd = (GLES3_Page_Switches4() & 2) != 0;
-
-	if (simd)
+	// collideSimd (permanent since phase 18): the distance cut tests 4 units per instruction over the per-cell blocks
 	{
 		// prepare (main thread): each seeker's slot and cell rectangle
 		GxPairKernelIn &in = s_gxPairIn;
@@ -4044,45 +3643,8 @@ static void gxStoreBroadPhase(std::vector<PartitionData*> &seekers, PartitionCon
 				ct->addToContactList(d, that);
 			}
 		}
-		return;
 	}
 
-	for (PartitionData *d : seekers)
-	{
-		const Object *o = d->getObject();
-		const int s = o ? o->gxStoreSlot() : -1;
-		if (s < 0)
-			continue;
-		const Real r = st.radius[s];
-		const Coord3D p = st.posOf(s);
-		const Real e = (r + smallMax) * 1.4143f + 1.0f;
-		Int x0, y0, x1, y1;
-		gxCount(GXC_COLLIDE_SEEKERS);	// tickTiming
-		pm->worldToCell(p.x - e, p.y - e, &x0, &y0);
-		pm->worldToCell(p.x + e, p.y + e, &x1, &y1);
-		x0 = max(x0, 0); y0 = max(y0, 0); x1 = min(x1, nx - 1); y1 = min(y1, ny - 1);
-		for (Int cy = y0; cy <= y1; ++cy)
-			for (Int cx = x0; cx <= x1; ++cx)
-			{
-				gxCount(GXC_PAIR_CELLS);	// tickTiming
-				for (int k = start[cy * nx + cx], ke = start[cy * nx + cx + 1]; k < ke; ++k)
-				{
-					const int t = cslot[k];
-					gxCount(GXC_PAIR_TESTS);
-					if (t == s)
-						continue;
-					// the bucket's copy (the same live values with the snapshot off; the snapshot's with it on)
-					const Real dx = cx_[k] - p.x, dy = cy_[k] - p.y, lim = (cr_[k] + r) * 1.4143f + 1.0f;
-					if (dx * dx + dy * dy > lim * lim)
-						continue;
-					gxCount(GXC_PAIRS);
-					PartitionData *that = st.obj[t]->friend_getPartitionData();
-					if (g_gxDeferStamp && that->gxDeferStamp() == g_gxDeferStamp && gxBefore(that, d))
-						continue;	// collideStagger, as in addPossibleCollisions
-					ct->addToContactList(d, that);
-				}
-			}
-	}
 }
 
 void PartitionManager::update()
@@ -4655,12 +4217,12 @@ static UnsignedInt gxEnemySlots(PartitionFilter **filters)
 #ifndef __EMSCRIPTEN__
 	return 0xffffffffu;
 #endif
-	if (!filters || !filters[0] || g_gxCellCountsStale || !(GLES3_Page_Switches() & 268435456))
+	if (!filters || !filters[0] || g_gxCellCountsStale)	// enemySearchSkip: permanent since phase 18
 		return 0xffffffffu;
 	Int allow = 1 << ENEMIES;
 	const Object *me = filters[0]->gxEnemiesOf();
-	// switch searchSlotSkip (second word bit 16): also a relationship filter that lets no allies through
-	if (!me && (GLES3_Page_Switches2() & 65536))
+	// searchSlotSkip (permanent since phase 18): also a relationship filter that lets no allies through
+	if (!me)
 		me = filters[0]->gxRelationOf(allow);
 	if (!me || (allow & (1 << ALLIES)))
 		return 0xffffffffu;	// allies include undetected defectors of any player: no skipping
@@ -4763,16 +4325,6 @@ struct GxSearchTable
 	}
 };
 static GxSearchTable s_gxSearchCache;
-static std::unordered_map<unsigned long long, GxCachedSearch> s_gxSearchMap;	// switch searchTable off: the map as before
-static inline bool gxSearchTableOn()	// switch searchTable (sixth word bit 8, on)
-{
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches6();
-	return (GLES3_Page_Switches6() & 256) != 0;
-#else
-	return false;
-#endif
-}
 static UnsignedInt s_gxManagerFrame = ~0u;
 static Bool s_gxScanPassDone = false;
 static Bool s_gxInScanPass = false;	// the pass's own scans are not requests (else every unit rescans forever)
@@ -4896,7 +4448,7 @@ static void gxBuildStoreSnapshot(Int cellCountX, Int cellCountY)
 	std::vector<Int> &box = s_gxBaseBox;	// per slot: x0, y0, x1, y1 (x0 = -1: not in the partition)
 	box.resize(4 * n);
 	s_gxBaseId.resize(n);
-	const Bool cachedR = (GLES3_Page_Switches4() & 0x80000000u) != 0;	// loop-invariant switch read hoisted
+	const Bool cachedR = TRUE;	// snapPatch (permanent since phase 18): the per-ID cache
 	if (cachedR && gxSnapJobs())
 	{
 		// switch snapJobs (ninth word bit 28; same game): the per-ID cache is filled here on the game thread
@@ -4982,7 +4534,7 @@ static void gxBuildStoreSnapshot(Int cellCountX, Int cellCountY)
 	s_gxSnapEpoch = S.epoch();
 }
 
-/// switch snapPatch (fourth word bit 31; same game): later in the same frame, instead of the full
+/// snapPatch (permanent since phase 18; was fourth word bit 31): later in the same frame, instead of the full
 /// build, recompute every slot's box (as the full build would) and replace only the lists of cells
 /// that a slot whose box changed since the base build (moved across a cell edge, new, removed or left
 /// the partition) covered then or covers now. Each replaced list is what the full build would make:
@@ -5142,48 +4694,6 @@ static void gxSnapMarkClass(Int s, UnsignedByte cls)
 	}
 }
 
-/// verify (snapPatch): the lists a full build would make now, compared cell by cell with the ones in use
-static void gxCheckStoreSnapshot(Int cellCountX, Int cellCountY)
-{
-	const GxUnitStore &S = TheGxUnitStore;
-	const Int n = S.size(), cells = cellCountX * cellCountY;
-	std::vector<Int> start(cells + 1, 0), box(4 * n), slots;
-	const std::vector<Real> inUseR = s_gxSnapR;	// the radii in use (gxSnapBox rewrites them uncached)
-	for (Int s = 0; s < n; ++s)
-	{
-		gxSnapBox(S, s, cellCountX, cellCountY, &box[4 * s]);
-		if (box[4 * s] >= 0 && memcmp(&s_gxSnapR[s], &inUseR[s], sizeof(Real)))
-			printf("GXVERIFY snapPatch mismatch: slot %d radius %.9g, uncached %.9g\n", s, inUseR[s], s_gxSnapR[s]);
-		if (box[4 * s] >= 0)
-			for (Int y = box[4 * s + 1]; y <= box[4 * s + 3]; ++y)
-				for (Int x = box[4 * s]; x <= box[4 * s + 2]; ++x)
-					++start[y * cellCountX + x + 1];
-	}
-	for (Int c = 0; c < cells; ++c)
-		start[c + 1] += start[c];
-	slots.resize(start[cells]);
-	std::vector<Int> fill(start.begin(), start.end() - 1);
-	for (Int s = 0; s < n; ++s)
-		if (box[4 * s] >= 0)
-			for (Int y = box[4 * s + 1]; y <= box[4 * s + 3]; ++y)
-				for (Int x = box[4 * s]; x <= box[4 * s + 2]; ++x)
-					slots[fill[y * cellCountX + x]++] = s;
-	static unsigned s_checked, s_bad;
-	++s_checked;
-	for (Int c = 0; c < cells; ++c)
-	{
-		const Int len = start[c + 1] - start[c];
-		if (s_gxSnapEnd[c] - s_gxSnapBeg[c] != len || (len && memcmp(&slots[start[c]], &s_gxSnapSlots[s_gxSnapBeg[c]], len * sizeof(Int))))
-		{
-			++s_bad;
-			printf("GXVERIFY snapPatch mismatch: cell %d has %d slots, full build %d\n", c, s_gxSnapEnd[c] - s_gxSnapBeg[c], len);
-			break;
-		}
-	}
-	s_gxSnapR = inUseR;
-	if (s_checked % 500 == 0)
-		printf("GXVERIFY snapPatch snapshots checked %u, mismatches %u\n", s_checked, s_bad);
-}
 
 static unsigned long long gxSearchKey(const Object *obj, const Coord3D *pos, Real maxDist, DistanceCalculationType dc,
 	PartitionFilter **filters, Bool iter)
@@ -5211,10 +4721,10 @@ static unsigned long long gxSearchKey(const Object *obj, const Coord3D *pos, Rea
 enum
 {
 	GX_GCO_CELLS = 1,		// cells holding no player in the mask (switch enemySearchSkip)
-	GX_GCO_ENTRIES = 2,		// entries of players not in the mask (switch searchSlotSkip)
-	GX_GCO_DENSE = 4,		// read cell masks from the dense array (switch denseCellMask)
-	GX_GCO_CACHE = 8,		// entries farther than the range by their cached place (switch searchCache)
-	GX_GCO_BLOCKS = 16,		// read the 8x8 block's mask first (switch blockMask)
+	GX_GCO_ENTRIES = 2,		// entries of players not in the mask (searchSlotSkip)
+	GX_GCO_DENSE = 4,		// read cell masks from the dense array (denseCellMask)
+	GX_GCO_CACHE = 8,		// entries farther than the range by their cached place (searchCache)
+	GX_GCO_BLOCKS = 16,		// read the 8x8 block's mask first (blockMask)
 	GX_GCO_SNAP = 32,		// read this tick's per-cell lists of store slots (match rule scanManager)
 	GX_GCO_CLASS = 64,		// cells holding no possible laser target (switch laserCells)
 	GX_GCO_CLASS2 = 128		// cells holding nothing stealthed or garrisonable (switch stealthCells)
@@ -5266,9 +4776,7 @@ Object *PartitionManager::getClosestObjects(
 	UnsignedInt flags = 0;
 	UnsignedInt mask = 0xffffffffu;
 #ifdef __EMSCRIPTEN__
-	const Int sw = GLES3_Page_Switches2();
-	if (sw & 524288)
-		flags |= GX_GCO_CACHE;
+	flags |= GX_GCO_CACHE;	// searchCache, permanent since phase 18
 	{
 		const Int sw8 = GLES3_Page_Switches8();
 		if (sw8 & (32 | (Int)0x80000000))
@@ -5283,13 +4791,7 @@ Object *PartitionManager::getClosestObjects(
 	mask = gxEnemySlots(filters);
 	if (mask != 0xffffffffu)
 	{
-		flags |= GX_GCO_CELLS;
-		if (sw & 65536)
-			flags |= GX_GCO_ENTRIES;
-		if (sw & 262144)
-			flags |= GX_GCO_DENSE;
-		if (sw & 16777216)
-			flags |= GX_GCO_BLOCKS;
+		flags |= GX_GCO_CELLS | GX_GCO_ENTRIES | GX_GCO_DENSE | GX_GCO_BLOCKS;	// enemySearchSkip, searchSlotSkip, denseCellMask, blockMask: permanent since phase 18
 	}
 	{
 		extern bool gxMatchRule(unsigned int rule);
@@ -5378,16 +4880,13 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 	{
 		s_gxManagerFrame = frame;
 		s_gxSearchCache.clear();
-		s_gxSearchMap.clear();
 		s_gxScanPassDone = false;
 	}
 	// this tick's per-cell lists (again if the store moved slots, e.g. a unit was removed)
 	if (frame != s_gxSnapFrame || TheGxUnitStore.epoch() != s_gxSnapEpoch)
 	{
-		if (frame != s_gxSnapFrame || !((UnsignedInt)GLES3_Page_Switches4() & 0x80000000u) || !gxPatchStoreSnapshot(m_cellCountX, m_cellCountY))
+		if (frame != s_gxSnapFrame || !gxPatchStoreSnapshot(m_cellCountX, m_cellCountY))	// snapPatch (permanent since phase 18)
 			gxBuildStoreSnapshot(m_cellCountX, m_cellCountY);
-		if (verify && frame == s_gxSnapFrame && ((UnsignedInt)GLES3_Page_Switches4() & 0x80000000u))
-			gxCheckStoreSnapshot(m_cellCountX, m_cellCountY);
 		s_gxSnapFrame = frame;
 	}
 	// the scan pass: every SCAN unit's plain enemy scan from last tick, in object-ID order
@@ -5430,16 +4929,7 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 	// a search from a point names no searcher, and its filters' state (whose enemies, which laser) is
 	// not in the key: never cached. A unit's search is keyed by the unit, which its filters are built from.
 	const Bool gxCacheable = obj != nullptr;
-	const Bool gxTable = gxSearchTableOn();
-	const GxCachedSearch *c = nullptr;
-	if (gxCacheable && gxTable)
-		c = s_gxSearchCache.find(key);
-	else if (gxCacheable)
-	{
-		std::unordered_map<unsigned long long, GxCachedSearch>::iterator m = s_gxSearchMap.find(key);
-		if (m != s_gxSearchMap.end())
-			c = &m->second;
-	}
+	const GxCachedSearch *c = gxCacheable ? s_gxSearchCache.find(key) : nullptr;	// searchTable: permanent since phase 18
 	Bool hit = false;
 	if (c)
 	{
@@ -5478,7 +4968,7 @@ Object *PartitionManager::gxManagedSearch(const Object *obj, const Coord3D *pos,
 	}
 	if (!hit && gxCacheable)
 	{
-		GxCachedSearch &cs = gxTable ? s_gxSearchCache.get(key) : s_gxSearchMap[key];
+		GxCachedSearch &cs = s_gxSearchCache.get(key);
 		cs.closest = result ? result->getID() : INVALID_ID;
 		cs.dist = dist;
 		cs.vec = vec;
@@ -5650,7 +5140,7 @@ Object *PartitionManager::gxClosestImpl(const Object *obj, const Coord3D *pos, R
 				// switch simdBody (fourth word bit 30): the body's enemy test and the 2D distance (centre or
 				// bounding circle) for the same blocks of 8, from the player bits, positions and radii; the
 				// scalar body then uses the lane's values (same f32 ops as distCalcProc_*_2D, no FMA)
-				const Bool gxBody = gxSimd && (dc == FROM_CENTER_2D || dc == FROM_BOUNDINGSPHERE_2D) && (GLES3_Page_Switches4() & (1 << 30));
+				const Bool gxBody = gxSimd && (dc == FROM_CENTER_2D || dc == FROM_BOUNDINGSPHERE_2D);	// simdBody: permanent since phase 18
 				UnsignedInt gxLanes = ~0u, gxEnemyLanes = ~0u, gxHaveD = 0;
 				float gxD2[8], gxVx[8], gxVy[8];
 				for (Int k = kBeg; k < kEnd; ++k)
@@ -7003,18 +6493,17 @@ Bool PartitionManager::findPositionAround( const Coord3D *center,
 
 }
 
-// Web port (switch circleReuse, sixth word bit 24): the shroud-cover / threat / value affects ran
+// Web port (circleReuse, permanent since phase 18): the shroud-cover / threat / value affects ran
 // once per unit cell change and each built a DiscreteCircle (a new edge vector). One scratch circle
 // per call site is regenerated in place instead; same edges, so the same cells in the same order.
-static inline Bool gxCircleReuseOn() { return (GLES3_Page_Switches6() & 16777216) != 0; }
 static inline DiscreteCircle &gxCircle(DiscreteCircle &scratch, Int x, Int y, Int r)
 {
-	scratch.reset(x, y, r, gxCircleReuseOn());
+	scratch.reset(x, y, r, true);	// circleReuse: permanent since phase 18
 	return scratch;
 }
 
 //-----------------------------------------------------------------------------
-// Web port (switch fogStamps, fourth word bit 14; same game): sight circles from precomputed stamps.
+// Web port (fogStamps, permanent since phase 18; was fourth word bit 14): sight circles from precomputed stamps.
 // A stamp is DiscreteCircle's span list for one cell radius, recorded once at centre (0, 0) in
 // drawCircle's order (Bresenham offsets plus the centre, so the same spans as at any centre). A span
 // is applied to the dense shroud counters 8 cells at a time with wasm SIMD (kernel: the same
@@ -7148,40 +6637,10 @@ void PartitionManager::doShroudReveal(Real centerX, Real centerY, Real radius, P
 	if (cellRadius < 1)
 		cellRadius = 1;
 
-	if (GLES3_Page_Switches4() & 16384)
-	{
-		gxStampLook(cellCenterX, cellCenterY, cellRadius, playerMask, TRUE);	// switch fogStamps
-		return;
-	}
-
-	DiscreteCircle circle(cellCenterX, cellCenterY, cellRadius);
-
-	for( Int currentIndex = ThePlayerList->getPlayerCount() - 1; currentIndex >=0; currentIndex-- )
-	{
-		// Object's Look is the one who knows about allies.  Anyone can pask a player mask to me and all
-		// of those players will have an active looker applied to a bunch of cells
-		const Player *currentPlayer = ThePlayerList->getNthPlayer( currentIndex );
-		if( BitIsSet( playerMask, currentPlayer->getPlayerMask() ) )
-		{
-			circle.drawCircle(hLineAddLooker, (void*)currentIndex);
-		}
-	}
+	gxStampLook(cellCenterX, cellCenterY, cellRadius, playerMask, TRUE);	// fogStamps (permanent since phase 18)
 }
 
 //-----------------------------------------------------------------------------
-// web port (switch iterPool, fifth word bit 29): undone sightings go to a free list and the next queued
-// unlook reuses one (reset() gives it the constructor's state), so a moving unit allocates none.
-static std::vector<SightingInfo *> s_gxFreeSightings;
-static inline bool gxReuseSightings()
-{
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches5();
-	return (GLES3_Page_Switches5() & 536870912) != 0;
-#else
-	return false;
-#endif
-}
-
 void PartitionManager::processPendingUndoShroudRevealQueue( Bool considerTimestamp )
 {
 	//Keep going until the front one is in the future.  UndoShroudReveal on each one you process.
@@ -7192,20 +6651,7 @@ void PartitionManager::processPendingUndoShroudRevealQueue( Bool considerTimesta
 	else
 		compareTime = UINT_MAX;
 
-	while( !m_pendingUndoShroudReveals.empty() && (m_pendingUndoShroudReveals.front()->m_data < compareTime) )
-	{
-		SightingInfo *thisInfo = m_pendingUndoShroudReveals.front();
-
-		undoShroudReveal( thisInfo->m_where.x, thisInfo->m_where.y, thisInfo->m_howFar, thisInfo->m_forWhom );
-
-		if (gxReuseSightings())
-			s_gxFreeSightings.push_back(thisInfo);
-		else
-			deleteInstance(thisInfo);
-		m_pendingUndoShroudReveals.pop();
-	}
-
-	// unlookRing: the same pop-while-due over the ring (the queue above is empty when the switch is on)
+	// web port (unlookRing, permanent since phase 18): the queue is a ring of plain entries
 	const UnsignedInt mask = (UnsignedInt)m_gxUnlookRing.size() - 1;
 	while (m_gxUnlookCount && m_gxUnlookRing[m_gxUnlookHead].due < compareTime)
 	{
@@ -7217,11 +6663,6 @@ void PartitionManager::processPendingUndoShroudRevealQueue( Bool considerTimesta
 }
 
 //-----------------------------------------------------------------------------
-static inline bool gxUnlookRingOn()
-{
-	return (GLES3_Page_Switches9() & 16777216) != 0;	// ninth word bit 24
-}
-
 void PartitionManager::gxUnlookPush(const GxUnlook &u)
 {
 	const UnsignedInt cap = (UnsignedInt)m_gxUnlookRing.size();
@@ -7252,12 +6693,6 @@ void PartitionManager::processEntirePendingUndoShroudRevealQueue()
 //-----------------------------------------------------------------------------
 void PartitionManager::resetPendingUndoShroudRevealQueue()
 {
-	while( !m_pendingUndoShroudReveals.empty() )
-	{
-		SightingInfo *thisInfo = m_pendingUndoShroudReveals.front();
-		deleteInstance(thisInfo);
-		m_pendingUndoShroudReveals.pop();
-	}
 	m_gxUnlookHead = m_gxUnlookCount = 0;	// unlookRing
 }
 
@@ -7273,57 +6708,21 @@ void PartitionManager::undoShroudReveal(Real centerX, Real centerY, Real radius,
 	if (cellRadius < 1)
 		cellRadius = 1;
 
-	if (GLES3_Page_Switches4() & 16384)
-	{
-		gxStampLook(cellCenterX, cellCenterY, cellRadius, playerMask, FALSE);	// switch fogStamps
-		return;
-	}
-
-	DiscreteCircle circle(cellCenterX, cellCenterY, cellRadius);
-
-	for( Int currentIndex = ThePlayerList->getPlayerCount() - 1; currentIndex >=0; currentIndex-- )
-	{
-		const Player *currentPlayer = ThePlayerList->getNthPlayer( currentIndex );
-		if( BitIsSet( playerMask, currentPlayer->getPlayerMask() ) )
-		{
-			circle.drawCircle(hLineRemoveLooker, (void*)currentIndex);
-		}
-	}
+	gxStampLook(cellCenterX, cellCenterY, cellRadius, playerMask, FALSE);	// fogStamps (permanent since phase 18)
 }
 
 //-----------------------------------------------------------------------------
 void PartitionManager::queueUndoShroudReveal(Real centerX, Real centerY, Real radius, PlayerMaskType playerMask)
 {
 	UnsignedInt now = TheGameLogic->getFrame();
-	if (gxUnlookRingOn())
-	{
-		GxUnlook u;
-		u.where.x = centerX;
-		u.where.y = centerY;
-		u.where.z = 0.0f;	// as SightingInfo::reset leaves it
-		u.howFar = radius;
-		u.forWhom = playerMask;
-		u.due = now + TheGlobalData->m_unlookPersistDuration;
-		gxUnlookPush(u);
-		return;
-	}
-	SightingInfo *newInfo;
-	if (!s_gxFreeSightings.empty() && gxReuseSightings())
-	{
-		newInfo = s_gxFreeSightings.back();
-		s_gxFreeSightings.pop_back();
-		newInfo->reset();
-	}
-	else
-		newInfo = newInstance(SightingInfo);
-
-	newInfo->m_where.x = centerX;
-	newInfo->m_where.y = centerY;
-	newInfo->m_howFar = radius;
-	newInfo->m_forWhom = playerMask;
-	newInfo->m_data = now + TheGlobalData->m_unlookPersistDuration;
-
-	m_pendingUndoShroudReveals.push(newInfo);
+	GxUnlook u;
+	u.where.x = centerX;
+	u.where.y = centerY;
+	u.where.z = 0.0f;	// as SightingInfo::reset leaves it
+	u.howFar = radius;
+	u.forWhom = playerMask;
+	u.due = now + TheGlobalData->m_unlookPersistDuration;
+	gxUnlookPush(u);
 }
 
 //-----------------------------------------------------------------------------
@@ -7916,7 +7315,7 @@ void PartitionManager::xfer( Xfer *xfer )
 
 	if( version >= 2 )
 	{
-		Int queueSize = m_pendingUndoShroudReveals.size() + m_gxUnlookCount;	// unlookRing: both, queue first
+		Int queueSize = (Int)m_gxUnlookCount;	// unlookRing (permanent since phase 18): the ring, same save format
 		xfer->xferInt(&queueSize);
 		// This xfer thing is still cool.  On save, I just wrote the number of elements.  On load, the first line
 		// above was a decoy, and the second found out the size.
@@ -7929,38 +7328,23 @@ void PartitionManager::xfer( Xfer *xfer )
 //			DEBUG_ASSERTCRASH(m_pendingUndoShroudReveals.empty(), ("At load, we appear to not be in a reset state.") );
 
 			// I have to split this up though, since on Load I need to make new instances.
-			const Bool ring = gxUnlookRingOn();
+			SightingInfo *newInfo = newInstance(SightingInfo);
 			for( Int infoIndex = 0; infoIndex < queueSize; infoIndex++ )
 			{
-				SightingInfo *newInfo = newInstance(SightingInfo);
+				newInfo->reset();
 				xfer->xferSnapshot(newInfo);
-				if (ring)
-				{
-					// unlookRing: same save format, held by value
-					GxUnlook u;
-					u.where = newInfo->m_where;
-					u.howFar = newInfo->m_howFar;
-					u.forWhom = newInfo->m_forWhom;
-					u.due = newInfo->m_data;
-					gxUnlookPush(u);
-					deleteInstance(newInfo);
-				}
-				else
-					m_pendingUndoShroudReveals.push(newInfo);
+				// unlookRing: same save format, held by value
+				GxUnlook u;
+				u.where = newInfo->m_where;
+				u.howFar = newInfo->m_howFar;
+				u.forWhom = newInfo->m_forWhom;
+				u.due = newInfo->m_data;
+				gxUnlookPush(u);
 			}
+			deleteInstance(newInfo);
 		}
 		else
 		{
-			// And on Save, I need to loop through, but not destroy anything, so I pop-push n times, cycling through the queue once
-			// (No random access on queues, and speed not a concern in saveload)
-			const Int fromQueue = (Int)m_pendingUndoShroudReveals.size();
-			for( Int infoIndex = 0; infoIndex < fromQueue; infoIndex++ )
-			{
-				SightingInfo *saveInfo = m_pendingUndoShroudReveals.front();
-				xfer->xferSnapshot(saveInfo);
-				m_pendingUndoShroudReveals.pop();
-				m_pendingUndoShroudReveals.push(saveInfo);
-			}
 			if (m_gxUnlookCount)
 			{
 				// unlookRing: each entry written through a SightingInfo, so the format is unchanged

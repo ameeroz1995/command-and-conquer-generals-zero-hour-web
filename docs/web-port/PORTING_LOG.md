@@ -5829,3 +5829,132 @@ Level within noise. batchScan on is timed once query's pass lands.
   two new [] arrays and the pool step only. soa-58 gates match (referee, collide-hulks, merge8-ai7). moduleCost: allocs
   1340.9 -> 1330.4 / tick, object 39.7 -> 38.4 allocs and 40.7 -> 39.9 us per creation; pairs: work 24.0/27.8/18.4 ->
   24.2/28.0/18.7 and on 24.6/27.6/19.0 vs off 24.4/27.4/18.9 (level). ON (allocations, as phase 12).
+
+## Phase 11 query: job workers never use the game's memory pools (fix for the battle-start stall in live 00068)
+- Cause (collide's capture, job 023445-run): combat's jobWeaponStatus kernel grew a std::vector on a job worker; the
+  game's global operator new / the DMA / MemoryPool are not thread-safe (unlocked fast paths and counters): the pool
+  logged POOL-DOUBLE-FREE, the worker died ("memory access out of bounds") inside the pool, and the game thread then
+  blocked outside wasm (likely on the lock the dead worker held), so it never reached the watchdog in the join.
+- Fix (GameMemory.cpp): job-system workers (thread_local g_gxJobThread, set by GxJobs) never take the pools / DMA. An
+  allocation there (MemoryPool::allocateBlock*, DynamicMemoryAllocator::allocateBytes* — operator new, STL, AsciiString)
+  is a malloc block with a 16-byte marker; freeBlock / freeBytes free marked blocks with free on any thread; a pool or
+  DMA block freed on a worker is queued per worker and freed on the game thread after the join (gxJobsDrainFrees; not
+  after a stall). Every use is counted ("off-pool allocations on workers" in the GXJOBS line), the first 3 printed.
+- Self-test stress (jobSelfTest): workers grow their buckets (freeing buffers the game thread allocated every 7th run),
+  make a local vector, an AsciiString and a pool object. query-jfix, 6 cores, 3 workers: 3776 runs, 0 mismatches,
+  99,951 off-pool allocations, no stall, no POOL-DOUBLE-FREE.
+- jobWeaponStatus ON (the switch that stalled live), 5 battles on 6 cores / 3 workers: all completed, no stall, no
+  POOL-DOUBLE-FREE, 8-30 off-pool allocations per battle (the kernel's call chain does allocate: combat's to remove).
+- Gates (mt): referee and merge8-ai7 36004 match, GXVERIFY 0 mismatches.
+- Bench note: jobWorkers / jobCrashTest are settings, not gxPerf switches, so bench runs don't reset them: pass them
+  explicitly (a stale jobCrashTest: 1 in lane 6 made one self-test run trap on purpose; the watchdog took over).
+
+## Phase 18 query: 24 list-A switches permanent (53e322b, b2a2739, 823972d, 5364289, f81df60)
+- Batches: (1) name maps scriptNames, scriptLookups, upgradeKeys, powerKeys, scienceKeys; (2) script rows areaRows,
+  powerRows, typeCache; (3) searches allyTable, enemySearchSkip, searchSlotSkip, denseCellMask, blockMask, searchCache,
+  searchTable, simdBody, laserFilters, playerKindCounts; (4) memory iterPool, searchArena, unlookRing; (5) fogKeep,
+  fogStamps, snapPatch. New path always; old paths, verify comparisons, gxPerf entries, EM_ASM lines and key-list
+  entries removed; bits left unused (fifth 7-11, 28-29; eighth 25, 26, 29; ninth 24-25; first 28, 30; second 16-19, 24;
+  fourth 14, 15, 30, 31; sixth 8). Search flags stay (still meaningful for searches with no enemy mask / no range).
+- Gates (each batch, mt): referee 9000 and merge8-ai7 36004 match, GXVERIFY 0 mismatches.
+- Timing (6 cores, exclusive, tickTiming off), main-m11a (merge11 base) vs query-p18e, three pairs:
+  strikes 25.9 / 27.0, 25.3 / 25.7 (swapped order), 24.1 / 23.5; armies 21.8 / 22.2, 22.0 / 24.1, 20.8 / 20.6 ms/tick.
+  Means strikes 25.1 vs 25.4: level within noise (the code only drops switch tests and verify-only code).
+- Left for others: combat's iterReuse (fourth word bit 28) no longer does anything (iterPool's free list is always
+  used); collide's store columns fogKept / fogKeptMask are unused now (fogKeep's verify only).
+- Untested: no gate loads a save game (the unlook ring's xfer path).
+## 2026-11-30 (ai): phase 18, the ai lane's 28 list-A switches are permanent
+- Merged perf/low-end (4e77742). Each switch: the new path always taken, the old path and its verify-mode
+  comparison deleted, the Settings entry, EM_ASM line and key-list entries gone, static default bit cleared,
+  the bit left unused.
+- Batches (each gated on mt: referee with verify + merge8-ai7 36004 match):
+  1. 9b6a455 crcRing, jetTargeters, sellVec, groupVec, aiInline (std::list paths and the per-state
+     transitions vector deleted; GxMemberList is vector-only).
+  2. ae6f4f6 stateArray, stateNoMap, attackReuse, attackTests, filterOrder.
+  3. 2adb80d sleepyKeys, passPos, passKeyArray, disabledList, disabledPop, fastRemove, scanLean.
+  4. 4698ef0 dataBehaviors, kernelSimd, rowKernels, jobSlowDeath (slow-death chunks always through
+     gxParallelFor; jobSystem stays the master switch).
+  5. 90698d6 aiWorldIndex, recruitIndex, supplyOnce, teamOneWalk, attackPrioArray, audioNames, lightIter;
+     bench_visual vs batch 4: 0 pixels differ at frames 600 / 1800 / 3600 / 5400.
+- Fallbacks kept where the new path needs them (stale stored positions / indexes fall back to a scan; no
+  controlling player falls back to the world walk; NameKeys < 0 use the map).
+- End timing, battle exclusive (6 cores), draw off, tickTiming off, main-m11a (merge11) vs ai-p18e
+  (A, B, B, A), work ms: armies 20.8 / 23.1 vs 20.5 / 22.7, strikes 24.8 / 27.7 vs 23.3 / 26.4, aftermath
+  16.5 / 18.6 vs 15.9 / 18.3; strikes p99 30.6 / 35.0 vs 28.7 / 32.1; frames > 100 ms strikes 1 / 1 vs 0 / 0.
+  Level to slightly better. Load 4-8.
+## 2026-11-30 — paths, phase 18 (list A permanent), batch 1: route search
+- Merged perf/low-end (4e77742) first.
+- Permanent (old path and its verify comparison deleted; Settings entry, EM_ASM line and key-list entries gone;
+  bits left unused): cellBits (2nd word bit 5), openHeap (2/2; the open list's own fallbacks for a start cell
+  without info stay), lazyFields (2/6), searchKernel (7/4), lineKernel (7/5), nodePool (5/18), pathTail (5/17),
+  routeRing (9/6), pathScratch (9/7), flowFields (1st word bit 25; no longer a match rule: GameInfo no longer sets
+  GXRULE_FLOW_FIELDS and the field path no longer tests it).
+- Gates on paths-p18a (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks.
+
+## 2026-11-30 — paths, phase 18 batch 2: route following + transforms
+- Permanent: cpopSegments (3rd word bit 0; the node walk in computePointOnPath and its verify deleted, the move
+  pass always prepares the flat segments), cpopSimd (4th word bit 18; the scalar flat walk and its verify deleted),
+  xfSame (8th word bit 9).
+- Gates on paths-p18b (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks.
+
+## 2026-11-30 — paths, phase 18 batch 3: drawing switches
+- Permanent (1st word unless noted; bits left unused): fastShaders (bit 4), skipSameUploads (bit 5, the texture
+  upload hash in d3d8.h), unitBatching (bit 12), skipCompare (bit 13), gpuSkinning (bit 14), uiBatching (bit 15),
+  sortBatching (bit 16), freeTextureCopies (bit 19), reuseLayouts (bit 24), rowDraw (3rd word bit 13: client debris
+  is always drawn from rows; its drawable path is deleted).
+- Gates on paths-p18c (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks. bench_visual
+  (referee, paths-p18b vs paths-p18c): 54-80 of 1,773,615 pixels differ per shot, two specks in the top strip;
+  nothing moves.
+- Phase 18 paths timing (6 cores, exclusive, tickTiming off, drawing on), merge11 base (main-m11a) vs all three
+  batches (paths-p18c), work ms armies / strikes / aftermath (p90 ms; frames > 100 ms):
+  base 40.7 / 55.6 / 35.2 (58.0 / 69.2 / 42.4; 5 / 6 / 0) and 38.6 / 47.6 / 30.0 (57.8 / 64.3 / 37.1; 6 / 3 / 0);
+  new 35.5 / 45.8 / 31.8 (49.7 / 59.1 / 38.2; 4 / 1 / 0) and 40.1 / 52.2 / 33.6 (57.8 / 67.1 / 40.6; 6 / 3 / 0).
+  Means base 39.7 / 51.6 / 32.6, new 37.8 / 49.0 / 32.7: level or better. (One new run printed nothing and one ran
+  at load 9.3 with 86 long frames; both re-run, not counted.)
+## Phase 18 (combat): 17 list-A switches permanent
+- Merged perf/low-end (4e77742, merge11) first.
+- Batch 1 (logic, 42825c7): ddiWheel (the delayed-damage list and its walk are gone), histRing (the retail list path
+  is gone; the list stays only for the non-retail code), nameIds, bonusRows (the bonus walk and damageTable's
+  bonus-table half after it are gone: damageTable now only affects its damage table), chooseRows, splashSimd (the
+  verify comparison with the plain walk is gone; the plain walk stays as the fallback when gxSplashSearch declines),
+  jobWeaponStatus (still under the jobSystem master switch).
+- Batch 2 (UI, 8377171): commandSetMap, multiSelectEarlyOut, beaconCount (its verify count gone), selectTypeOnePass
+  (gxBarSwitch gone), uiScanCache.
+- Batch 3 (drawing, 7d5c5c6): robjPool, boneCache, lightCache (gxBoneVerify gone), clipSkip, fireFXQueue (the
+  direct bone-FX path is gone; hidden units with an object still use their logic position).
+- Each: Settings entry, EM_ASM line and key-list entries removed (page JS checked with node --check); bits unused.
+- Gates mt after each batch (combat-p18a / b / c): referee.rep (9000) and merge8-ai7.rep (36004) match.
+  bench_visual combat-p18b vs combat-p18c (referee frames 600 / 1800 / 3600 / 5400): 4 of 1773615 pixels differ in
+  every shot (the same small spot each time; both replays match).
+- 6-core timing (exclusive, tickTiming off), work-ms sums armies + strikes + aftermath, base main-m11a (merge11) vs
+  combat-p18c: m11a 68.4 (load 6.2), p18c 77.4 (load 12.9, skewed), p18c failed run (redone), m11a 71.1 (7.3),
+  p18c 68.8 (4.3), m11a 65.7 (3.1), p18c 63.7 (3.4). Neighbouring pairs at similar load: 71.1 -> 68.8, 65.7 -> 63.7
+  (-3% each): level or better.
+- jobWeaponStatus restored as a switch, default OFF (tenth word bit 13): its kernel's GxChunkOut push_back grows
+  through the game's MemoryPool on a worker, which is not thread-safe; the worker died and gxParallelFor waited
+  forever at battle start (found by collide; live hotfix has it off). Back on once query's GxChunkOut fix lands.
+  jobReload (OFF) has the same pattern. Gates combat-p18d mt: referee.rep and merge8-ai7.rep match; a battle runs
+  to the end.
+- Combat kernels no longer allocate on workers: gxCombatFor reserves each chunk bucket for a whole chunk
+  (GX_JOB_CHUNK entries; both kernels write at most one output per row) on the calling thread before the fork. The
+  "std::vector<ThingTemplate const*>::push_back" in query's trace is the int bucket's push_back folded with it (same
+  4-byte element). Test build with query's 1662df4 applied (not committed here), jobWeaponStatus on, 6 cores, 3
+  workers: battle completes, GXJOBS "off-pool allocations on workers 0" (query saw 8-30 per battle before). Gates
+  combat-p18e mt (without 1662df4): referee.rep and merge8-ai7.rep match. jobWeaponStatus stays OFF here until main
+  lands 1662df4.
+## Phase 18 (collide, 2026-11-30): 22 list-A switches made permanent
+- Switches: cellReuse, circleReuse, collideList, collideSimd, collisionOrder, contactArray, contactTable, crushFirst,
+  destroyVec, fastDestroy, geomColumns, hotInStore, laserPool, lazyStates, leanPairs, objectRows, pairPlace, physJobs
+  (still under jobSystem / physSimd), physReuse, rappelVec, simdPairs, spawnVec. The new path is always taken; the old
+  paths and their verify comparisons are removed (the contact list is the lean pair array only: contactTable's big hash,
+  the linked hash list and PartitionContactListNode are gone; GxListOrVec is gone; the hot-row verify is gone; the
+  scalar broad-phase loop is gone; fastDestroy keeps the scan for native builds only). Settings entries, EM_ASM lines
+  and key-list entries removed; bits left unused. Verify modes of other lanes' switches (fogKeep, physKernel) kept.
+- Batches: 1 (destroyVec .. physJobs, soa-59), 2 (collision / partition, soa-61), 3 (geomColumns, hotInStore,
+  physReuse, soa-62). Referee and merge8-ai7 (36004, mt) match after each; bench_visual soa-58 vs soa-59 on
+  collide-hulks 0.07-0.72 % pixels (the off/off noise is 0-1.03 %).
+- Slips found by the gates: batch 2's cellReuse edit dropped the cell refill (merge8-ai7 desynced at frame 2402 on
+  soa-60; restored), and a removed first line took the second word's 'return' with it (link failed; restored).
+- Timing, battle, exclusive (6 cores), tickTiming false, work ms armies / strikes / aftermath: soa-58 (before)
+  41.5/53.2/36.0 and 40.6/50.7/33.3; soa-62 (after) 42.0/53.3/34.8, 41.8/53.6/35.8, 36.9/51.0/32.2: level. One
+  soa-62 run stopped at logic frame 3 (bench timeout, no error logged); three more ran through.

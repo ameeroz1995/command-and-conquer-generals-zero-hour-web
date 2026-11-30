@@ -2553,13 +2553,11 @@ void GameLogic::processDestroyList()
 {
 	//USE_PERF_TIMER(processDestroyList)
 
-	// web port (destroyVec, ninth word bit 1): this frame's destroys are in m_gxDestroyVec, walked by index
-	// (an entry added while walking is reached, as with the list); the list is then empty.
-	const Bool gxVec = m_gxDestroyVecOn;
-	ObjectPointerListIterator iterator = m_objectsToDestroy.begin();
-	for( size_t gxI = 0; gxVec ? gxI < m_gxDestroyVec.size() : iterator != m_objectsToDestroy.end(); gxVec ? (void)++gxI : (void)iterator++ )
+	// web port (destroyVec, permanent since phase 18): this frame's destroys are a kept vector walked by index
+	// (an entry added while walking is reached, as with the original list).
+	for( size_t gxI = 0; gxI < m_gxDestroyVec.size(); ++gxI )
 	{
-		Object* currentObject = gxVec ? m_gxDestroyVec[gxI] : (*iterator);
+		Object* currentObject = m_gxDestroyVec[gxI];
 
 #ifdef ALLOW_NONSLEEPY_UPDATES
 		for (std::list<UpdateModulePtr>::iterator it = m_normalUpdates.begin(); it != m_normalUpdates.end(); /* nothing */)
@@ -2603,11 +2601,10 @@ void GameLogic::processDestroyList()
 		}
 
 #ifdef __EMSCRIPTEN__
-		// Web port (Settings switch fastDestroy, page switch bit 20): an object's sleepy updates are
+		// Web port (fastDestroy, permanent since phase 18): an object's sleepy updates are
 		// its own behavior modules' updates (registerObject), so take them from the object and put
 		// them in heap order, instead of scanning every update in the world for each destroyed
 		// object. Same modules, same order, same erases: the simulation is unchanged.
-		if (GLES3_Page_Switches() & 1048576)
 		{
 			for (BehaviorModule** b = currentObject->getBehaviorModules(); b && *b && numSUO < MAX_SUO; ++b)
 			{
@@ -2623,19 +2620,8 @@ void GameLogic::processDestroyList()
 			}
 			std::sort(sleepyUpdatesForThisObject, sleepyUpdatesForThisObject + numSUO,
 				[](UpdateModulePtr x, UpdateModulePtr y) { return x->friend_getIndexInLogic() < y->friend_getIndexInLogic(); });
-			if (GLES3_Page_Switches() & 2097152)
-			{	// verification (page switch bit 21, Module.gxVerify = 1): the old scan must find exactly the same list
-				UpdateModulePtr old[MAX_SUO]; Int n = 0;
-				for (std::vector<UpdateModulePtr>::iterator it2 = m_sleepyUpdates.begin(); it2 != m_sleepyUpdates.end(); ++it2)
-					if ((*it2)->friend_getObject() == currentObject && n < MAX_SUO) old[n++] = *it2;
-				extern int gx_verify_mismatch, gx_verify_checked;
-				gx_verify_checked++;
-				if (n != numSUO || !std::equal(old, old + n, sleepyUpdatesForThisObject)) { gx_verify_mismatch++; printf("GXVERIFY mismatch: object %u, old %d new %d\n", currentObject->getID(), n, numSUO); }
-				if (gx_verify_checked % 500 == 0) printf("GXVERIFY destroy lists checked %d, mismatches %d\n", gx_verify_checked, gx_verify_mismatch);
-			}
 		}
-		else
-#endif
+#else
 		for (std::vector<UpdateModulePtr>::iterator it2 = m_sleepyUpdates.begin(); it2 != m_sleepyUpdates.end(); ++it2)
 		{
 			UpdateModulePtr u = *it2;
@@ -2644,6 +2630,7 @@ void GameLogic::processDestroyList()
 				sleepyUpdatesForThisObject[numSUO++] = u;
 			}
 		}
+#endif
 
 		for (--numSUO; numSUO >= 0; --numSUO)
 		{
@@ -2660,9 +2647,9 @@ void GameLogic::processDestroyList()
 		if (currentObject->m_gxDisabledListed)	// web port: and from the list of disabled objects
 		{
 			const Int di = currentObject->m_gxDisabledIdx;
-			if (gxSweepOn(GXSW_DISABLED_POP) && di >= 0 && di < (Int)m_gxDisabledObjs.size() && m_gxDisabledObjs[di] == currentObject)
+			if (di >= 0 && di < (Int)m_gxDisabledObjs.size() && m_gxDisabledObjs[di] == currentObject)
 			{
-				// disabledPop: swap-and-pop by the stored index (the list is sorted by m_gxListSeq every frame)
+				// swap-and-pop by the stored index (the list is sorted by m_gxListSeq every frame)
 				m_gxDisabledObjs[di] = m_gxDisabledObjs.back();
 				m_gxDisabledObjs[di]->m_gxDisabledIdx = di;
 				m_gxDisabledObjs.pop_back();
@@ -2683,10 +2670,9 @@ void GameLogic::processDestroyList()
 			Object::friend_deleteInstance(currentObject);//actual delete
 	}
 
-	m_objectsToDestroy.clear();//list full of bad pointers now, clear it.  If anyone's deletion resulted
+	//list full of bad pointers now, clear it.  If anyone's deletion resulted
 	//in the request for a new deletion (sub-object), the new object was added to the end of this list.
 	m_gxDestroyVec.clear();
-	m_gxDestroyVecOn = (GLES3_Page_Switches9() & 2) != 0;	// destroyVec: picked while both are empty, so toggling stays exact
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2708,9 +2694,9 @@ static unsigned long long gxPassKeyOf(NameKeyType nk)
 static unsigned long long gxPassKey(UpdateModulePtr u)
 {
 	const NameKeyType nk = u->getModuleNameKey();
-	if (gxSweepOn(GXSW_PASS_KEY) && nk >= 0)
+	if (nk >= 0)
 	{
-		// passKeyArray: the kind part of the key by NameKey in an array (~0 = not computed yet)
+		// the kind part of the key by NameKey in an array (~0 = not computed yet)
 		static std::vector<unsigned long long> byNk;
 		if ((size_t)nk >= byNk.size()) byNk.resize((size_t)nk + 64, ~0ull);
 		unsigned long long &k = byNk[nk];
@@ -2743,8 +2729,8 @@ void GameLogic::gxPassMerge()
 		list.resize(w);
 	}
 	gxPassMergeJoin();
-	if (changed && gxSweepOn(GXSW_PASS_POS))
-		for (Int ph = 0; ph < 4; ++ph)	// passPos: each entry's position, for gxPassRemove
+	if (changed)
+		for (Int ph = 0; ph < 4; ++ph)	// each entry's position, for gxPassRemove
 			for (size_t k = 0; k < m_gxPass[ph].size(); ++k)
 				m_gxPass[ph][k].u->friend_setPassPos((Int)k);
 }
@@ -2755,9 +2741,9 @@ static const Int GX_MISC_BIT0 = 60;
 Int GameLogic::gxKindOf(UpdateModulePtr u, Bool create)
 {
 	const NameKeyType nk = u->getModuleNameKey();
-	if (gxSweepOn(GXSW_PASS_KEY) && nk >= 0)
+	if (nk >= 0)
 	{
-		// passKeyArray: the kind index by NameKey (-1 none yet); kept by the same pushes and clears
+		// the kind index by NameKey (-1 none yet); kept by the same pushes and clears
 		if ((size_t)nk < m_gxKindByNk.size() && m_gxKindByNk[nk] >= 0 && m_gxKindByNk[nk] < (Int)m_gxKinds.size()
 				&& m_gxKinds[m_gxKindByNk[nk]].nk == nk)
 			return m_gxKindByNk[nk];
@@ -2921,13 +2907,10 @@ void GameLogic::gxPassRemove(UpdateModulePtr u)
 		return;
 	}
 	std::vector<GxPassEntry> &list = m_gxPass[u->friend_getNextCallPhase() & 3];
-	if (gxSweepOn(GXSW_PASS_POS))
-	{
-		// passPos: the stored position, if it still holds this module (else the scans below)
-		const Int p = u->friend_getPassPos();
-		if (p >= 0 && p < (Int)list.size() && list[p].u == u) { list[p].u = nullptr; u->friend_setIndexInLogic(-1); return; }
-		if (p >= 0 && p < (Int)m_gxPassJoin.size() && m_gxPassJoin[p].u == u) { m_gxPassJoin[p].u = nullptr; u->friend_setIndexInLogic(-1); return; }
-	}
+	// the stored position, if it still holds this module (else the scans below)
+	const Int p = u->friend_getPassPos();
+	if (p >= 0 && p < (Int)list.size() && list[p].u == u) { list[p].u = nullptr; u->friend_setIndexInLogic(-1); return; }
+	if (p >= 0 && p < (Int)m_gxPassJoin.size() && m_gxPassJoin[p].u == u) { m_gxPassJoin[p].u = nullptr; u->friend_setIndexInLogic(-1); return; }
 	for (size_t k = 0; k < list.size(); ++k)
 		if (list[k].u == u) { list[k].u = nullptr; u->friend_setIndexInLogic(-1); return; }
 	for (size_t k = 0; k < m_gxPassJoin.size(); ++k)
@@ -3228,15 +3211,6 @@ void GameLogic::eraseSleepyUpdate(Int i)
 }
 
 // ------------------------------------------------------------------------------------------------
-static inline Bool gxSleepyKeys()
-{
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches2();
-	return (GLES3_Page_Switches2() & 2) != 0;
-#else
-	return false;
-#endif
-}
 
 inline Bool isLowerPriority(const UpdateModulePtr a, const UpdateModulePtr b)
 {
@@ -3324,8 +3298,7 @@ Int GameLogic::rebalanceParentSleepyUpdate(Int i)
 
 	Int parent = ((i+1)>>1)-1;
 	UnsignedInt* key = m_gxSleepyKey.data();
-	const Bool keys = gxSleepyKeys();
-	while (parent >= 0 && (keys ? key[parent] > key[i] : isLowerPriority(m_sleepyUpdates[parent], m_sleepyUpdates[i])))
+	while (parent >= 0 && key[parent] > key[i])
 	{
 		UpdateModulePtr a = m_sleepyUpdates[parent];
 		UpdateModulePtr b = m_sleepyUpdates[i];
@@ -3361,7 +3334,6 @@ Int GameLogic::rebalanceChildSleepyUpdate(Int i)
 #if 1
 	UpdateModulePtr* pI = &m_sleepyUpdates[i];
 	UnsignedInt* key = m_gxSleepyKey.data();
-	const Bool keys = gxSleepyKeys();
 
 	// our children are i*2 and i*2+1
   Int child = ((i)<<1)+1;
@@ -3371,14 +3343,14 @@ Int GameLogic::rebalanceChildSleepyUpdate(Int i)
   while (pChild < pSZ)
 	{
 		// choose the higher-priority of the two children; we must be higher-pri than that.
-		if (pChild < pSZ-1 && (keys ? key[child] > key[child+1] : isLowerPriority(*pChild, *(pChild+1))))
+		if (pChild < pSZ-1 && key[child] > key[child+1])
 		{
       ++pChild;
 			++child;
 		}
 
 		// if we're higher-pri than our children, we're done.
-		if (!(keys ? key[i] > key[child] : isLowerPriority(*pI, *pChild)))
+		if (!(key[i] > key[child]))
 		{
 			break;
 		}
@@ -3441,23 +3413,6 @@ void GameLogic::rebalanceSleepyUpdate(Int i)
 	// every change of a queued module's priority is followed by this call at its index
 	m_gxSleepyKey[i] = m_sleepyUpdates[i]->friend_getPriority();
 	gxCount(GXC_HEAP_PUSHES);
-#ifdef __EMSCRIPTEN__
-	if (GLES3_Page_Switches() & 2097152)	// verify mode: now and then, every stored key against its module
-	{
-		static int n = 0;
-		if (++n % 4000 == 0)
-		{
-			extern int gx_verify_mismatch, gx_verify_checked;
-			for (size_t k = 0; k < m_sleepyUpdates.size(); ++k, ++gx_verify_checked)
-				if (m_gxSleepyKey[k] != m_sleepyUpdates[k]->friend_getPriority())
-				{
-					++gx_verify_mismatch;
-					printf("GXVERIFY sleepy key mismatch at %d\n", (int)k);
-				}
-			printf("GXVERIFY sleepy keys checked %d, mismatches %d\n", gx_verify_checked, gx_verify_mismatch);
-		}
-	}
-#endif
 
 	i = rebalanceParentSleepyUpdate(i);
 	i = rebalanceChildSleepyUpdate(i);
@@ -4378,7 +4333,6 @@ void GameLogic::update()
 			// (each phase's AI pass lists and the heap's entries due now) so one search serves them all
 			static std::vector<UpdateModulePtr> km; km.clear();
 			// scanLean (sixth word bit 29): only modules due this tick go to the sort (the kernel skips the rest anyway)
-			const Bool gxLean = gxSweepOn(GXSW_SCAN_LEAN);
 			for (size_t oi = 0; oi < m_gxKindOrder.size(); ++oi)
 			{
 				GxKind &kd = m_gxKinds[m_gxKindOrder[oi]];
@@ -4389,7 +4343,7 @@ void GameLogic::update()
 					const int sl = ks[q];
 					if (!TheGxUnitStore.obj[sl]) continue;
 					const int id = TheGxUnitStore.id[sl];
-					if (id < (int)kd.modById.size() && kd.modById[id] && (!gxLean || kd.modById[id]->friend_getNextCallFrame() == now)) km.push_back(kd.modById[id]);
+					if (id < (int)kd.modById.size() && kd.modById[id] && kd.modById[id]->friend_getNextCallFrame() == now) km.push_back(kd.modById[id]);
 				}
 			}
 			for (Int ph = 0; ph < 4; ++ph)	// AI kinds without a bit of their own run from the misc lists
@@ -4402,7 +4356,7 @@ void GameLogic::update()
 					const int id = TheGxUnitStore.id[sl];
 					if (id >= (int)m_gxMiscById[ph].size()) continue;
 					for (UpdateModulePtr u : m_gxMiscById[ph][id])
-						if ((!gxLean || u->friend_getNextCallFrame() == now) && u->getAIUpdateInterface()) km.push_back(u);
+						if (u->friend_getNextCallFrame() == now && u->getAIUpdateInterface()) km.push_back(u);
 				}
 			}
 			const UnsignedInt lim = (now << 2) | 3;
@@ -4412,7 +4366,7 @@ void GameLogic::update()
 			{
 				const size_t i = st.back(); st.pop_back();
 				if (i >= m_sleepyUpdates.size() || m_gxSleepyKey[i] > lim) continue;
-				if ((!gxLean || m_sleepyUpdates[i]->friend_getNextCallFrame() == now) && m_sleepyUpdates[i]->getAIUpdateInterface()) km.push_back(m_sleepyUpdates[i]);
+				if (m_sleepyUpdates[i]->friend_getNextCallFrame() == now && m_sleepyUpdates[i]->getAIUpdateInterface()) km.push_back(m_sleepyUpdates[i]);
 				if (m_gxHeap4) { st.push_back(4 * i + 4); st.push_back(4 * i + 3); st.push_back(4 * i + 2); st.push_back(4 * i + 1); }	// heap4: a 4-ary heap's children
 				else { st.push_back(2 * i + 2); st.push_back(2 * i + 1); }
 			}
@@ -4804,12 +4758,6 @@ void GameLogic::gxNoteDisabled( Object *obj )
 
 void GameLogic::gxCheckDisabledObjects()
 {
-#ifdef __EMSCRIPTEN__
-	extern int GLES3_Page_Switches3();
-	const Bool flat = (GLES3_Page_Switches3() & 256) != 0;
-#else
-	const Bool flat = FALSE;
-#endif
 	if (!m_gxDisabledListValid)
 	{
 		// rebuild: number the list from the tail up, and list the disabled objects
@@ -4825,51 +4773,13 @@ void GameLogic::gxCheckDisabledObjects()
 	}
 	std::sort(m_gxDisabledObjs.begin(), m_gxDisabledObjs.end(),
 		[](const Object *a, const Object *b) { return a->m_gxListSeq > b->m_gxListSeq; });
-#ifdef __EMSCRIPTEN__
-	if (GLES3_Page_Switches() & 2097152)	// verify mode: the list's disabled objects, in order, are the walk's
+	// checkDisabledStatus only clears; an object newly disabled meanwhile is appended and seen next frame
+	const size_t n = m_gxDisabledObjs.size();
+	for (size_t k = 0; k < n; ++k)
 	{
-		extern int gx_verify_mismatch, gx_verify_checked;
-		static std::vector<Object *> walk;
-		walk.clear();
-		UnsignedInt prev = 0xffffffff;
-		Bool bad = FALSE;
-		for (Object *obj = m_objList; obj; obj = obj->getNextObject())
-		{
-			if (obj->m_gxListSeq >= prev) bad = TRUE;	// list order must be descending numbers
-			prev = obj->m_gxListSeq;
-			if (obj->isDisabled()) walk.push_back(obj);
-		}
-		size_t k = 0;
-		for (Object *obj : m_gxDisabledObjs)
-			if (obj->isDisabled()) { if (k >= walk.size() || walk[k] != obj) bad = TRUE; ++k; }
-		if (k != walk.size()) bad = TRUE;
-		++gx_verify_checked;
-		if (bad) ++gx_verify_mismatch;
-		if (bad || getFrame() % 300 == 0)
-			printf("GXVERIFY disabled list (%d listed, %d disabled) checked %d, mismatches %d\n",
-				(int)m_gxDisabledObjs.size(), (int)walk.size(), gx_verify_checked, gx_verify_mismatch);
-	}
-#endif
-	if (!flat)
-	{
-		for( Object *obj = m_objList; obj; obj = obj->getNextObject() )
-		{
-			if( obj->isDisabled() )
-			{
-				obj->checkDisabledStatus();
-			}
-		}
-	}
-	else
-	{
-		// checkDisabledStatus only clears; an object newly disabled meanwhile is appended and seen next frame
-		const size_t n = m_gxDisabledObjs.size();
-		for (size_t k = 0; k < n; ++k)
-		{
-			Object *obj = m_gxDisabledObjs[k];
-			if (obj->isDisabled())
-				obj->checkDisabledStatus();
-		}
+		Object *obj = m_gxDisabledObjs[k];
+		if (obj->isDisabled())
+			obj->checkDisabledStatus();
 	}
 	// drop the objects that are no longer disabled
 	size_t w = 0;
@@ -5023,10 +4933,7 @@ void GameLogic::destroyObject( Object *obj )
 	}
 
 	// add to end of destruction list, in case something is being destroyed and trying to destroy subobjects
-	if (m_gxDestroyVecOn)	// web port: destroyVec (ninth word bit 1)
-		m_gxDestroyVec.push_back(obj);
-	else
-		m_objectsToDestroy.push_back(obj);
+	m_gxDestroyVec.push_back(obj);	// web port: destroyVec (permanent)
 
 	// run any on destroy logic internal to the object
 	obj->onDestroy();

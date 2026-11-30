@@ -307,18 +307,10 @@ Bool StealthUpdate::allowedToStealth( Object *stealthOwner ) const
 
 		//If we can't find an active black market, then we can't stealth.
 		Bool blackMarket = FALSE;
-		// web port (hash-map sweep #18, playerKindCounts): no black market at all -> no walk (same answer)
+		// web port (hash-map sweep #18, playerKindCounts, permanent since phase 18): no black market at all -> no walk
 		Player *gxOwner = self->getControllingPlayer();
-		const Bool gxSkip = (GLES3_Page_Switches5() & 128) && TheGxUnitStore.kindCount(gxOwner->getPlayerIndex(), GxUnitStore::GXK_BLACK_MARKET) == 0;
-		if (!gxSkip || (GLES3_Page_Switches() & 2097152))
+		if (TheGxUnitStore.kindCount(gxOwner->getPlayerIndex(), GxUnitStore::GXK_BLACK_MARKET) != 0)
 			gxOwner->iterateObjects( isBlackMarket, &blackMarket );
-		if (gxSkip && (GLES3_Page_Switches() & 2097152))
-		{
-			static Int checked = 0, bad = 0;
-			++checked;
-			if (blackMarket) { ++bad; blackMarket = FALSE; }
-			if (bad || checked % 100 == 0) printf("GXVERIFY playerKindCounts black market checked %d, mismatches %d\n", checked, bad);
-		}
 		if( !blackMarket )
 		{
 			return FALSE;
@@ -601,7 +593,7 @@ UpdateSleepTime StealthUpdate::calcSleepTime() const
 //-------------------------------------------------------------------------------------------------
 /** The update callback. */
 //-------------------------------------------------------------------------------------------------
-// Round 5 (rowKernels, fourth word bit 12): the pure per-frame math of the update as a kernel.
+// Round 5 (rowKernels, permanent in phase 18): the pure per-frame math of the update as a kernel.
 // Kernel. Reads: the row's pulse phase and rate, disguise transition frames and direction, granted
 // frames, the copied module data. Writes: next only. No allocation, events, RNG or globals (Sin is a
 // pure function). The apply step (update) uses a piece only when its inputs are unchanged.
@@ -683,7 +675,7 @@ UpdateSleepTime StealthUpdate::update()
 	}
 
 	// apply step: the kernel's output for this row (run over the pool at the first apply of the frame)
-	if ((GLES3_Page_Switches4() & 4096) && R().m_gxNext.stamp != now + 1)
+	if (R().m_gxNext.stamp != now + 1)
 	{
 		GxComponentPool<StealthUpdateRow> &t = GxComponentPool<StealthUpdateRow>::the();
 		gxStealthKernel(t, 0, t.size(), now);
