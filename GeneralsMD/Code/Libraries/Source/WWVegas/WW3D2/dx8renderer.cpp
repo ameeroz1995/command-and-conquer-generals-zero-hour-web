@@ -1355,7 +1355,7 @@ void DX8SkinFVFCategoryContainer::Render()
 	// GPU skinning this frame: switched on, an opaque container, and no material passes waiting
 	// (those draw the meshes again from the CPU-deformed vertices).
 	extern int GLES3_Page_Switches();
-	const bool gxGpuSkin = (GLES3_Page_Switches() & 16384) && !sorting && visible_matpass_head == nullptr;
+	const bool gxGpuSkin = !sorting && visible_matpass_head == nullptr	/* (gpuSkinning, permanent) */;
 	bool gxFirstSkinPass = true;
 #endif
 	while (renderedVertexCount < VisibleVertexCount)
@@ -1940,15 +1940,11 @@ void DX8TextureCategoryClass::Render()
 
 	bool renderTasksRemaining=false;
 
-#ifdef __EMSCRIPTEN__
-	const bool batch_units = (GLES3_Page_Switches() & 4096) != 0;
-#else
-	const bool batch_units = true;
-#endif
+	// (unitBatching, permanent since phase 18: identical unit parts are always drawn together)
 	// The tasks arrive object by object (hull, turret, hull, turret...); the batching below only
 	// joins neighbours, so the tasks of one polygon renderer are first brought together. These
 	// are depth-tested meshes of one texture and shader: their order doesn't change the picture.
-	if (batch_units && render_task_head && render_task_head->Get_Next_Visible() && render_task_head->Get_Next_Visible()->Get_Next_Visible()) {
+	if (render_task_head && render_task_head->Get_Next_Visible() && render_task_head->Get_Next_Visible()->Get_Next_Visible()) {
 		static std::vector<PolyRenderTaskClass*> order;
 		order.clear();
 		for (PolyRenderTaskClass * t = render_task_head; t; t = t->Get_Next_Visible()) order.push_back(t);
@@ -2020,7 +2016,7 @@ void DX8TextureCategoryClass::Render()
 	}
 
 	// Skins: one draw for every mesh here that stands in the same light (see gx_skin_merge_ib).
-	for (int round = 0; batch_units && gx_skin_merge_ib && round < 8; round++) {
+	for (int round = 0; gx_skin_merge_ib && round < 8; round++) {
 		static std::vector<PolyRenderTaskClass*> group;
 		group.clear();
 		LightEnvironmentClass * lenv0 = nullptr;
@@ -2105,7 +2101,7 @@ void DX8TextureCategoryClass::Render()
 		// Tank treads carry a Material_Override (their own texture scroll) as user data. They can
 		// still be batched: the scroll goes along per instance (tread_mapper != nullptr).
 		LinearOffsetTextureMapperClass * tread_mapper = nullptr;
-		if (batch_units && mesh->Get_User_Data() && *(int *)mesh->Get_User_Data() == RenderObjClass::USER_DATA_MATERIAL_OVERRIDE) {
+		if (mesh->Get_User_Data() && *(int *)mesh->Get_User_Data() == RenderObjClass::USER_DATA_MATERIAL_OVERRIDE) {
 			TextureMapperClass * mp = vmaterial ? vmaterial->Peek_Mapper() : nullptr;
 			if (mp && mp->Mapper_ID() == TextureMapperClass::MAPPER_ID_LINEAR_OFFSET) tread_mapper = (LinearOffsetTextureMapperClass *)mp;
 		}
@@ -2113,9 +2109,9 @@ void DX8TextureCategoryClass::Render()
 		// each with its own opacity in its draw block; a batch is all solid or all see-through.
 		const bool fade_ok = (GLES3_Page_Switches3() & 32768) && GXW_On();
 		const bool fading = mesh->Get_Alpha_Override() != 1.0f;
-		bool can_instance = batch_units && !mesh->Peek_Model()->Get_Flag(MeshModelClass::SKIN) && !is_sorting && !renderer->Is_Strip() && (!fading || (fade_ok && !tread_mapper)) && !mesh->Is_Additive() && (!mesh->Get_User_Data() || tread_mapper) && (!DX8RendererDebugger::Is_Enabled() || !mesh->Is_Disabled_By_Debugger());
+		bool can_instance = !mesh->Peek_Model()->Get_Flag(MeshModelClass::SKIN) && !is_sorting && !renderer->Is_Strip() && (!fading || (fade_ok && !tread_mapper)) && !mesh->Is_Additive() && (!mesh->Get_User_Data() || tread_mapper) && (!DX8RendererDebugger::Is_Enabled() || !mesh->Is_Disabled_By_Debugger());
 
-		if (batch_units && !can_instance) {
+		if (!can_instance) {
 			const int why = mesh->Peek_Model()->Get_Flag(MeshModelClass::SKIN) ? 0 : is_sorting ? 1 : renderer->Is_Strip() ? 2 :
 				mesh->Get_Alpha_Override() != 1.0f ? 3 : mesh->Is_Additive() ? 4 : 5;
 			gx_inst_why[why]++;

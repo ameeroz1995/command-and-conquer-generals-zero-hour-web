@@ -469,10 +469,8 @@ void GLES3_Begin_Scene() {
         g_PageSwitches2 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return (o.contactTable === false ? 0 : 1)   // bit 0: touching-pair table sized for big battles (PartitionManager.cpp)
-                 | (o.openHeap === false ? 0 : 4)   // bit 2: route search candidates in a heap instead of a sorted list (AIPathfind.cpp)
+
                  | (o.contactArray === false ? 0 : 8)   // bit 3: touching pairs kept in flat arrays, nothing allocated per pair (PartitionManager.cpp; same game)
-                 | (o.cellBits === false ? 0 : 32)   // bit 5: route searches read a bitmap of occupied cells (AIPathfind.cpp; same game)
-                 | (o.lazyFields === false ? 0 : 64)   // bit 6: flow fields computed only as far as the units asking (AIPathfind.cpp; same routes)
                  | (o.coarseStart === false ? 0 : 128)   // bit 7: match rule coarseStart, units follow the zone-level route while their full route is queued (AIUpdate.cpp)
                  | (o.lazyScans === true ? 4096 : 0)   // bit 12: routine enemy scans that find nothing wait twice as long (AIUpdate.cpp; match rule)
                  | (o.sharedRoutes === true ? 8192 : 0)   // bit 13: units sent to one point plan to free spots near it, sharing its route (AIUpdate.cpp; match rule)
@@ -504,7 +502,7 @@ void GLES3_Begin_Scene() {
                  | (o.kindKernels === false ? 0 : 128)   // bit 7: per-kind kernels under updatePasses; off = match rule kindKernelsOff, the host / replay decide (GameLogic.cpp)
                  | (o.hotInStore === false ? 0 : 4)   // bit 2: objects' position, status, disabled mask, layer, geometry, angle and transform live in the unit store's columns (GxUnitStore.h, Object.h, Thing.h; same game)
                  | (o.simdSearch === true ? 8192 : 0)   // bit 13: store-list range searches cull 4 units at a time with wasm SIMD (PartitionManager.cpp; same game; off: 0.2 ms/tick slower on pinned no-draw)
-                 | (o.cpopSimd === false ? 0 : 262144)   // bit 18: with cpopSegments, the closest route segment found 8 segments per loop with wasm SIMD (AIPathfind.cpp; same game)
+
                  | (o.tickTiming === true ? 65536 : 0)   // bit 16 (measuring only, off): per-tick logic / system ms, work counters, frame p99 as GXTIME lines (Common/GxTime.h)
                  | (o.physSimd === true ? 1 : 0)   // bit 0: with physBulk, physics integration for all due units in one SIMD pass over the store columns (PhysicsUpdate.cpp; rides on match rule physBulk)
                  | (o.collideSimd === false ? 0 : 2)   // bit 1: with storePairs, the broad phase's distance cut 4 units per instruction over per-cell blocks (PartitionManager.cpp; same pairs as storePairs)
@@ -532,8 +530,6 @@ void GLES3_Begin_Scene() {
         g_PageSwitches9 = EM_ASM_INT({
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             return 0   // ninth word (phase 13): collide 0-5, paths 6-11, combat 12-17, ai 18-23, query 24-29, main 30-31
-                 | (o.routeRing === true ? 64 : 0)   // bit 6 (paths, phase 12 ring #6): route waiting lists read from a head index, "already queued?" from per-unit counts (AIPathfind.cpp; same game)
-                 | (o.pathScratch === true ? 128 : 0)   // bit 7 (paths, phase 12 arena): route-search scratch lists (open heap, refine points, flow-field cells) keep their storage between searches (AIPathfind.cpp; same game)
                  | (o.moveJobs === true ? 256 : 0)   // bit 8 (paths, phase 11): the move pass's route-point, heading and ground kernels as job-core fork/joins (AIUpdate.cpp; same game)
                  | (o.ddiWheel === false ? 0 : 16384)   // bit 14 (combat, phase 12): delayed weapon damage in a 64-frame timing wheel, same order (Weapon.cpp; exact)
                  | (o.nameIds === false ? 0 : 65536)   // bit 16 (combat, phase 12): per-unit sound names on deaths / rapid fire kept as strings, not built per call (EjectPilotDie, FiringTracker; exact)
@@ -562,7 +558,6 @@ void GLES3_Begin_Scene() {
                  | (o.liveCountRows === true ? 268435456 : 0)   // bit 28 (query): counts of a player's live units of some types (script check "player lost object type" and others) read the per-type index, not every unit (Player.cpp; same game)
                  | (o.physKernel === true ? 128 : 0)   // bit 7 (paths): with physSimd (rides on match rule physBulk), the bulk pass also looks up each due unit's ground height at its next position (PhysicsUpdate.cpp; same game as physBulk)
                  | (o.locoKernel === true ? 256 : 0)   // bit 8 (paths): the locomotor's two terrain checks at each served unit's position computed in the movement pass before anyone moves (AIUpdate.cpp, Locomotor.cpp; same game)
-                 | (o.xfSame === true ? 512 : 0)   // bit 9 (paths): a transform change that leaves the matrix, position and angle bit-for-bit the same skips the reactions (Object.cpp; same game)
                  | (o.triggerMask === true ? 1024 : 0)   // bit 10 (paths): a moved unit tests only the trigger areas whose bounds touch its 64-unit cell (PolygonTrigger.cpp, Object.cpp; same game)
                  | (o.xfNoColumns === true ? 2048 : 0)   // bit 11 (paths): with geomColumns, the transform is not copied into the store's plain columns; the direction reads the stored matrix (GxUnitStore.h; same game)
                  | (o.drawSync === true ? 64 : 0)   // bit 6 (paths): an object's transform change reaches its drawable's draw modules on their next use, the next change or before the client update (Drawable.cpp; same game)
@@ -582,8 +577,6 @@ void GLES3_Begin_Scene() {
             return 0   // seventh word: bit 0 collide, 1-31 spare
                  | (o.aiScripts === false ? 0 : 1)   // bit 0 (collide): the skirmish / multiplayer AI scripts (Data/Scripts/*.scb, loose files) are loaded at boot (EmscriptenMain.cpp, which reads the same setting at boot; changes the game: off for recordings made before 2c7e213)
                  | (o.splashFlat === true ? 256 : 0)   // bit 8 (combat, straight-line kernels): splash near-slot pass over restrict column pointers with branchless compaction into a sized buffer (PartitionManager.cpp; same game)
-                 | (o.searchKernel === false ? 0 : 16)   // bit 4 (paths): route-search line walk without per-step virtual calls; terrain-only movement checks answered from the footprint bounds (AIPathfind.cpp; same game)
-                 | (o.lineKernel === false ? 0 : 32)   // bit 5 (paths): with searchKernel, the route search's line walk calls its step directly and makes the terrain-only check inline (AIPathfind.cpp; same game)
                  | (o.passKernel === true ? 64 : 0);   // bit 6 (paths): isLinePassable (route following, every moving unit) walks with its step called directly and the crusher test once (AIPathfind.cpp; same game)
         });
         g_PageSwitches6 = EM_ASM_INT({
@@ -610,8 +603,6 @@ void GLES3_Begin_Scene() {
 
                  | (o.geomColumns === false ? 0 : 16)   // bit 4 (value 16): with hotInStore, geometry and transform also as plain store columns read by the partition fill, collision z test and direction (GxUnitStore.h; same game)
                  | (o.failCache === false ? 0 : 524288)   // bit 19: match rule failCache (rule word 2 bit 0), a terrain-only route search that failed is answered again from a list until an obstacle, cell type or zone changes (AIPathfind.cpp)
-                 | (o.nodePool === false ? 0 : 262144)   // bit 18: freed route points and routes reused from a stack before the pool's blobs (GameMemory.cpp; same game)
-                 | (o.pathTail === false ? 0 : 131072)   // bit 17: a route point is linked after the kept tail instead of walking the route to its end (AIPathfind.cpp; same game)
                  | (o.orderQueue === false ? 0 : 65536)   // bit 16: match rule orderQueue, a group order does no route search on its tick; the kinds' routes are searched in the route queue (AIGroup.cpp)
                  | (o.locoSimd === false ? 0 : 2);   // bit 1 (value 2): match rule locoSimd, locomotor headings by a fixed polynomial atan2, 4 movers per wasm SIMD op (Locomotor.cpp, GxLocoAngle.h)
         });
@@ -623,12 +614,10 @@ void GLES3_Begin_Scene() {
                  | (o.uiMerge === false ? 0 : 268435456)   // bit 28: consecutive interface pictures with one texture drawn together (render2d.cpp)
                  | (o.lightDrawableUpdate === false ? 0 : 1024)   // bit 10: off-screen units skip their per-frame visual update on 3 frames of 4 when nothing with a visible end is under way (GameClient.cpp, Drawable.cpp; drawing only)
                  | (o.lightSounds === false ? 0 : 2048)   // bit 11: sounds of off-screen units follow them every 6th call; deaths still stop them at once (MilesAudioManager.cpp; sound only)
-                 | (o.rowDraw === false ? 0 : 8192)   // bit 13: debris and projectile rows drawn from pooled models, no per-piece Drawable (GXRowDraw.cpp; drawing only)
                  | (o.rowFade === true ? 16384 : 0)   // bit 14 (off: see-through pieces are drawn one by one, +2.5 ms in strikes): rows (debris, projectiles) fade out through the see-through pass instead of sinking (GXRowDraw.cpp, W3DScene.cpp; drawing only)
                  | (o.rowAlpha === false ? 0 : 32768)   // bit 15: fading rows stay in the batched unit draw, each with its own opacity (WebGPU only; dx8renderer.cpp, gles3_webgpu.cpp, W3DScene.cpp; drawing only)
                  | (o.lightOffscreen === false ? 0 : 33554432)   // bit 25: units and particle systems off screen do less per-frame visual work (W3DView.cpp, ParticleSys.cpp; drawing only)
                  | (o.sortMaterials === false ? 0 : 67108864)   // bit 26: see-through draws with equal materials merge (sortingrenderer.cpp)
-                 | (o.cpopSegments === false ? 0 : 1)   // bit 0: route-following reads each route's segments from one flat array (AIPathfind.cpp; same game)
                  | (o.moveAfterTick === true ? 2 : 0)   // bit 1: match rule moveAfterTick, every unit's locomotion in one pass at the end of the tick (AIUpdate.cpp)
                  | (o.groupRoute === true ? 4 : 0)   // bit 2: match rule groupRoute, one route search per group order (AIGroup.cpp)
                  | (o.routeQueue === true ? 8 : 0)   // bit 3: match rule routeQueue, no dropped route requests (AIPathfind.cpp)
@@ -658,24 +647,16 @@ void GLES3_Begin_Scene() {
             var o = (window.GeneralsX && window.GeneralsX.opt) || {};
             var gc = Module.gxGroundCache !== 0 && o.groundCache !== false && !!st && st.antialias === false;
             return (Module.gxShroudFold === 0 || o.shroudFold === false ? 0 : 1) | (Module.gxTerrainCull === 0 || o.terrainCull === false ? 0 : 2)
-                 | (pace ? 4 : 0) | (gc ? 8 : 0) | (o.fastShaders === false ? 0 : 16) | (o.skipSameUploads === false ? 0 : 32)
+                 | (pace ? 4 : 0) | (gc ? 8 : 0)   // bits 4 (fastShaders) and 5 (skipSameUploads): permanent since phase 18, unused
                  | (o.asyncSounds === false ? 0 : 64)
                  // Pan cache (experiment, off unless switched on): bit 7, and in bits 8-11 how many
                  // frames one real ground draw serves while the camera moves (Module.gxPanFrames, 3).
                  | (o.panCache === true ? 128 : 0) | ((Math.max(2, Math.min(8, Module.gxPanFrames | 0 || 3))) << 8)
-                 | (o.unitBatching === false ? 0 : 4096) // bit 12: identical unit parts drawn together (dx8renderer.cpp)
-                 | (o.skipCompare === false ? 0 : 8192) // bit 13: always-changing buffers are sent without comparing (d3d8.h)
-                 | (o.gpuSkinning === false ? 0 : 16384)  // bit 14: skinned meshes animated in the vertex shader (dx8renderer.cpp)
-                 | (o.uiBatching === false ? 0 : 32768)  // bit 15: unit status bars collected into one draw (W3DDisplay.cpp)
-                 | (o.sortBatching === false ? 0 : 65536)  // bit 16: see-through draws with the same state merged (sortingrenderer.cpp)
                  | (o.uiScanCache === false ? 0 : 262144)  // bit 18: the command bar's object searches answered once per logic frame (Player.cpp)
-                 | (o.freeTextureCopies === false ? 0 : 524288)  // bit 19: texture copies the graphics chip already has are dropped (d3d8.h)
                  | (o.fastDestroy === false ? 0 : 1048576)  // bit 20: destroyed objects' updates found from the object (GameLogic.cpp)
                  | (Module.gxVerify === 1 ? 2097152 : 0)  // bit 21: test only: run old and new code side by side and count differences
                  | (o.asyncShaders === false ? 0 : 4194304)  // bit 22: new shaders compile in the background, the general one draws meanwhile
                  | (o.fastInvSqrt === true ? 8388608 : 0)  // bit 23: fast inverse square root (single player only; changes the simulation slightly)
-                 | (o.reuseLayouts === false ? 0 : 16777216)  // bit 24: one vertex layout per buffer setup, re-pointed when the offset changes
-                 | (o.flowFields === false ? 0 : 33554432) // bit 25: long ground paths from shared flow fields (on; single player only, changes the simulation)
                  | (o.gpuFlowFields === true ? 67108864 : 0)  // bit 26: the flow fields are built on the GPU (exact integer relaxation)
                  | (o.ignoreUnitsInPaths === true ? 134217728 : 0)  // bit 27: path planning ignores other units (single player)
                  | (o.collisionOrder === false ? 0 : 536870912);   // bit 29: collision pairs: the cheap status test before the shape test (same game)
@@ -1234,7 +1215,6 @@ bool GLES3_Set_Shroud_Fold(GLuint tex, const float* d3d_matrix) {
     // freed), refuse, so the engine draws the separate shroud pass instead of no shroud.
     if (tex && GLES3_Free_Program_Slots() < 64) tex = 0;
     if (GXW_On()) tex = 0; // not on WebGPU yet: the engine draws the shroud pass
-    if (!(g_PageSwitches & 16)) tex = 0; // specialised shaders switched off: only they can fold
     g_State.shroud_tex = tex;
     if (!tex) return false;
     if (d3d_matrix) memcpy(g_State.shroud_matrix, d3d_matrix, sizeof(g_State.shroud_matrix));
@@ -1366,16 +1346,16 @@ static void GLES3_Layouts_Clear() {
 // switch, one layout per buffer setup is kept and only re-pointed when the offset changes.
 
 bool GLES3_Bind_Layout(GLuint vbo, GLuint ibo, unsigned int fvf, unsigned int stride, unsigned int base) {
-    const bool reuse = (g_PageSwitches & 16777216) != 0;
-    GLES3_LayoutKey k = { vbo, ibo, fvf, stride, reuse ? 0u : base };
+    // (reuseLayouts, permanent since phase 18: one layout per buffer setup, re-pointed when the offset moves)
+    GLES3_LayoutKey k = { vbo, ibo, fvf, stride, 0u };
     static GLES3_LayoutKey last_key = {};
     static GLuint last_vao = 0;
-    if (last_vao && last_vao == g_BoundVAO && k == last_key && (!reuse || g_LayoutBase[last_vao] == base)) return true; // same layout as the last draw
+    if (last_vao && last_vao == g_BoundVAO && k == last_key && g_LayoutBase[last_vao] == base) return true; // same layout as the last draw
     auto it = g_Layouts.find(k);
     if (it != g_Layouts.end()) {
         Bind_VAO(it->second, ibo);
         last_key = k; last_vao = it->second;
-        if (reuse) {
+        {
             unsigned int& b = g_LayoutBase[it->second];
             if (b != base) {	// same buffers, new offset: the caller re-points the attributes
                 b = base;
@@ -1390,7 +1370,7 @@ bool GLES3_Bind_Layout(GLuint vbo, GLuint ibo, unsigned int fvf, unsigned int st
     GLuint vao = 0;
     glGenVertexArrays(1, &vao);
     g_Layouts.emplace(k, vao);
-    if (reuse) g_LayoutBase[vao] = base;
+    g_LayoutBase[vao] = base;
     Bind_VAO(vao, ~0u);
     last_key = k; last_vao = vao;
     GLES3_Bind_Array_Buffer(vbo);
@@ -2096,7 +2076,7 @@ void GLES3_Draw_Triangles_Instanced(unsigned int prim_type,
 static GLES3_FFKey g_SlotKey[GLES3_PROGRAM_SLOTS]; // the setup of each specialised program slot
 const int* gx_multi_counts = nullptr; const int* gx_multi_offsets = nullptr; unsigned int gx_multi_count = 0;
 const float* gx_multi_matrices = nullptr; const float* gx_multi_uv = nullptr; const float* gx_multi_lights = nullptr;
-bool GLES3_Multi_Draw_Available() { return g_MultiDraw && !GXW_On() && (g_PageSwitches & 16); }
+bool GLES3_Multi_Draw_Available() { return g_MultiDraw && !GXW_On(); }	// (fastShaders, permanent)
 EM_JS(void, gx_js_multi_draw, (const int* counts, const int* offsets, int n), {
   var e = GLctx.gxMD || (GLctx.gxMD = GLctx.getExtension('WEBGL_multi_draw'));
   e.multiDrawElementsWEBGL(0x0004, HEAP32, counts >> 2, 0x1403, HEAP32, offsets >> 2, n);
@@ -2654,7 +2634,6 @@ void GLES3_Precompile_Programs() {
 }
 
 unsigned int GLES3_ShaderManager::Program_Slot(const GLES3_PipelineState& state, unsigned int hash) {
-    if (!(g_PageSwitches & 16)) return hash; // performance switch: the general (interpreting) shaders
     const bool ps = (hash & 32) != 0;
     const int stages = ps ? 0 : (int)((hash >> 6) & 7);
     const bool pre = (hash & 8) != 0;

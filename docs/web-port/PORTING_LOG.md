@@ -5882,3 +5882,32 @@ Level within noise. batchScan on is timed once query's pass lands.
   (A, B, B, A), work ms: armies 20.8 / 23.1 vs 20.5 / 22.7, strikes 24.8 / 27.7 vs 23.3 / 26.4, aftermath
   16.5 / 18.6 vs 15.9 / 18.3; strikes p99 30.6 / 35.0 vs 28.7 / 32.1; frames > 100 ms strikes 1 / 1 vs 0 / 0.
   Level to slightly better. Load 4-8.
+## 2026-11-30 — paths, phase 18 (list A permanent), batch 1: route search
+- Merged perf/low-end (4e77742) first.
+- Permanent (old path and its verify comparison deleted; Settings entry, EM_ASM line and key-list entries gone;
+  bits left unused): cellBits (2nd word bit 5), openHeap (2/2; the open list's own fallbacks for a start cell
+  without info stay), lazyFields (2/6), searchKernel (7/4), lineKernel (7/5), nodePool (5/18), pathTail (5/17),
+  routeRing (9/6), pathScratch (9/7), flowFields (1st word bit 25; no longer a match rule: GameInfo no longer sets
+  GXRULE_FLOW_FIELDS and the field path no longer tests it).
+- Gates on paths-p18a (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks.
+
+## 2026-11-30 — paths, phase 18 batch 2: route following + transforms
+- Permanent: cpopSegments (3rd word bit 0; the node walk in computePointOnPath and its verify deleted, the move
+  pass always prepares the flat segments), cpopSimd (4th word bit 18; the scalar flat walk and its verify deleted),
+  xfSame (8th word bit 9).
+- Gates on paths-p18b (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks.
+
+## 2026-11-30 — paths, phase 18 batch 3: drawing switches
+- Permanent (1st word unless noted; bits left unused): fastShaders (bit 4), skipSameUploads (bit 5, the texture
+  upload hash in d3d8.h), unitBatching (bit 12), skipCompare (bit 13), gpuSkinning (bit 14), uiBatching (bit 15),
+  sortBatching (bit 16), freeTextureCopies (bit 19), reuseLayouts (bit 24), rowDraw (3rd word bit 13: client debris
+  is always drawn from rows; its drawable path is deleted).
+- Gates on paths-p18c (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks. bench_visual
+  (referee, paths-p18b vs paths-p18c): 54-80 of 1,773,615 pixels differ per shot, two specks in the top strip;
+  nothing moves.
+- Phase 18 paths timing (6 cores, exclusive, tickTiming off, drawing on), merge11 base (main-m11a) vs all three
+  batches (paths-p18c), work ms armies / strikes / aftermath (p90 ms; frames > 100 ms):
+  base 40.7 / 55.6 / 35.2 (58.0 / 69.2 / 42.4; 5 / 6 / 0) and 38.6 / 47.6 / 30.0 (57.8 / 64.3 / 37.1; 6 / 3 / 0);
+  new 35.5 / 45.8 / 31.8 (49.7 / 59.1 / 38.2; 4 / 1 / 0) and 40.1 / 52.2 / 33.6 (57.8 / 67.1 / 40.6; 6 / 3 / 0).
+  Means base 39.7 / 51.6 / 32.6, new 37.8 / 49.0 / 32.7: level or better. (One new run printed nothing and one ran
+  at load 9.3 with 86 long frames; both re-run, not counted.)

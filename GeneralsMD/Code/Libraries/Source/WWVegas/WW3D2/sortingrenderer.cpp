@@ -440,7 +440,7 @@ void SortingRendererClass::Flush_Sorting_Pool()
 {
 	if (!overlapping_node_count) return;
 #ifdef __EMSCRIPTEN__
-	const bool merge = (GLES3_Page_Switches() & 65536) != 0;
+	const bool merge = true;	// (sortBatching, permanent since phase 18)
 #else
 	const bool merge = false;
 #endif

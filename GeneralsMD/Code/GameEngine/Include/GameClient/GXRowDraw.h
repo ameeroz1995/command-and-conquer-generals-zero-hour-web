@@ -27,7 +27,6 @@ struct GXRowSpawn
 	const Matrix3D *xf;           // start transform
 };
 
-Bool gxRowDrawOn();               // the rowDraw switch
 Bool gxRowFadeOn();               // the rowFade switch: rows can be drawn see-through (gxRowAlpha)
 void gxRowAlpha(UnsignedInt key, Real alpha);   // 1 = solid; < 1 goes through the see-through pass
 void gxRowSpawn(const GXRowSpawn &s);

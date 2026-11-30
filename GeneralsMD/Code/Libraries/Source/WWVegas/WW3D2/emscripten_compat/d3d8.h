@@ -536,7 +536,6 @@ struct Emscripten_IDirect3DTexture8 : public IDirect3DTexture8 {
     // written again). A dropped level that is locked again gets fresh zeroed memory
     // (_refill); gx_stat_tex_refills counts those, so the benchmark shows if it ever happens.
     void _drop_copies(bool dxt) {
-        if (!(GLES3_Page_Switches() & 524288)) return;
         for (UINT i = dxt ? 0 : 1; i < levels.size(); ++i) {
             if (levels[i].pixels.empty()) continue;
             gx_mem_texture_bytes -= (double)levels[i].pixels.size();
@@ -586,7 +585,7 @@ struct Emscripten_IDirect3DTexture8 : public IDirect3DTexture8 {
         if (dxt) for (UINT i = 1; i < levels.size(); ++i) if (levels[i].pixels.empty()) _refill(i);
         if (gl_tex_id && !dxt) {
             const std::vector<uint8_t>& px = levels[0].pixels;
-            if (px.size() <= (2u << 20) && (GLES3_Page_Switches() & 32)) {
+            if (px.size() <= (2u << 20)) {	// (skipSameUploads, permanent)
                 uint64_t h = 1469598103934665603ull ^ px.size(), w;
                 size_t i = 0;
                 for (; i + 8 <= px.size(); i += 8) { memcpy(&w, px.data() + i, 8); h = (h ^ w) * 1099511628211ull; h ^= h >> 29; }
@@ -627,7 +626,7 @@ struct Emscripten_IDirect3DTexture8 : public IDirect3DTexture8 {
             // A texture rewritten with the same pixels (the fog of war, every frame) is not
             // sent again: the upload is saved, and the ground cache sees unchanged contents.
             const std::vector<uint8_t>& px = levels[0].pixels;
-            if (px.size() <= (2u << 20) && (GLES3_Page_Switches() & 32)) {
+            if (px.size() <= (2u << 20)) {	// (skipSameUploads, permanent)
                 uint64_t h = 1469598103934665603ull ^ px.size(), w;
                 size_t i = 0;
                 for (; i + 8 <= px.size(); i += 8) { memcpy(&w, px.data() + i, 8); h = (h ^ w) * 1099511628211ull; h ^= h >> 29; }
@@ -881,7 +880,7 @@ struct Emscripten_BufferData {
             Put(target, 0, data.size(), true);
             allocated = true;
             serial = ++gx_content_serial;
-        } else if (dirty_hi > dirty_lo && always_new > 0 && (GLES3_Page_Switches() & 8192)) {
+        } else if (dirty_hi > dirty_lo && always_new > 0) {	// (skipCompare, permanent)
             // This buffer changed nearly everywhere the last few times (animated soldiers, particles):
             // comparing it with the bytes last sent only costs time, so the locked span goes
             // straight up for a while (8% of a frame with 400 soldiers was the comparison).

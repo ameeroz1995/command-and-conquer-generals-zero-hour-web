@@ -1346,15 +1346,13 @@ void gxRunMovementPass()
 		}
 		GxTimeScope gxTimeKernel(GXT_MOVE_KERNEL);
 		// prepare, main thread: every route's flat segments, so the kernel never allocates (cpopSegments)
-		extern int GLES3_Page_Switches3();
-		if (GLES3_Page_Switches3() & 1)
-			for (size_t i = 0; i < s_list.size(); ++i)
-			{
-				Object *obj = TheGxUnitStore.obj[s_list[i]];
-				AIUpdateInterface *ai = obj && !obj->isDestroyed() ? obj->getAI() : nullptr;
-				if (ai && ai->getPath())
-					ai->getPath()->gxPrepareSegs();
-			}
+		for (size_t i = 0; i < s_list.size(); ++i)
+		{
+			Object *obj = TheGxUnitStore.obj[s_list[i]];
+			AIUpdateInterface *ai = obj && !obj->isDestroyed() ? obj->getAI() : nullptr;
+			if (ai && ai->getPath())
+				ai->getPath()->gxPrepareSegs();
+		}
 		// kernels: switch moveJobs (ninth word bit 8; same game) runs each as one fork/join on the job core
 		// (gxParallelFor; workers when jobSystem is on); off, serial chunks in row order. Verify mode stays
 		// serial (its GXVERIFY tallies are shared). Every kernel writes only its own rows, so the order the
