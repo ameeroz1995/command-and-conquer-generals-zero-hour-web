@@ -5854,3 +5854,10 @@ Level within noise. batchScan on is timed once query's pass lands.
   forever at battle start (found by collide; live hotfix has it off). Back on once query's GxChunkOut fix lands.
   jobReload (OFF) has the same pattern. Gates combat-p18d mt: referee.rep and merge8-ai7.rep match; a battle runs
   to the end.
+- Combat kernels no longer allocate on workers: gxCombatFor reserves each chunk bucket for a whole chunk
+  (GX_JOB_CHUNK entries; both kernels write at most one output per row) on the calling thread before the fork. The
+  "std::vector<ThingTemplate const*>::push_back" in query's trace is the int bucket's push_back folded with it (same
+  4-byte element). Test build with query's 1662df4 applied (not committed here), jobWeaponStatus on, 6 cores, 3
+  workers: battle completes, GXJOBS "off-pool allocations on workers 0" (query saw 8-30 per battle before). Gates
+  combat-p18e mt (without 1662df4): referee.rep and merge8-ai7.rep match. jobWeaponStatus stays OFF here until main
+  lands 1662df4.
