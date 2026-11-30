@@ -5095,7 +5095,7 @@ Int InGameUI::selectMatchingAcrossRegion( IRegion2D *region )
 	MatchingUnitSelectionData data;
 	Int newSelectionCount = 0;
 
-	if (gxBarSwitch(GX_BAR_SELECT_TYPE_ONE_PASS))
+	// selectTypeOnePass (permanent): one pass over the drawables for every wanted type
 	{
 		data.isCarBomb = carBomb;
 		GxMatchingTypesData m = { &drawableList, &data };
@@ -5106,28 +5106,7 @@ Int InGameUI::selectMatchingAcrossRegion( IRegion2D *region )
 				newSelectionCount += gxSimilarUnitSelectionAnyType(temp, (void *)&m);
 		setDisplayedMaxWarning( FALSE );
 	}
-	else
-	for( iter = drawableList.begin(); iter != drawableList.end(); ++iter )
-	{
-		// get this drawable
-		templateName = *iter;
 
-		data.templateToSelect = templateName;
-		data.isCarBomb        = carBomb;
-		if (region)
-			newSelectionCount +=TheTacticalView->iterateDrawablesInRegion(region, similarUnitSelection, (void *)&data);
-		else
-		{
-			// loop over the map
-			Drawable *temp = TheGameClient->firstDrawable();
-			while( temp )
-			{
-				newSelectionCount += similarUnitSelection( temp, (void *)&data);
-				temp = temp->getNextDrawable();
-			}
-		}
-		setDisplayedMaxWarning( FALSE );
-	}
 
 	if (newSelectionCount > 0)
 	{

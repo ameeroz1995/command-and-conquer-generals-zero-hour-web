@@ -34,7 +34,6 @@
 #include "Common/GameAudio.h"
 #include "Common/PerfTimer.h"
 #include "Common/ThingTemplate.h"
-#include "Common/GxUnitStore.h"	// web port: GLES3_Page_Switches9
 #include "Common/Xfer.h"
 
 #include "GameLogic/FiringTracker.h"
@@ -269,8 +268,8 @@ void FiringTracker::speedUp()
 	}
 	else if(self->testWeaponBonusCondition( WEAPONBONUSCONDITION_CONTINUOUS_FIRE_MEAN ) )
 	{
-		static const AsciiString s_voiceRapidFire("VoiceRapidFire");	// web port nameIds (ninth word bit 16, exact): a kept name
-		const AudioEventRTS *soundToPlayPtr = self->getTemplate()->getPerUnitSound( (GLES3_Page_Switches9() & 65536) ? s_voiceRapidFire : AsciiString("VoiceRapidFire") );
+		static const AsciiString s_voiceRapidFire("VoiceRapidFire");	// web port nameIds (permanent since phase 18): a kept name
+		const AudioEventRTS *soundToPlayPtr = self->getTemplate()->getPerUnitSound( s_voiceRapidFire );
 		AudioEventRTS soundToPlay = *soundToPlayPtr;
 		soundToPlay.setObjectID( self->getID() );
 		TheAudio->addAudioEvent( &soundToPlay );

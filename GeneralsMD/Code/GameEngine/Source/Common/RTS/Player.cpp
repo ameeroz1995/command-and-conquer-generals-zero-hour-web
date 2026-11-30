@@ -1507,8 +1507,8 @@ Object* Player::findNaturalCommandCenter()
 //-------------------------------------------------------------------------------------------------
 // Web port: the command bar asks these questions several times per button every frame, each a
 // walk over all the player's objects. Between game logic updates nothing they read can change,
-// so outside the logic update the answers are kept until the next logic frame (Settings switch
-// uiScanCache, page switch bit 18). The logic update itself (the AI) always walks.
+// so outside the logic update the answers are kept until the next logic frame (uiScanCache,
+// permanent since phase 18). The logic update itself (the AI) always walks.
 //-------------------------------------------------------------------------------------------------
 #ifdef __EMSCRIPTEN__
 extern int GLES3_Page_Switches();
@@ -1526,7 +1526,7 @@ ScanAnswer *scanCached(const void *player, int question, intptr_t key, ScanAnswe
 {
 	*slot = nullptr;
 #ifdef __EMSCRIPTEN__
-	if (!(GLES3_Page_Switches() & 262144) || !TheGameLogic || TheGameLogic->isInGameLogicUpdate()) return nullptr;
+	if (!TheGameLogic || TheGameLogic->isInGameLogicUpdate()) return nullptr;	// uiScanCache (permanent)
 	if (s_scanCache.player != player || s_scanCache.frame != TheGameLogic->getFrame()) {
 		s_scanCache.answers.clear(); s_scanCache.player = player; s_scanCache.frame = TheGameLogic->getFrame();
 	}

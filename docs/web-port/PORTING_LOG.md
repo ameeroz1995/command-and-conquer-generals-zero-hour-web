@@ -5911,3 +5911,34 @@ Level within noise. batchScan on is timed once query's pass lands.
   new 35.5 / 45.8 / 31.8 (49.7 / 59.1 / 38.2; 4 / 1 / 0) and 40.1 / 52.2 / 33.6 (57.8 / 67.1 / 40.6; 6 / 3 / 0).
   Means base 39.7 / 51.6 / 32.6, new 37.8 / 49.0 / 32.7: level or better. (One new run printed nothing and one ran
   at load 9.3 with 86 long frames; both re-run, not counted.)
+## Phase 18 (combat): 17 list-A switches permanent
+- Merged perf/low-end (4e77742, merge11) first.
+- Batch 1 (logic, 42825c7): ddiWheel (the delayed-damage list and its walk are gone), histRing (the retail list path
+  is gone; the list stays only for the non-retail code), nameIds, bonusRows (the bonus walk and damageTable's
+  bonus-table half after it are gone: damageTable now only affects its damage table), chooseRows, splashSimd (the
+  verify comparison with the plain walk is gone; the plain walk stays as the fallback when gxSplashSearch declines),
+  jobWeaponStatus (still under the jobSystem master switch).
+- Batch 2 (UI, 8377171): commandSetMap, multiSelectEarlyOut, beaconCount (its verify count gone), selectTypeOnePass
+  (gxBarSwitch gone), uiScanCache.
+- Batch 3 (drawing, 7d5c5c6): robjPool, boneCache, lightCache (gxBoneVerify gone), clipSkip, fireFXQueue (the
+  direct bone-FX path is gone; hidden units with an object still use their logic position).
+- Each: Settings entry, EM_ASM line and key-list entries removed (page JS checked with node --check); bits unused.
+- Gates mt after each batch (combat-p18a / b / c): referee.rep (9000) and merge8-ai7.rep (36004) match.
+  bench_visual combat-p18b vs combat-p18c (referee frames 600 / 1800 / 3600 / 5400): 4 of 1773615 pixels differ in
+  every shot (the same small spot each time; both replays match).
+- 6-core timing (exclusive, tickTiming off), work-ms sums armies + strikes + aftermath, base main-m11a (merge11) vs
+  combat-p18c: m11a 68.4 (load 6.2), p18c 77.4 (load 12.9, skewed), p18c failed run (redone), m11a 71.1 (7.3),
+  p18c 68.8 (4.3), m11a 65.7 (3.1), p18c 63.7 (3.4). Neighbouring pairs at similar load: 71.1 -> 68.8, 65.7 -> 63.7
+  (-3% each): level or better.
+- jobWeaponStatus restored as a switch, default OFF (tenth word bit 13): its kernel's GxChunkOut push_back grows
+  through the game's MemoryPool on a worker, which is not thread-safe; the worker died and gxParallelFor waited
+  forever at battle start (found by collide; live hotfix has it off). Back on once query's GxChunkOut fix lands.
+  jobReload (OFF) has the same pattern. Gates combat-p18d mt: referee.rep and merge8-ai7.rep match; a battle runs
+  to the end.
+- Combat kernels no longer allocate on workers: gxCombatFor reserves each chunk bucket for a whole chunk
+  (GX_JOB_CHUNK entries; both kernels write at most one output per row) on the calling thread before the fork. The
+  "std::vector<ThingTemplate const*>::push_back" in query's trace is the int bucket's push_back folded with it (same
+  4-byte element). Test build with query's 1662df4 applied (not committed here), jobWeaponStatus on, 6 cores, 3
+  workers: battle completes, GXJOBS "off-pool allocations on workers 0" (query saw 8-30 per battle before). Gates
+  combat-p18e mt (without 1662df4): referee.rep and merge8-ai7.rep match. jobWeaponStatus stays OFF here until main
+  lands 1662df4.
