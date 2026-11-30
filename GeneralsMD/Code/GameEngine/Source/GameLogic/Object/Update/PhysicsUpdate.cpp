@@ -742,15 +742,11 @@ void PhysicsBehavior::gxBulkPass(UnsignedInt now)
 		// phase 11 groundwork: the kernel over chunks of 256 rows (a multiple of 16 floats = whole 64-byte lines
 		// of every column, so chunks on different threads never write one cache line); rows are independent,
 		// so any order of chunks gives the same columns. Here they run in turn.
-		if (GLES3_Page_Switches10() & 16)	// physJobs (tenth word bit 4): the chunks on the job system
-		{
+		{	// physJobs (permanent since phase 18; rides on jobSystem: serial on this thread when it is off)
 			static Bool s_gxSaid = FALSE;
 			if (!s_gxSaid && gxJobChunks(S.size(), 256) > 1) { s_gxSaid = TRUE; printf("GXJOBS physJobs first parallel call: %d rows, %d workers, frame %u\n", S.size(), gxJobWorkers(), now); }
 			gxParallelFor(gxIntegrateJob, s_due.data(), S.size(), 256);
 		}
-		else
-			for (Int b = 0, n = S.size(); b < n; b += 256)
-				gxIntegrateColumns(s_due.data(), b, min(n, b + 256));
 		// web port (switch physKernel, eighth word bit 7; rides on physSimd): the ground height under
 		// each due unit's next position, x + vx and y + vy (braking units keep x, y), for its step to
 		// take when that is where it is (a read-only terrain lookup: worker-safe over row ranges)
@@ -902,9 +898,8 @@ UpdateSleepTime PhysicsBehavior::gxStep()
 	if (!gxPreIntegrated)
 		m_gxPhysicsBehavior->m_prevAccel = gxAccel();
 
-	// web port (switch physReuse, second word bit 26; same game): reuse this step's ground height
-	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;
-	const Bool physReuse = (GLES3_Page_Switches2() & 67108864) != 0;
+	// web port (physReuse, permanent since phase 18; same game): reuse this step's ground height
+	const Bool gxVerify = (GLES3_Page_Switches() & 2097152) != 0;	// physKernel's verify mode (paths)
 
 	if (!obj->isDisabledByType(DISABLED_HELD))
 	{
@@ -1091,19 +1086,8 @@ UpdateSleepTime PhysicsBehavior::gxStep()
 		gxT2 = gxPhysNow();
 		// physReuse: the airborne check below would look up the same ground height again
 		const Coord3D *p = obj->getPosition();
-		if (physReuse && p->x == mtx.Get_X_Translation() && p->y == mtx.Get_Y_Translation())
-		{
-			const Real h = p->z - layerZ;
-			if (gxVerify)
-			{
-				static Int s_checked = 0, s_bad = 0;
-				++gx_verify_checked;
-				if (h != p->z - TheTerrainLogic->getLayerHeight(p->x, p->y, obj->getLayer())) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY physReuse height mismatch: object %u\n", obj->getID()); }
-				if (++s_checked % 20000 == 0) printf("GXVERIFY physReuse checked %d, mismatches %d\n", s_checked, s_bad);
-			}
-			else
-				obj->gxSetHeightAboveTerrain(h);
-		}
+		if (p->x == mtx.Get_X_Translation() && p->y == mtx.Get_Y_Translation())
+			obj->gxSetHeightAboveTerrain(p->z - layerZ);
 	}
 
 	// reset the acceleration for accumulation next frame (physSimd: zeroed by the column pass; forces

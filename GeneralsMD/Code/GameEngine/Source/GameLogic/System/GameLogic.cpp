@@ -2553,13 +2553,11 @@ void GameLogic::processDestroyList()
 {
 	//USE_PERF_TIMER(processDestroyList)
 
-	// web port (destroyVec, ninth word bit 1): this frame's destroys are in m_gxDestroyVec, walked by index
-	// (an entry added while walking is reached, as with the list); the list is then empty.
-	const Bool gxVec = m_gxDestroyVecOn;
-	ObjectPointerListIterator iterator = m_objectsToDestroy.begin();
-	for( size_t gxI = 0; gxVec ? gxI < m_gxDestroyVec.size() : iterator != m_objectsToDestroy.end(); gxVec ? (void)++gxI : (void)iterator++ )
+	// web port (destroyVec, permanent since phase 18): this frame's destroys are a kept vector walked by index
+	// (an entry added while walking is reached, as with the original list).
+	for( size_t gxI = 0; gxI < m_gxDestroyVec.size(); ++gxI )
 	{
-		Object* currentObject = gxVec ? m_gxDestroyVec[gxI] : (*iterator);
+		Object* currentObject = m_gxDestroyVec[gxI];
 
 #ifdef ALLOW_NONSLEEPY_UPDATES
 		for (std::list<UpdateModulePtr>::iterator it = m_normalUpdates.begin(); it != m_normalUpdates.end(); /* nothing */)
@@ -2603,11 +2601,10 @@ void GameLogic::processDestroyList()
 		}
 
 #ifdef __EMSCRIPTEN__
-		// Web port (Settings switch fastDestroy, page switch bit 20): an object's sleepy updates are
+		// Web port (fastDestroy, permanent since phase 18): an object's sleepy updates are
 		// its own behavior modules' updates (registerObject), so take them from the object and put
 		// them in heap order, instead of scanning every update in the world for each destroyed
 		// object. Same modules, same order, same erases: the simulation is unchanged.
-		if (GLES3_Page_Switches() & 1048576)
 		{
 			for (BehaviorModule** b = currentObject->getBehaviorModules(); b && *b && numSUO < MAX_SUO; ++b)
 			{
@@ -2623,19 +2620,8 @@ void GameLogic::processDestroyList()
 			}
 			std::sort(sleepyUpdatesForThisObject, sleepyUpdatesForThisObject + numSUO,
 				[](UpdateModulePtr x, UpdateModulePtr y) { return x->friend_getIndexInLogic() < y->friend_getIndexInLogic(); });
-			if (GLES3_Page_Switches() & 2097152)
-			{	// verification (page switch bit 21, Module.gxVerify = 1): the old scan must find exactly the same list
-				UpdateModulePtr old[MAX_SUO]; Int n = 0;
-				for (std::vector<UpdateModulePtr>::iterator it2 = m_sleepyUpdates.begin(); it2 != m_sleepyUpdates.end(); ++it2)
-					if ((*it2)->friend_getObject() == currentObject && n < MAX_SUO) old[n++] = *it2;
-				extern int gx_verify_mismatch, gx_verify_checked;
-				gx_verify_checked++;
-				if (n != numSUO || !std::equal(old, old + n, sleepyUpdatesForThisObject)) { gx_verify_mismatch++; printf("GXVERIFY mismatch: object %u, old %d new %d\n", currentObject->getID(), n, numSUO); }
-				if (gx_verify_checked % 500 == 0) printf("GXVERIFY destroy lists checked %d, mismatches %d\n", gx_verify_checked, gx_verify_mismatch);
-			}
 		}
-		else
-#endif
+#else
 		for (std::vector<UpdateModulePtr>::iterator it2 = m_sleepyUpdates.begin(); it2 != m_sleepyUpdates.end(); ++it2)
 		{
 			UpdateModulePtr u = *it2;
@@ -2644,6 +2630,7 @@ void GameLogic::processDestroyList()
 				sleepyUpdatesForThisObject[numSUO++] = u;
 			}
 		}
+#endif
 
 		for (--numSUO; numSUO >= 0; --numSUO)
 		{
@@ -2683,10 +2670,9 @@ void GameLogic::processDestroyList()
 			Object::friend_deleteInstance(currentObject);//actual delete
 	}
 
-	m_objectsToDestroy.clear();//list full of bad pointers now, clear it.  If anyone's deletion resulted
+	//list full of bad pointers now, clear it.  If anyone's deletion resulted
 	//in the request for a new deletion (sub-object), the new object was added to the end of this list.
 	m_gxDestroyVec.clear();
-	m_gxDestroyVecOn = (GLES3_Page_Switches9() & 2) != 0;	// destroyVec: picked while both are empty, so toggling stays exact
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -4947,10 +4933,7 @@ void GameLogic::destroyObject( Object *obj )
 	}
 
 	// add to end of destruction list, in case something is being destroyed and trying to destroy subobjects
-	if (m_gxDestroyVecOn)	// web port: destroyVec (ninth word bit 1)
-		m_gxDestroyVec.push_back(obj);
-	else
-		m_objectsToDestroy.push_back(obj);
+	m_gxDestroyVec.push_back(obj);	// web port: destroyVec (permanent)
 
 	// run any on destroy logic internal to the object
 	obj->onDestroy();

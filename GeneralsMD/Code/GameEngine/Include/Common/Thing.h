@@ -208,7 +208,6 @@ protected:
 	Matrix3D &gxXf() const { return m_gxHotInStore ? TheGxUnitStore.xf[m_gxSlot] : m_gxThing->m_transform; }
 	Real &gxAngle() const { return m_gxHotInStore ? TheGxUnitStore.angle[m_gxSlot] : m_gxThing->m_cachedAngle; }
 	void gxSetThingHotInStore(Bool on);	///< moves angle and transform into / out of the store
-	Bool gxThingRowMarked() const;		///< verify: the row still holds the marks left when moved in
 private:
 	/// the position's truth, as a Coord3D-shaped view (store columns or m_gxThing->m_cachedPos)
 	GxVec3Ref gxPos() const

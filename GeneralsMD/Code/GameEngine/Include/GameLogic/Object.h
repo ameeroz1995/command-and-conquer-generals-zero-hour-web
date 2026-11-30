@@ -418,7 +418,7 @@ public:
 
 	// this is intended for use ONLY by GameLogic.
 	static void friend_deleteInstance(Object* object) { deleteInstance(object); }
-	/// phase 13 D B (collide, switch objectRows, eighth word bit 1; same game): GameLogic only. gxRowPark runs a
+	/// phase 13 D B (collide, objectRows, permanent since phase 18; same game): GameLogic only. gxRowPark runs a
 	/// dead object's destructor and keeps its block per template (false: not kept, delete it as before);
 	/// gxRowNew constructs a new object of that template in a kept block (zeroed as the pool zeroes it), or
 	/// returns null if there is none. The behaviors / collides arrays are kept per template the same way.
@@ -868,7 +868,6 @@ private:
 	const GeometryInfo &gxGeom() const { return m_gxHotInStore ? TheGxUnitStore.geom[gxStoreSlot()] : m_gxObj->m_geometryInfo; }
 public:
 	void gxSetHotInStore(Bool on);	///< GxUnitStore only: moves the hot fields into / out of the store
-	Bool gxHotRowsMarked() const;		///< verify: the rows still hold the marks left when moved in
 private:
 
 	/// @todo srj -- convert to non-DLINK list, after it is once again possible to test the change

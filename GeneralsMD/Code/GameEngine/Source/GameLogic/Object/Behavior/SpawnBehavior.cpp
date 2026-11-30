@@ -90,11 +90,6 @@ SpawnBehavior::SpawnBehavior( Thing *thing, const ModuleData* moduleData ) : Upd
 	GXROW_SPAWNBEHAVIOR.active = TRUE;
 
 	GXROW_SPAWNBEHAVIOR.replacementTimes.clear();
-	{	// web port: spawnVec (tenth word bit 0): this unit's spawn lists are kept vectors for its life
-		const bool gxVec = (GLES3_Page_Switches10() & 1) != 0;
-		GXROW_SPAWNBEHAVIOR.replacementTimes.setVec(gxVec);
-		GXROW_SPAWNBEHAVIOR.spawnIDs.setVec(gxVec);
-	}
 	// The initializing of the initial bursters is handled in the first update @todo invent an object::postConstructionProcess() some day
 	GXROW_SPAWNBEHAVIOR.initialBurstCountdown = md->m_initialBurst;
 	GXROW_SPAWNBEHAVIOR.initialBurstTimesInited = FALSE;
@@ -1227,10 +1222,18 @@ void SpawnBehavior::xfer( Xfer *xfer )
 	// replacement times
 	if( xfer->getXferMode() == XFER_LOAD )
 		GXROW_SPAWNBEHAVIOR.replacementTimes.clear();
-	GXROW_SPAWNBEHAVIOR.replacementTimes.xferAsList( xfer, &Xfer::xferSTLIntList );	// web port: spawnVec (same bytes)
+	{	// web port: spawnVec: saved as the original list (same bytes)
+		std::list<Int> gxL(GXROW_SPAWNBEHAVIOR.replacementTimes.begin(), GXROW_SPAWNBEHAVIOR.replacementTimes.end());
+		xfer->xferSTLIntList( &gxL );
+		GXROW_SPAWNBEHAVIOR.replacementTimes.assign( gxL.begin(), gxL.end() );
+	}
 
 	// spawn ids
-	GXROW_SPAWNBEHAVIOR.spawnIDs.xferAsList( xfer, &Xfer::xferSTLObjectIDList );	// web port: spawnVec (same bytes)
+	{	// web port: spawnVec: saved as the original list (same bytes)
+		std::list<ObjectID> gxL(GXROW_SPAWNBEHAVIOR.spawnIDs.begin(), GXROW_SPAWNBEHAVIOR.spawnIDs.end());
+		xfer->xferSTLObjectIDList( &gxL );
+		GXROW_SPAWNBEHAVIOR.spawnIDs.assign( gxL.begin(), gxL.end() );
+	}
 
 	// active
 	xfer->xferBool( &GXROW_SPAWNBEHAVIOR.active );

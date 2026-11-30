@@ -455,7 +455,3 @@ void Thing::gxSetThingHotInStore(Bool on)
 	m_gxHotInStore = on;
 }
 
-Bool Thing::gxThingRowMarked() const
-{
-	return m_gxThing->m_cachedAngle == -12345.0f && m_gxThing->m_transform[0][3] == -12345.0f;
-}

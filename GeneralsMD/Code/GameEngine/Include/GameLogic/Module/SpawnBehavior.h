@@ -34,7 +34,7 @@ const Int SPAWN_UPDATE_RATE = LOGICFRAMES_PER_SECOND/2; ///< This is a low prior
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "Common/INI.h"
-#include "Common/GxListOrVec.h"	// web port: spawnVec
+#include <vector>	// web port: spawnVec (permanent)
 #include "GameLogic/Module/BehaviorModule.h"
 #include "GameLogic/Module/UpdateModule.h"
 #include "GameLogic/Module/DieModule.h"
@@ -206,12 +206,10 @@ private:
 	inline struct GxSpawnBehaviorRow &gxRow() const;
 
 	/// @todo Make sure the allocator for std::list<> is a good one.  Otherwise override it.
-	typedef GxListOrVec<Int> intList;	// web port (spawnVec, tenth word bit 0): list or kept vector, per unit
+	typedef std::vector<Int> intList;	// web port (spawnVec, permanent): kept vectors, same order; saved as the original lists
 	typedef intList::iterator intListIterator;
-	typedef std::list<Int>::reverse_iterator intListReverseIterator;
-	typedef GxListOrVec<ObjectID> objectIDList;	// web port (spawnVec), as above
+	typedef std::vector<ObjectID> objectIDList;	// web port (spawnVec), as above
 	typedef objectIDList::iterator objectIDListIterator;
-	typedef std::list<ObjectID>::reverse_iterator objectIDListReverseIterator;
 
 
 

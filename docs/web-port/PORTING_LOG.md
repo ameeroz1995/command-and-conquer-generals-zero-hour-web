@@ -5942,3 +5942,19 @@ Level within noise. batchScan on is timed once query's pass lands.
   workers: battle completes, GXJOBS "off-pool allocations on workers 0" (query saw 8-30 per battle before). Gates
   combat-p18e mt (without 1662df4): referee.rep and merge8-ai7.rep match. jobWeaponStatus stays OFF here until main
   lands 1662df4.
+## Phase 18 (collide, 2026-11-30): 22 list-A switches made permanent
+- Switches: cellReuse, circleReuse, collideList, collideSimd, collisionOrder, contactArray, contactTable, crushFirst,
+  destroyVec, fastDestroy, geomColumns, hotInStore, laserPool, lazyStates, leanPairs, objectRows, pairPlace, physJobs
+  (still under jobSystem / physSimd), physReuse, rappelVec, simdPairs, spawnVec. The new path is always taken; the old
+  paths and their verify comparisons are removed (the contact list is the lean pair array only: contactTable's big hash,
+  the linked hash list and PartitionContactListNode are gone; GxListOrVec is gone; the hot-row verify is gone; the
+  scalar broad-phase loop is gone; fastDestroy keeps the scan for native builds only). Settings entries, EM_ASM lines
+  and key-list entries removed; bits left unused. Verify modes of other lanes' switches (fogKeep, physKernel) kept.
+- Batches: 1 (destroyVec .. physJobs, soa-59), 2 (collision / partition, soa-61), 3 (geomColumns, hotInStore,
+  physReuse, soa-62). Referee and merge8-ai7 (36004, mt) match after each; bench_visual soa-58 vs soa-59 on
+  collide-hulks 0.07-0.72 % pixels (the off/off noise is 0-1.03 %).
+- Slips found by the gates: batch 2's cellReuse edit dropped the cell refill (merge8-ai7 desynced at frame 2402 on
+  soa-60; restored), and a removed first line took the second word's 'return' with it (link failed; restored).
+- Timing, battle, exclusive (6 cores), tickTiming false, work ms armies / strikes / aftermath: soa-58 (before)
+  41.5/53.2/36.0 and 40.6/50.7/33.3; soa-62 (after) 42.0/53.3/34.8, 41.8/53.6/35.8, 36.9/51.0/32.2: level. One
+  soa-62 run stopped at logic frame 3 (bench timeout, no error logged); three more ran through.

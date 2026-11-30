@@ -411,9 +411,7 @@ private:
 
 	UpdateModulePtr					 m_curUpdateModule;
 
-	ObjectPointerList m_objectsToDestroy;										///< List of things that need to be destroyed at end of frame
-	std::vector<Object*> m_gxDestroyVec;	///< web port (destroyVec, ninth word bit 1): the same list as a vector walked by index (kept, never shrunk)
-	Bool m_gxDestroyVecOn = false;	///< destroyVec for this frame's destroys: latched when the list is empty (end of processDestroyList)
+	std::vector<Object*> m_gxDestroyVec;	///< web port (destroyVec, permanent): objects to destroy at end of frame, walked by index (kept, never shrunk)
 
 	ObjectID m_nextObjID;																		///< For allocating object id's
 

@@ -191,19 +191,17 @@ static int gx_verify_mismatch, gx_verify_checked;
 #endif
 
 //-------------------------------------------------------------------------------------------------
-// phase 13 D B (collide, switch objectRows, eighth word bit 1; same game): per template (its final override), the
+// phase 13 D B (collide, objectRows, permanent since phase 18; same game): per template (its final override), the
 // blocks and module-pointer arrays of dead objects, reused by the next object of that template. The constructor
 // and destructor run in full as before; only the memory is kept (a kept Object block is zeroed first, as the
 // pool zeroes it). Arrays are filled by their users before they are read, as new [] ones are.
 #include <unordered_map>
 struct GxObjRowStash { std::vector<void *> blocks; std::vector<BehaviorModule **> behaviors; Int behaviorsLen = -1; std::vector<CollideModuleInterface **> collides; Int collidesLen = -1; };
 static std::unordered_map<const ThingTemplate *, GxObjRowStash> &gxObjRows() { static std::unordered_map<const ThingTemplate *, GxObjRowStash> m; return m; }
-static inline Bool gxObjRowsOn() { return (GLES3_Page_Switches8() & 2) != 0; }
 static const size_t GX_OBJROW_CAP = 32;
 static inline const ThingTemplate *gxRowKey(const ThingTemplate *tt) { return tt ? (const ThingTemplate *)tt->getFinalOverride() : nullptr; }
 static BehaviorModule **gxRowBehaviorsTake(const ThingTemplate *tt, Int len)
 {
-	if (gxObjRowsOn())
 	{
 		auto it = gxObjRows().find(gxRowKey(tt));
 		if (it != gxObjRows().end() && it->second.behaviorsLen == len && !it->second.behaviors.empty())
@@ -215,7 +213,6 @@ static BehaviorModule **gxRowBehaviorsTake(const ThingTemplate *tt, Int len)
 }
 static CollideModuleInterface **gxRowCollidesTake(const ThingTemplate *tt, Int len)
 {
-	if (gxObjRowsOn())
 	{
 		auto it = gxObjRows().find(gxRowKey(tt));
 		if (it != gxObjRows().end() && it->second.collidesLen == len && !it->second.collides.empty())
@@ -227,7 +224,7 @@ static CollideModuleInterface **gxRowCollidesTake(const ThingTemplate *tt, Int l
 }
 static void gxRowArraysGive(const ThingTemplate *tt, BehaviorModule **behaviors, Int behaviorsLen, CollideModuleInterface **collides)
 {
-	if (gxObjRowsOn() && tt)
+	if (tt)
 	{
 		GxObjRowStash &st = gxObjRows()[gxRowKey(tt)];
 		if (behaviors)
@@ -247,7 +244,7 @@ static void gxRowArraysGive(const ThingTemplate *tt, BehaviorModule **behaviors,
 
 Bool Object::gxRowPark(Object *object)
 {
-	if (!gxObjRowsOn() || !object)
+	if (!object)
 		return FALSE;
 	GxObjRowStash &st = gxObjRows()[gxRowKey(object->getTemplate())];
 	if (st.blocks.size() >= GX_OBJROW_CAP)
@@ -259,8 +256,6 @@ Bool Object::gxRowPark(Object *object)
 
 Object *Object::gxRowNew(const ThingTemplate *tt, const ObjectStatusMaskType &statusBits, Team *team)
 {
-	if (!gxObjRowsOn())
-		return nullptr;
 	auto it = gxObjRows().find(gxRowKey(tt));
 	if (it == gxObjRows().end() || it->second.blocks.empty())
 		return nullptr;
@@ -1218,21 +1213,12 @@ void Object::setScriptStatus( ObjectScriptStatusBit bit, Bool set )
 //=============================================================================
 Bool Object::canCrushOrSquish(Object *otherObj, CrushSquishTestType testType ) const
 {
-	// web port (switch crushFirst, third word bit 4; same game): a crush-only test can only answer
+	// web port (crushFirst, permanent since phase 18; same game): a crush-only test can only answer
 	// true when my crusher level is above its crushable level, so decide that before the ally
 	// lookup (getRelationship changes nothing, the answer is false either way)
-	if (testType == TEST_CRUSH_ONLY && otherObj && (GLES3_Page_Switches3() & 16)
+	if (testType == TEST_CRUSH_ONLY && otherObj
 		&& getCrusherLevel() <= otherObj->getCrushableLevel())
 	{
-#ifdef __EMSCRIPTEN__
-		if (GLES3_Page_Switches() & 2097152)	// verify mode: the full test must say false too
-		{
-			static Int s_checked = 0, s_bad = 0;
-			++gx_verify_checked;
-			if (gxCanCrushOrSquishFull(otherObj, testType)) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY crushFirst mismatch: %u vs %u\n", getID(), otherObj->getID()); }
-			if (++s_checked % 20000 == 0) printf("GXVERIFY crushFirst checked %d, mismatches %d\n", s_checked, s_bad);
-		}
-#endif
 		return false;
 	}
 	return gxCanCrushOrSquishFull(otherObj, testType);
@@ -2654,67 +2640,28 @@ void Object::gxTrigSync()
 //-------------------------------------------------------------------------------------------------
 void Object::onCollide( Object *other, const Coord3D *loc, const Coord3D *normal )
 {
-	// web port (switch collideList, third word bit 5; same game): walk only the collide modules,
+	// web port (collideList, permanent since phase 18; same game): walk only the collide modules,
 	// listed once (in behaviour order) instead of asking every behaviour each collision.
 	// getCollide() is fixed per module and the behaviour list never changes after creation.
-	if (GLES3_Page_Switches3() & 32)
+	if (!m_gxObj->m_gxCollides)
 	{
-		if (!m_gxObj->m_gxCollides)
-		{
-			Int n = 0;
-			for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
-				if ((*m)->getCollide())
-					++n;
-			m_gxObj->m_gxCollides = gxRowCollidesTake(getTemplate(), n + 1);	// objectRows: kept per template, else new []
-			n = 0;
-			for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
-				if (CollideModuleInterface* c = (*m)->getCollide())
-					m_gxObj->m_gxCollides[n++] = c;
-			m_gxObj->m_gxCollides[n] = nullptr;
-		}
-#ifdef __EMSCRIPTEN__
-		else if (GLES3_Page_Switches() & 2097152)	// verify mode: the list still matches the behaviours
-		{
-			static Int s_checked = 0, s_bad = 0;
-			CollideModuleInterface** c = m_gxObj->m_gxCollides;
-			Bool ok = true;
-			for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
-				if (CollideModuleInterface* cm = (*m)->getCollide())
-					ok = ok && *c && *c++ == cm;
-			ok = ok && *c == nullptr;
-			++gx_verify_checked;
-			if (!ok) { ++gx_verify_mismatch; ++s_bad; printf("GXVERIFY collideList mismatch: object %u\n", getID()); }
-			if (++s_checked % 20000 == 0) printf("GXVERIFY collideList checked %d, mismatches %d\n", s_checked, s_bad);
-		}
-#endif
-		for (CollideModuleInterface** c = m_gxObj->m_gxCollides; *c; ++c)
-		{
-			// check each time thru the loop, in case a collide module sets it
-			if( getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) )
-				break;
-			(*c)->onCollide(other, loc, normal);
-		}
-		return;
+		Int n = 0;
+		for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
+			if ((*m)->getCollide())
+				++n;
+		m_gxObj->m_gxCollides = gxRowCollidesTake(getTemplate(), n + 1);	// objectRows: kept per template, else new []
+		n = 0;
+		for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
+			if (CollideModuleInterface* c = (*m)->getCollide())
+				m_gxObj->m_gxCollides[n++] = c;
+		m_gxObj->m_gxCollides[n] = nullptr;
 	}
-
-	for (BehaviorModule** m = m_gxObj->m_behaviors; *m; ++m)
+	for (CollideModuleInterface** c = m_gxObj->m_gxCollides; *c; ++c)
 	{
-		CollideModuleInterface* collide = (*m)->getCollide();
-		if (!collide)
-			continue;
-
 		// check each time thru the loop, in case a collide module sets it
 		if( getStatusBits().test( OBJECT_STATUS_NO_COLLISIONS ) )
-		{
-#ifdef DEBUG_CRC
-			//DEBUG_LOG(("Object::onCollide() - OBJECT_STATUS_NO_COLLISIONS set"));
-#endif
 			break;
-		}
-#ifdef DEBUG_CRC
-		//DEBUG_LOG(("Object::onCollide() - calling collide module"));
-#endif
-		collide->onCollide(other, loc, normal);
+		(*c)->onCollide(other, loc, normal);
 	}
 }
 
@@ -6939,9 +6886,3 @@ void Object::gxSetHotInStore(Bool on)
 	gxSetThingHotInStore(on);	// angle and transform; sets m_gxHotInStore
 }
 
-Bool Object::gxHotRowsMarked() const
-{
-	const ObjectRow &row = *m_gxObj;
-	return row.m_status.test(OBJECT_STATUS_DESTROYED) && row.m_disabledMask == DisabledMaskType(DisabledMaskType::kInitSetAll)
-		&& row.m_layer == LAYER_INVALID && row.m_geometryInfo.getMajorRadius() == -12345.0f && gxThingRowMarked();
-}
