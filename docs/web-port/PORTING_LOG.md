@@ -5849,3 +5849,8 @@ Level within noise. batchScan on is timed once query's pass lands.
   combat-p18c: m11a 68.4 (load 6.2), p18c 77.4 (load 12.9, skewed), p18c failed run (redone), m11a 71.1 (7.3),
   p18c 68.8 (4.3), m11a 65.7 (3.1), p18c 63.7 (3.4). Neighbouring pairs at similar load: 71.1 -> 68.8, 65.7 -> 63.7
   (-3% each): level or better.
+- jobWeaponStatus restored as a switch, default OFF (tenth word bit 13): its kernel's GxChunkOut push_back grows
+  through the game's MemoryPool on a worker, which is not thread-safe; the worker died and gxParallelFor waited
+  forever at battle start (found by collide; live hotfix has it off). Back on once query's GxChunkOut fix lands.
+  jobReload (OFF) has the same pattern. Gates combat-p18d mt: referee.rep and merge8-ai7.rep match; a battle runs
+  to the end.

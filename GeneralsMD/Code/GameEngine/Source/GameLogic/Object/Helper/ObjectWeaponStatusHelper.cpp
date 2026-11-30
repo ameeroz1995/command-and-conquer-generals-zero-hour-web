@@ -99,8 +99,10 @@ void gxWeaponStatusPass()
 			out.push_back(s);
 		}
 	};
-	// on the job system (jobWeaponStatus permanent since phase 18; workers only while jobSystem is on)
-	gxCombatFor<int>(true, (int)list.size(), outs, fn);
+	// on the job system with jobWeaponStatus (tenth word bit 13, OFF: its chunk buckets grow through the game's
+	// memory pool, which is not thread-safe on a worker; back on once GxChunkOut allocates safely). Workers only
+	// while jobSystem is on.
+	gxCombatFor<int>((GLES3_Page_Switches10() & 8192) != 0, (int)list.size(), outs, fn);
 	outs.apply([&](int s) {
 		Object* obj = st.obj[s];
 		if (skip && obj->gxWeaponStatusQuiet(st.target[s], st.weaponReady[s], st.weaponSig[s]))
