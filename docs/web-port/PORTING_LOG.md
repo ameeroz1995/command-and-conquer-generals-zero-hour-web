@@ -5853,3 +5853,9 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Gates on paths-p18c (mt): referee.rep 9000 and merge8-ai7.rep 36,004 frames match; page JS checks. bench_visual
   (referee, paths-p18b vs paths-p18c): 54-80 of 1,773,615 pixels differ per shot, two specks in the top strip;
   nothing moves.
+- Phase 18 paths timing (6 cores, exclusive, tickTiming off, drawing on), merge11 base (main-m11a) vs all three
+  batches (paths-p18c), work ms armies / strikes / aftermath (p90 ms; frames > 100 ms):
+  base 40.7 / 55.6 / 35.2 (58.0 / 69.2 / 42.4; 5 / 6 / 0) and 38.6 / 47.6 / 30.0 (57.8 / 64.3 / 37.1; 6 / 3 / 0);
+  new 35.5 / 45.8 / 31.8 (49.7 / 59.1 / 38.2; 4 / 1 / 0) and 40.1 / 52.2 / 33.6 (57.8 / 67.1 / 40.6; 6 / 3 / 0).
+  Means base 39.7 / 51.6 / 32.6, new 37.8 / 49.0 / 32.7: level or better. (One new run printed nothing and one ran
+  at load 9.3 with 86 long frames; both re-run, not counted.)
