@@ -5829,3 +5829,22 @@ Level within noise. batchScan on is timed once query's pass lands.
   two new [] arrays and the pool step only. soa-58 gates match (referee, collide-hulks, merge8-ai7). moduleCost: allocs
   1340.9 -> 1330.4 / tick, object 39.7 -> 38.4 allocs and 40.7 -> 39.9 us per creation; pairs: work 24.0/27.8/18.4 ->
   24.2/28.0/18.7 and on 24.6/27.6/19.0 vs off 24.4/27.4/18.9 (level). ON (allocations, as phase 12).
+
+## Phase 11 query: job workers never use the game's memory pools (fix for the battle-start stall in live 00068)
+- Cause (collide's capture, job 023445-run): combat's jobWeaponStatus kernel grew a std::vector on a job worker; the
+  game's global operator new / the DMA / MemoryPool are not thread-safe (unlocked fast paths and counters): the pool
+  logged POOL-DOUBLE-FREE, the worker died ("memory access out of bounds") inside the pool, and the game thread then
+  blocked outside wasm (likely on the lock the dead worker held), so it never reached the watchdog in the join.
+- Fix (GameMemory.cpp): job-system workers (thread_local g_gxJobThread, set by GxJobs) never take the pools / DMA. An
+  allocation there (MemoryPool::allocateBlock*, DynamicMemoryAllocator::allocateBytes* — operator new, STL, AsciiString)
+  is a malloc block with a 16-byte marker; freeBlock / freeBytes free marked blocks with free on any thread; a pool or
+  DMA block freed on a worker is queued per worker and freed on the game thread after the join (gxJobsDrainFrees; not
+  after a stall). Every use is counted ("off-pool allocations on workers" in the GXJOBS line), the first 3 printed.
+- Self-test stress (jobSelfTest): workers grow their buckets (freeing buffers the game thread allocated every 7th run),
+  make a local vector, an AsciiString and a pool object. query-jfix, 6 cores, 3 workers: 3776 runs, 0 mismatches,
+  99,951 off-pool allocations, no stall, no POOL-DOUBLE-FREE.
+- jobWeaponStatus ON (the switch that stalled live), 5 battles on 6 cores / 3 workers: all completed, no stall, no
+  POOL-DOUBLE-FREE, 8-30 off-pool allocations per battle (the kernel's call chain does allocate: combat's to remove).
+- Gates (mt): referee and merge8-ai7 36004 match, GXVERIFY 0 mismatches.
+- Bench note: jobWorkers / jobCrashTest are settings, not gxPerf switches, so bench runs don't reset them: pass them
+  explicitly (a stale jobCrashTest: 1 in lane 6 made one self-test run trap on purpose; the watchdog took over).

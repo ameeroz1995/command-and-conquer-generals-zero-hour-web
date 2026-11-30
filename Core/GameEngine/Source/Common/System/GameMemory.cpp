@@ -1725,8 +1725,87 @@ void gxPrintPathPools(unsigned int frame)
   printf("\n");
 }
 
+//-----------------------------------------------------------------------------
+// web port (phase 11 job system): the game's pools and the DMA are not thread-safe (their fast paths and
+// counters take no lock, and a worker that dies inside one leaves its lock held). Job-system workers
+// (g_gxJobThread, set by GxJobs.cpp) never touch them: an allocation there is a plain malloc block with a
+// 16-byte marker header, freed with free on whatever thread frees it; a pool / DMA block freed on a worker
+// is queued on that worker's list and freed on the game thread after the join (gxJobsDrainFrees).
+// Each use is counted (gxJobsOffPoolCount) and the first few are printed: a kernel should not allocate.
+thread_local bool g_gxJobThread = false;
+static const unsigned GX_WMAGIC1 = 0x47584a42u, GX_WMAGIC2 = ~0x47584a42u;
+enum { GX_WHDR = 16 };
+static std::atomic<unsigned> s_gxOffPoolUses{0};
+static void gxOffPoolNote(const char *what, const char *name)
+{
+  const unsigned n = s_gxOffPoolUses.fetch_add(1, std::memory_order_relaxed);
+  if (n < 3)
+    printf("GXJOBS: game memory (%s %s) used on a job worker; served by malloc instead (kernels should not allocate)\n", what, name ? name : "");
+}
+unsigned gxJobsOffPoolCount() { return s_gxOffPoolUses.load(std::memory_order_relaxed); }
+static void *gxWorkerAlloc(size_t n)
+{
+  unsigned char *p = (unsigned char *)::malloc(n + GX_WHDR);
+  if (!p)
+    throw ERROR_OUT_OF_MEMORY;
+  unsigned *h = (unsigned *)p;
+  h[0] = GX_WMAGIC1; h[1] = GX_WMAGIC2; h[2] = (unsigned)n; h[3] = 0;
+  return p + GX_WHDR;
+}
+static inline bool gxWorkerFree(void *u)
+{
+  unsigned *h = (unsigned *)((unsigned char *)u - GX_WHDR);
+  if (h[0] != GX_WMAGIC1 || h[1] != GX_WMAGIC2)
+    return false;
+  h[0] = h[1] = 0;
+  ::free(h);
+  return true;
+}
+struct GxDeferList { void **p = nullptr; class MemoryPool **pool = nullptr; size_t n = 0, cap = 0; };
+enum { GX_DEFER_SLOTS = 16 };
+static GxDeferList s_gxDefer[GX_DEFER_SLOTS];
+static std::atomic<int> s_gxDeferNext{0};
+static thread_local int t_gxDeferSlot = -1;
+static void gxDeferFree(void *u, class MemoryPool *pool)
+{
+  int s = t_gxDeferSlot;
+  if (s < 0)
+    t_gxDeferSlot = s = s_gxDeferNext.fetch_add(1);
+  if (s >= GX_DEFER_SLOTS)
+    return;	// more workers than slots: leak the block rather than touch the pool here
+  GxDeferList &d = s_gxDefer[s];
+  if (d.n == d.cap)
+  {
+    const size_t c = d.cap ? d.cap * 2 : 256;
+    void **np = (void **)::realloc(d.p, c * sizeof(void *));
+    MemoryPool **nq = (MemoryPool **)::realloc(d.pool, c * sizeof(MemoryPool *));
+    if (!np || !nq)
+      return;	// leak
+    d.p = np; d.pool = nq; d.cap = c;
+  }
+  d.p[d.n] = u; d.pool[d.n] = pool; ++d.n;
+}
+/// game thread, no worker inside a job: free what the workers queued
+void gxJobsDrainFrees()
+{
+  const int slots = s_gxDeferNext.load() < GX_DEFER_SLOTS ? s_gxDeferNext.load() : GX_DEFER_SLOTS;
+  for (int s = 0; s < slots; ++s)
+  {
+    GxDeferList &d = s_gxDefer[s];
+    for (size_t i = 0; i < d.n; ++i)
+    {
+      if (d.pool[i])
+        d.pool[i]->freeBlock(d.p[i]);
+      else if (TheDynamicMemoryAllocator)
+        TheDynamicMemoryAllocator->freeBytes(d.p[i]);
+    }
+    d.n = 0;
+  }
+}
+
 void *
 MemoryPool::allocateBlockDoNotZeroImplementation(DECLARE_LITERALSTRING_ARG1) {
+  if (g_gxJobThread) { gxOffPoolNote("pool", m_poolName); return gxWorkerAlloc(getAllocationSize()); }
   ++g_gxAllocs; // web port: allocation count for tickTiming (Common/GxTime.h)
   ScopedCriticalSection scopedCriticalSection(TheMemoryPoolCriticalSection);
   gxCountPathAlloc(GXC_PATH_ALLOCS); // web port: GXTIME (tickTiming)
@@ -1860,6 +1939,12 @@ bool gxArenaFree(void *p)
 }
 
 void *MemoryPool::allocateBlockImplementation(DECLARE_LITERALSTRING_ARG1) {
+  if (g_gxJobThread) {	// phase 11: never the pool on a job worker
+    gxOffPoolNote("pool", m_poolName);
+    void *p = gxWorkerAlloc(getAllocationSize());
+    memset(p, 0, getAllocationSize());
+    return p;
+  }
   const int gxi = gxFastIdx(this);
   if (gxi >= 0 && s_gxFastN[gxi] > 0) {
     void *p = s_gxFastFree[gxi][--s_gxFastN[gxi]];
@@ -1881,6 +1966,9 @@ void MemoryPool::freeBlock(void *pBlockPtr) {
     return; // my, that was easy
   if (gxArenaFree(pBlockPtr))
     return; // web port (searchArena): an arena block, not one of this pool's
+  if (gxWorkerFree(pBlockPtr))
+    return; // web port (phase 11): a block a job worker took from malloc
+  if (g_gxJobThread) { gxDeferFree(pBlockPtr, this); return; } // freed on the game thread after the join
   {
     const int gxi = gxFastIdx(this);
     if (gxi >= 0 && s_gxFastN[gxi] < GX_FAST_CAP) {
@@ -2302,6 +2390,7 @@ void DynamicMemoryAllocator::debugIgnoreLeaksForThisBlock(void *pBlockPtr) {
 */
 void *DynamicMemoryAllocator::allocateBytesDoNotZeroImplementation(
     Int numBytes DECLARE_LITERALSTRING_ARG2) {
+  if (g_gxJobThread) { gxOffPoolNote("dma", "bytes"); return gxWorkerAlloc((size_t)numBytes); }	// phase 11
   ScopedCriticalSection scopedCriticalSection(TheDmaCriticalSection);
 
   void *result = nullptr;
@@ -2423,6 +2512,9 @@ void *DynamicMemoryAllocator::allocateBytesImplementation(
 void DynamicMemoryAllocator::freeBytes(void *pBlockPtr) {
   if (!pBlockPtr)
     return;
+  if (gxWorkerFree(pBlockPtr))
+    return; // web port (phase 11): a block a job worker took from malloc
+  if (g_gxJobThread) { gxDeferFree(pBlockPtr, nullptr); return; } // freed on the game thread after the join
 
   ScopedCriticalSection scopedCriticalSection(TheDmaCriticalSection);
 
