@@ -209,33 +209,12 @@ Int AttackPriorityInfo::getPriority(const ThingTemplate *tThing) const
 	Int priority = m_defaultPriority;
 	if (tThing==nullptr) return priority;
 	tThing = (const ThingTemplate *)tThing->getFinalOverride();
-	if (gxSweepOn(GXSW_PRIO_ARRAY))
-	{
-		// attackPrioArray: the map's answer from an array by template ID
-		if (m_gxByTemplateDirty)
-			gxRebuildByTemplate();
-		const size_t id = tThing->getTemplateID();
-		if (id < m_gxByTemplate.size() && m_gxByTemplate[id] != INT_MIN)
-			priority = m_gxByTemplate[id];
-#ifdef __EMSCRIPTEN__
-		if (GLES3_Page_Switches() & 2097152)	// verify mode: against the map
-		{
-			Int old = m_defaultPriority;
-			if (m_priorityMap) { AttackPriorityMap::const_iterator it = m_priorityMap->find(tThing); if (it != m_priorityMap->end()) old = it->second; }
-			static int checked = 0, bad = 0;
-			++checked; if (old != priority) ++bad;
-			if (old != priority || checked % 20000 == 0) printf("GXVERIFY attackPrioArray checked %d, mismatches %d\n", checked, bad);
-		}
-#endif
-		return priority;
-	}
-	if (m_priorityMap && !m_priorityMap->empty()) {
-		AttackPriorityMap::const_iterator it = m_priorityMap->find(tThing);
-		if (it != m_priorityMap->end())
-		{
-			priority = (*it).second;
-		}
-	}
+	// web port (attackPrioArray, permanent in phase 18): the map's answer from an array by template ID
+	if (m_gxByTemplateDirty)
+		gxRebuildByTemplate();
+	const size_t id = tThing->getTemplateID();
+	if (id < m_gxByTemplate.size() && m_gxByTemplate[id] != INT_MIN)
+		priority = m_gxByTemplate[id];
 	return priority;
 }
 

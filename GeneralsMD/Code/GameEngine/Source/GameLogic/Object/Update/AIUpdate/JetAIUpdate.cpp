@@ -1960,7 +1960,6 @@ AIStateMachine* JetAIUpdate::makeStateMachine()
 JetAIUpdate::JetAIUpdate( Thing *thing, const ModuleData* moduleData ) : AIUpdateInterface( thing, moduleData )
 {
 	m_gxRow = GxComponentPool<GxState>::the().alloc();
-	m_gxTbVec = gxAiListOn(GXAL_JET_TARGETERS);
 	R().flags = 0;
 	R().afterburnerSound = *(getObject()->getTemplate()->getPerUnitSound("Afterburner"));
 	R().afterburnerSound.setObjectID(getObject()->getID());
@@ -2392,29 +2391,12 @@ Bool JetAIUpdate::getSneakyTargetingOffset(Coord3D* offset) const
 //----------------------------------------------------------------------------------------
 void JetAIUpdate::pruneDeadTargeters()
 {
-	if (m_gxTbVec)
+	for (ObjectID *it = m_gxTargetedBy.begin(); it != m_gxTargetedBy.end(); /* empty */ )
 	{
-		for (ObjectID *it = m_gxTargetedBy.begin(); it != m_gxTargetedBy.end(); /* empty */ )
-		{
-			if (TheGameLogic->findObjectByID(*it) == nullptr)
-				it = m_gxTargetedBy.erase(it);
-			else
-				++it;
-		}
-	}
-	else if (!m_targetedBy.empty())
-	{
-		for (std::list<ObjectID>::iterator it = m_targetedBy.begin(); it != m_targetedBy.end(); /* empty */ )
-		{
-			if (TheGameLogic->findObjectByID(*it) == nullptr)
-			{
-				it = m_targetedBy.erase(it);
-			}
-			else
-			{
-				++it;
-			}
-		}
+		if (TheGameLogic->findObjectByID(*it) == nullptr)
+			it = m_gxTargetedBy.erase(it);
+		else
+			++it;
 	}
 }
 
@@ -2500,7 +2482,7 @@ void JetAIUpdate::addTargeter(ObjectID id, Bool add)
 {
 	const JetAIUpdateModuleData* d = getJetAIUpdateModuleData();
 	UnsignedInt lockonTime = d->m_lockonTime;
-	if (lockonTime != 0 && m_gxTbVec)
+	if (lockonTime != 0)
 	{
 		ObjectID *it = std::find(m_gxTargetedBy.begin(), m_gxTargetedBy.end(), id);
 		if (add)
@@ -2520,33 +2502,6 @@ void JetAIUpdate::addTargeter(ObjectID id, Bool add)
 			m_gxTargetedBy.erase(it);
 			if (m_gxTargetedBy.empty())
 				R().untargetableExpireFrame = 0;
-		}
-	}
-	else if (lockonTime != 0)
-	{
-		std::list<ObjectID>::iterator it = std::find(m_targetedBy.begin(), m_targetedBy.end(), id);
-		if (add)
-		{
-			if (it == m_targetedBy.end())
-			{
-				m_targetedBy.push_back(id);
-				if (R().untargetableExpireFrame == 0 && m_targetedBy.size() == 1)
-				{
-					R().untargetableExpireFrame = TheGameLogic->getFrame() + lockonTime;
-					buildLockonDrawableIfNecessary();
-				}
-			}
-		}
-		else
-		{
-			if (it != m_targetedBy.end())
-			{
-				m_targetedBy.erase(it);
-				if (m_targetedBy.empty())
-				{
-					R().untargetableExpireFrame = 0;
-				}
-			}
 		}
 	}
 }
@@ -2911,23 +2866,18 @@ void JetAIUpdate::xfer( Xfer *xfer )
 	xfer->xferUnsignedInt(&R().attackLocoExpireFrame);
 	xfer->xferUnsignedInt(&R().attackersMissExpireFrame);
 	xfer->xferUnsignedInt(&R().returnToBaseFrame);
-	if (m_gxTbVec)
+	// the same bytes as xferSTLObjectIDList (version 1, count, IDs)
+	XferVersion tbVersion = 1;
+	xfer->xferVersion(&tbVersion, 1);
+	UnsignedShort tbCount = (UnsignedShort)m_gxTargetedBy.size();
+	xfer->xferUnsignedShort(&tbCount);
+	if (xfer->getXferMode() == XFER_LOAD)
 	{
-		// jetTargeters: the same bytes as xferSTLObjectIDList (version 1, count, IDs)
-		XferVersion tbVersion = 1;
-		xfer->xferVersion(&tbVersion, 1);
-		UnsignedShort tbCount = (UnsignedShort)m_gxTargetedBy.size();
-		xfer->xferUnsignedShort(&tbCount);
-		if (xfer->getXferMode() == XFER_LOAD)
-		{
-			m_gxTargetedBy.clear();
-			for (UnsignedShort i = 0; i < tbCount; ++i) { ObjectID id; xfer->xferObjectID(&id); m_gxTargetedBy.push_back(id); }
-		}
-		else
-			for (size_t i = 0; i < m_gxTargetedBy.size(); ++i) { ObjectID id = m_gxTargetedBy[i]; xfer->xferObjectID(&id); }
+		m_gxTargetedBy.clear();
+		for (UnsignedShort i = 0; i < tbCount; ++i) { ObjectID id; xfer->xferObjectID(&id); m_gxTargetedBy.push_back(id); }
 	}
 	else
-		xfer->xferSTLObjectIDList(&m_targetedBy);
+		for (size_t i = 0; i < m_gxTargetedBy.size(); ++i) { ObjectID id = m_gxTargetedBy[i]; xfer->xferObjectID(&id); }
 
 	xfer->xferUnsignedInt(&R().untargetableExpireFrame);
 

@@ -476,30 +476,27 @@ Bool Radar::removeObject( Object *obj )
 	if( obj->friend_getRadarData() == nullptr )
 		return FALSE;
 
-	// fastRemove (sixth word bit 3, exact): unlink the object's own radar entry by its back link
+	// web port (fastRemove, permanent in phase 18): unlink the object's own radar entry by its back link
 	// instead of searching both lists (mass deaths made this quadratic)
-	if (gxSweepOn(GXSW_FAST_REMOVE))
+	RadarObject *rd = obj->friend_getRadarData();
+	RadarObject **list = nullptr;
+	if (rd->friend_getObject() == obj)
 	{
-		RadarObject *rd = obj->friend_getRadarData();
-		RadarObject **list = nullptr;
-		if (rd->friend_getObject() == obj)
+		if (m_localObjectList == rd) list = &m_localObjectList;
+		else if (m_objectList == rd) list = &m_objectList;
+	}
+	if (list || (rd->friend_getObject() == obj && rd->m_gxPrev && rd->m_gxPrev->friend_getNext() == rd))
+	{
+		if (list)
 		{
-			if (m_localObjectList == rd) list = &m_localObjectList;
-			else if (m_objectList == rd) list = &m_objectList;
+			*list = rd->friend_getNext();
+			if (*list) (*list)->m_gxPrev = nullptr;
 		}
-		if (list || (rd->friend_getObject() == obj && rd->m_gxPrev && rd->m_gxPrev->friend_getNext() == rd))
-		{
-			if (list)
-			{
-				*list = rd->friend_getNext();
-				if (*list) (*list)->m_gxPrev = nullptr;
-			}
-			else
-				rd->m_gxPrev->friend_setNext(rd->friend_getNext());
-			obj->friend_setRadarData( nullptr );
-			deleteInstance(rd);
-			return TRUE;
-		}
+		else
+			rd->m_gxPrev->friend_setNext(rd->friend_getNext());
+		obj->friend_setRadarData( nullptr );
+		deleteInstance(rd);
+		return TRUE;
 	}
 
 	if( deleteFromList( obj, &m_localObjectList ) == TRUE )

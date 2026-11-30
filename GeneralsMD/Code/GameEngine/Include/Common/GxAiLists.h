@@ -1,29 +1,11 @@
 #pragma once
-// Web port (phase 12, ai lane): fewer heap allocations in the AI's lists. Each item is a plain
-// Settings switch in the ninth switch word (ai bits 18-23), exact: same order, same xfer bytes.
-// A switch is read when its container is made (CRC info at replay start, a jet's AI, the build
-// assistant at game reset, an AI group), so turning it mid-game only affects new containers.
+// Web port (phase 12, ai lane): the AI's lists without per-node heap allocations. Made permanent in
+// phase 18 (the crcRing, jetTargeters, sellVec, groupVec and aiInline switches are gone; ninth word bits
+// 18-22 stay unused): same order, same xfer bytes as the lists they replaced.
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <new>
-
-#ifdef __EMSCRIPTEN__
-extern int GLES3_Page_Switches9();
-inline int gxAiSwitches9() { return GLES3_Page_Switches9(); }
-#else
-inline int gxAiSwitches9() { return 0; }
-#endif
-
-enum GxAiListSwitch
-{
-	GXAL_CRC_RING      = 18,	///< crcRing: replay CRC queue as a reused buffer with a head index (Recorder.cpp, ring #7)
-	GXAL_JET_TARGETERS = 19,	///< jetTargeters: a jet's targeted-by list as an inline vector of 4 (JetAIUpdate.cpp, ring #8)
-	GXAL_SELL_VEC      = 20,	///< sellVec: the build assistant's sell list as a vector (BuildAssistant.cpp, ring #12)
-	GXAL_GROUP_VEC     = 21,	///< groupVec: AI group members as a vector with tombstones (AIGroup.cpp, ring #11)
-	GXAL_AI_INLINE     = 22,	///< aiInline: small per-unit AI lists inline (phase 12 item 3)
-};
-inline bool gxAiListOn(GxAiListSwitch sw) { return (gxAiSwitches9() >> (int)sw) & 1; }
 
 /// A vector of trivially copyable T holding up to N in place, growing on the heap past N.
 /// Order is kept on erase (like the std::list it replaces), so walks and xfer see the same sequence.
@@ -79,15 +61,14 @@ private:
 	T m_in[N];
 };
 
-#include <list>
 #include <vector>
 #include <iterator>
 class Object;
 
-/// groupVec (ninth word bit 21): an AI group's member list, a std::list or (switch on when the group is
-/// made) a vector where a removed member leaves a null slot that walks skip. Slots never move while a walk
-/// can run, so erasing any member or appending during a walk behaves exactly as the list did; the null
-/// slots are closed up at the start of AI::update (gxCompact), when no group walk is on the stack.
+/// An AI group's member list: a vector where a removed member leaves a null slot that walks skip. Slots
+/// never move while a walk can run, so erasing any member or appending during a walk behaves exactly as the
+/// std::list it replaced did; the null slots are closed up at the start of AI::update (gxCompact), when no
+/// group walk is on the stack.
 class GxMemberList
 {
 public:
@@ -100,61 +81,47 @@ public:
 		typedef Object **pointer;
 		typedef Object *&reference;
 		iterator() : c(nullptr), i(0) {}
-		iterator(GxMemberList *cc, std::list<Object *>::iterator l) : c(cc), li(l), i(0) {}
 		iterator(GxMemberList *cc, size_t ii) : c(cc), i(ii) {}
-		Object *&operator*() const { return c->m_vec ? c->m_v[i] : *li; }
+		Object *&operator*() const { return c->m_v[i]; }
 		iterator &operator++()
 		{
-			if (c->m_vec) { ++i; while (i < c->m_v.size() && !c->m_v[i]) ++i; }
-			else ++li;
+			++i; while (i < c->m_v.size() && !c->m_v[i]) ++i;
 			return *this;
 		}
 		iterator operator++(int) { iterator t = *this; ++*this; return t; }
 		iterator &operator--()
 		{
-			if (c->m_vec) { do { --i; } while (i > 0 && !c->m_v[i]); }
-			else --li;
+			do { --i; } while (i > 0 && !c->m_v[i]);
 			return *this;
 		}
-		bool operator==(const iterator &o) const { return c->m_vec ? i == o.i : li == o.li; }
+		bool operator==(const iterator &o) const { return i == o.i; }
 		bool operator!=(const iterator &o) const { return !(*this == o); }
 		GxMemberList *c;
-		std::list<Object *>::iterator li;
 		size_t i;
 	};
 	typedef iterator const_iterator;
 
-	GxMemberList() : m_vec(false), m_live(0) {}
-	void gxSetVec(bool on) { m_vec = on; }
-	bool gxIsVec() const { return m_vec; }
+	GxMemberList() : m_live(0) {}
 
-	iterator begin() { if (!m_vec) return iterator(this, m_l.begin()); size_t i = 0; while (i < m_v.size() && !m_v[i]) ++i; return iterator(this, i); }
-	iterator end() { return m_vec ? iterator(this, m_v.size()) : iterator(this, m_l.end()); }
+	iterator begin() { size_t i = 0; while (i < m_v.size() && !m_v[i]) ++i; return iterator(this, i); }
+	iterator end() { return iterator(this, m_v.size()); }
 	iterator begin() const { return const_cast<GxMemberList *>(this)->begin(); }
 	iterator end() const { return const_cast<GxMemberList *>(this)->end(); }
-	bool empty() const { return m_vec ? m_live == 0 : m_l.empty(); }
-	size_t size() const { return m_vec ? m_live : m_l.size(); }
-	void push_back(Object *o)
-	{
-		if (m_vec) { m_v.push_back(o); if (o) ++m_live; }
-		else m_l.push_back(o);
-	}
-	/// erase one member; returns the member after it (vector: the slot becomes null)
+	bool empty() const { return m_live == 0; }
+	size_t size() const { return m_live; }
+	void push_back(Object *o) { m_v.push_back(o); if (o) ++m_live; }
+	/// erase one member; returns the member after it (the slot becomes null)
 	iterator erase(iterator it)
 	{
-		if (!m_vec) return iterator(this, m_l.erase(it.li));
 		if (m_v[it.i]) { m_v[it.i] = nullptr; --m_live; }
 		return ++it;
 	}
-	/// vector mode: empty every slot (the vector itself keeps its size until gxCompact)
+	/// empty every slot (the vector itself keeps its size until gxCompact)
 	void gxNullAll() { for (size_t i = 0; i < m_v.size(); ++i) m_v[i] = nullptr; m_live = 0; }
-	void clear() { m_l.clear(); m_v.clear(); m_live = 0; }
-	std::list<Object *> &gxList() { return m_l; }
+	void clear() { m_v.clear(); m_live = 0; }
 	std::vector<Object *> &gxVec() { return m_v; }
-	bool gxHasHoles() const { return m_vec && m_v.size() != m_live; }
+	bool gxHasHoles() const { return m_v.size() != m_live; }
 private:
-	bool m_vec;
 	size_t m_live;
-	std::list<Object *> m_l;
 	std::vector<Object *> m_v;
 };

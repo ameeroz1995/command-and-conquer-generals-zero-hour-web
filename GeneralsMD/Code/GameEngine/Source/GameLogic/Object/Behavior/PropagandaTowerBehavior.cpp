@@ -235,12 +235,11 @@ UpdateSleepTime PropagandaTowerBehavior::update()
 	}
 
 	// go through any objects in our area of influence and do the effect logic on them
-	// (dataBehaviors: the four score kinds as one mask test, and the tower's upgrade looked up once:
+	// (web port, dataBehaviors permanent: the four score kinds as one mask test, and the tower's upgrade looked up once:
 	// nothing in the loop completes upgrades)
-	const Bool gxData = (GLES3_Page_Switches4() & 64) != 0;
 	static const KindOfMaskType gxScoreKinds = []() { KindOfMaskType m; m.set(KINDOF_SCORE); m.set(KINDOF_SCORE_CREATE);
 		m.set(KINDOF_SCORE_DESTROY); m.set(KINDOF_MP_COUNT_FOR_VICTORY); return m; }();
-	const Int gxUpgraded = gxData ? (self->getControllingPlayer()->hasUpgradeComplete( GXROW_PROPAGANDATOWERBEHAVIOR.upgradeRequired ) ? 1 : 0) : -1;
+	const Int gxUpgraded = self->getControllingPlayer()->hasUpgradeComplete( GXROW_PROPAGANDATOWERBEHAVIOR.upgradeRequired ) ? 1 : 0;
 	Object *obj;
 	ObjectTracker *curr = nullptr, *prev = nullptr, *next = nullptr;
 	for( curr = GXROW_PROPAGANDATOWERBEHAVIOR.insideList; curr; curr = next )
@@ -252,8 +251,7 @@ UpdateSleepTime PropagandaTowerBehavior::update()
 		// find this object
 		obj = TheGameLogic->findObjectByID( curr->objectID );
 		if ((obj) &&
-			 (gxData ? obj->isAnyKindOf(gxScoreKinds)
-			 : (obj->isKindOf(KINDOF_SCORE) || obj->isKindOf(KINDOF_SCORE_CREATE) || obj->isKindOf(KINDOF_SCORE_DESTROY) || obj->isKindOf(KINDOF_MP_COUNT_FOR_VICTORY))))
+			 obj->isAnyKindOf(gxScoreKinds))
 		{
 
 			// give any bonus to this object

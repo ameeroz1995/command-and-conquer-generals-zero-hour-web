@@ -175,8 +175,7 @@ public:
 	void friend_setID( StateID id );			///< define this state's id (for use only by StateMachine class)
 	void friend_onSuccess( StateID toStateID );	///< define which state to move to after successful completion
 	void friend_onFailure( StateID toStateID );	///< define which state to move to after failure
-	void friend_onCondition( StateTransFuncPtr test, StateID toStateID, void* userData, const char* description = nullptr );	///< define when to change state
-	void friend_setConditions( const StateConditionInfo *conditions );	///< web port (aiInline): point at defineState's static table instead of copying it
+	void friend_setConditions( const StateConditionInfo *conditions );	///< web port: point at defineState's static table instead of copying it
 	StateReturnType friend_checkForTransitions( StateReturnType status );	///< given a return code, handle state transitions
 	StateReturnType friend_checkForSleepTransitions( StateReturnType status );	///< given a return code, handle state transitions
 
@@ -197,24 +196,6 @@ protected:
 
 private:
 
-	struct TransitionInfo
-	{
-		StateTransFuncPtr		test;											///< the condition evaluation function
-		StateID							toStateID;								///< the state to transition to
-		void*								userData;									///< data passed to transFuncPtr.
-#ifdef STATE_MACHINE_DEBUG
-		const char*					description;							///< description (for debugging purposes)
-#endif
-
-		TransitionInfo(StateTransFuncPtr t, StateID id, void* ud, const char* desc) :
-			test(t),
-			toStateID(id),
-			userData(ud)
-#ifdef STATE_MACHINE_DEBUG
-			, description(desc)
-#endif
-		{ }
-	};
 
 	GxRow<struct GxStateRow> m_gxStateRow;	///< web port (round 5): this unit's row in TheGxStates
 	friend struct GxStateRow;
@@ -232,8 +213,7 @@ struct GxStateRow
 	StateID ID;
 	StateID successStateID;
 	StateID failureStateID;
-	std::vector<State::TransitionInfo> transitions;
-	const StateConditionInfo *gxConds = nullptr;	///< web port (aiInline, ninth word bit 22): the static, null-terminated condition table, used in place of transitions
+	const StateConditionInfo *gxConds = nullptr;	///< web port (phase 12): defineState's static, null-terminated condition table
 	StateMachine* machine;
 	AsciiString name;
 };
@@ -417,7 +397,7 @@ protected:
 struct GxStateMachineRow
 {
 	std::map<StateID, State *> stateMap;
-	std::vector<State *> stateById;	///< web port (switch stateArray): the same states by ID (null where none), for O(1) lookup
+	std::vector<State *> stateById;	///< web port: the states by ID (IDs < 1024; larger ones in stateMap) (null where none), for O(1) lookup
 	Object* owner;
 	UnsignedInt sleepTill;
 	StateID defaultStateID;
@@ -432,7 +412,6 @@ struct GxStateMachineRow
 	const char* lockedby;
 	StateID gxCurID = INVALID_STATE_ID;	///< cached currentState->getID() (switch dataBehaviors)
 	Bool gxCurIdle = true;	///< cached currentState->isIdle() (a state's isIdle() is fixed per state class)
-	Bool gxNoMap = false;	///< stateNoMap: states with an ID < 1024 are only in stateById (set at the first defineState)
 	Bool gxDefined = false;
 	const StateMachine::GxLazyState *gxLazy = nullptr;	///< lazyStates: this machine's recipes (a static table), or null
 	Int gxLazyCount = 0;

@@ -940,7 +940,7 @@ void AIUpdateInterface::chooseGoodLocomotorFromCurrentSet()
 	Locomotor* prevLoco = GXROW_AIUPDATEINTERFACE.curLocomotor;
 
 	Locomotor* newLoco;
-	if (GLES3_Page_Switches4() & 64)	// dataBehaviors: same cell, same cell types, same set -> same answer
+	// web port (dataBehaviors, permanent): same cell, same cell types, same set -> same answer
 	{
 		GxAIUpdateInterfaceRow &r = GXROW_AIUPDATEINTERFACE;
 		const Coord3D *pos = getObject()->getPosition();
@@ -951,16 +951,6 @@ void AIUpdateInterface::chooseGoodLocomotorFromCurrentSet()
 		if (r.gxLocoValid && r.gxLocoVer == ver && r.gxLocoLayer == layer && r.gxLocoX == x && r.gxLocoY == y)
 		{
 			newLoco = r.gxLocoResult;
-			if (GLES3_Page_Switches() & 2097152)	// verify mode
-			{
-				extern int gx_verify_mismatch, gx_verify_checked;
-				Locomotor *real = TheAI->pathfinder()->chooseBestLocomotorForPosition(getObject()->getLayer(), &r.locomotorSet, pos);
-				++gx_verify_checked;
-				static int n = 0;
-				if (real != newLoco) ++gx_verify_mismatch;
-				if (real != newLoco || (++n % 100000) == 0)
-					printf("GXVERIFY loco cache: %s, checked %d, mismatches %d\n", real == newLoco ? "ok" : "MISMATCH", gx_verify_checked, gx_verify_mismatch);
-			}
 		}
 		else
 		{
@@ -969,8 +959,6 @@ void AIUpdateInterface::chooseGoodLocomotorFromCurrentSet()
 			r.gxLocoResult = newLoco;
 		}
 	}
-	else
-		newLoco = TheAI->pathfinder()->chooseBestLocomotorForPosition(getObject()->getLayer(), &GXROW_AIUPDATEINTERFACE.locomotorSet, getObject()->getPosition());
 
 	if (newLoco == nullptr)
 	{
@@ -3591,26 +3579,8 @@ extern int GLES3_Page_Switches4();
 Bool AIUpdateInterface::isIdle() const
 {
 	const AIStateMachine *state = getStateMachine();
-	if (GLES3_Page_Switches4() & 64)	// dataBehaviors: the state machine keeps its current state's ID / idleness
-	{
-		const Bool idle = state->gxCachedStateID() == AI_IDLE || state->gxCachedIdle();
-		if (GLES3_Page_Switches() & 2097152)	// verify mode
-		{
-			extern int gx_verify_mismatch, gx_verify_checked;
-			const Bool old = state->getCurrentStateID() == AI_IDLE || state->isInIdleState();
-			++gx_verify_checked;
-			static int n = 0;
-			if (old != idle) ++gx_verify_mismatch;
-			if (old != idle || (++n % 200000) == 0)
-				printf("GXVERIFY idle cache: %s, checked %d, mismatches %d\n", old == idle ? "ok" : "MISMATCH", gx_verify_checked, gx_verify_mismatch);
-		}
-		return idle;
-	}
-	if( state->getCurrentStateID() == AI_IDLE )
-	{
-		return TRUE;
-	}
-	return state->isInIdleState();
+	// web port (dataBehaviors, permanent): the state machine keeps its current state's ID / idleness
+	return state->gxCachedStateID() == AI_IDLE || state->gxCachedIdle();
 }
 
 //----------------------------------------------------------------------------------------
@@ -5091,7 +5061,7 @@ void AIUpdateInterface::gxMoodScanApply( UpdateModulePtr *mods, Int count )
 }
 
 // kernel over [begin, end):
-//   reads: the frame, scanLean switch, each module's next call frame, its row (gxScanQueued/Miss,
+//   reads: the frame, each module's next call frame, its row (gxScanQueued/Miss,
 //          nextMoodCheckTime), and through gxMoodScanArgs (read-only calls) its object's status,
 //          team, state machine, controlling player, container, AI data, getAttackInfo();
 //   writes: its own row only (gxScanMiss, gxScanQueued, gxScanRange, gxScanFlags, gxScanInfo, gxScanNew,
@@ -5100,7 +5070,6 @@ void AIUpdateInterface::gxMoodScanApply( UpdateModulePtr *mods, Int count )
 void AIUpdateInterface::gxMoodScanRange( UpdateModulePtr *mods, Int begin, Int end )
 {
 	const UnsignedInt now = TheGameLogic->getFrame();
-	const Bool gxLean = gxSweepOn(GXSW_SCAN_LEAN);
 	for (Int k = begin; k < end; ++k)
 	{
 		AIUpdateInterface *ai = static_cast<AIUpdateInterface *>(mods[k]);
@@ -5113,7 +5082,7 @@ void AIUpdateInterface::gxMoodScanRange( UpdateModulePtr *mods, Int begin, Int e
 			continue;
 		if (r.gxScanQueued == now)
 			continue;
-		if (gxLean && now < r.nextMoodCheckTime)	// scanLean: gxMoodScanArgs's own frame test, before its virtual calls
+		if (now < r.nextMoodCheckTime)	// gxMoodScanArgs's own frame test, before its virtual calls
 			continue;
 		if (ai->getObject()->getContainedBy())	// computeBonus's caches: worked out on the game thread
 		{

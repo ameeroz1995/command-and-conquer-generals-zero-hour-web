@@ -18,7 +18,7 @@ enum GxAiJobSwitch
 {
 	GXAJ_CONTAIN      = 18,	///< jobContain: container door countdowns, all 13 container kinds (OpenContain.cpp)
 	GXAJ_REBUILD_HOLE = 19,	///< jobRebuildHole: rebuild-hole worker wait counters (RebuildHoleBehavior.cpp)
-	GXAJ_SLOW_DEATH   = 20,	///< jobSlowDeath: slow-death frame steps, scalar and kernelSimd (SlowDeathBehavior.cpp)
+	// bit 20 (jobSlowDeath) was made permanent in phase 18 (gxAiRunJobs, under jobSystem); left unused
 	GXAJ_SPAWN        = 21,	///< jobSpawn: spawn behavior wait counters (SpawnBehavior.cpp)
 	GXAJ_MINEFIELD    = 22,	///< jobMinefield: minefield EMP-upgrade test (GenerateMinefieldBehavior.cpp)
 	GXAJ_MOOD_SCAN    = 23,	///< jobMoodScan: batchScan's mood-scan collection (AIUpdate.cpp)
@@ -37,4 +37,11 @@ inline void gxAiRun(GxAiJobSwitch sw, P *items, int begin, int end)
 	if (end <= begin) return;
 	if (gxAiJobOn(sw)) gxParallelFor(&GxAiJob<P, K>::run, (void *)(items + begin), end - begin);
 	else K(items + begin, 0, end - begin);
+}
+/// Always as job chunks (gxParallelFor runs every chunk on the calling thread when jobSystem is off)
+template <class P, void (*K)(P *, int, int)>
+inline void gxAiRunJobs(P *items, int begin, int end)
+{
+	if (end <= begin) return;
+	gxParallelFor(&GxAiJob<P, K>::run, (void *)(items + begin), end - begin);
 }

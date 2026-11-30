@@ -5863,3 +5863,22 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Left for others: combat's iterReuse (fourth word bit 28) no longer does anything (iterPool's free list is always
   used); collide's store columns fogKept / fogKeptMask are unused now (fogKeep's verify only).
 - Untested: no gate loads a save game (the unlook ring's xfer path).
+## 2026-11-30 (ai): phase 18, the ai lane's 28 list-A switches are permanent
+- Merged perf/low-end (4e77742). Each switch: the new path always taken, the old path and its verify-mode
+  comparison deleted, the Settings entry, EM_ASM line and key-list entries gone, static default bit cleared,
+  the bit left unused.
+- Batches (each gated on mt: referee with verify + merge8-ai7 36004 match):
+  1. 9b6a455 crcRing, jetTargeters, sellVec, groupVec, aiInline (std::list paths and the per-state
+     transitions vector deleted; GxMemberList is vector-only).
+  2. ae6f4f6 stateArray, stateNoMap, attackReuse, attackTests, filterOrder.
+  3. 2adb80d sleepyKeys, passPos, passKeyArray, disabledList, disabledPop, fastRemove, scanLean.
+  4. 4698ef0 dataBehaviors, kernelSimd, rowKernels, jobSlowDeath (slow-death chunks always through
+     gxParallelFor; jobSystem stays the master switch).
+  5. 90698d6 aiWorldIndex, recruitIndex, supplyOnce, teamOneWalk, attackPrioArray, audioNames, lightIter;
+     bench_visual vs batch 4: 0 pixels differ at frames 600 / 1800 / 3600 / 5400.
+- Fallbacks kept where the new path needs them (stale stored positions / indexes fall back to a scan; no
+  controlling player falls back to the world walk; NameKeys < 0 use the map).
+- End timing, battle exclusive (6 cores), draw off, tickTiming off, main-m11a (merge11) vs ai-p18e
+  (A, B, B, A), work ms: armies 20.8 / 23.1 vs 20.5 / 22.7, strikes 24.8 / 27.7 vs 23.3 / 26.4, aftermath
+  16.5 / 18.6 vs 15.9 / 18.3; strikes p99 30.6 / 35.0 vs 28.7 / 32.1; frames > 100 ms strikes 1 / 1 vs 0 / 0.
+  Level to slightly better. Load 4-8.

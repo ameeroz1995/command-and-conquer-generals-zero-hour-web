@@ -323,9 +323,9 @@ void AudioEventRTS::generateFilename()
 		return;
 	}
 
-	// web port audioNames (sixth word bit 22): a sound's full file name is built once per event and
+	// web port (audioNames, permanent in phase 18): a sound's full file name is built once per event and
 	// sound and kept; the random choice below is untouched
-	const Bool gxNames = gxSweepOn(GXSW_AUDIO_NAMES) && m_eventInfo->m_soundType != AT_Music && m_eventInfo->m_soundType != AT_Streaming;
+	const Bool gxNames = m_eventInfo->m_soundType != AT_Music && m_eventInfo->m_soundType != AT_Streaming;
 	if (!gxNames)
 		m_filenameToLoad = generateFilenamePrefix(m_eventInfo->m_soundType, false);
 

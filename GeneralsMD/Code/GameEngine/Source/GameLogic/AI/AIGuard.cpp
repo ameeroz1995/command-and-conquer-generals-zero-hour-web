@@ -318,19 +318,16 @@ Bool AIGuardMachine::lookForInnerTarget()
 		filters[count++] = &f4;
 	}
 
-	if (GLES3_Page_Switches8() & (1 << 19))
+	// web port (filterOrder, permanent in phase 18): every filter must pass and none has side effects, so
+	// the order only decides how soon an object is rejected. The weapon / enter / hijack tests go
+	// last, after the cheap relationship, map status, area and flying tests (first filter kept).
+	PartitionFilter *late[3]; Int nLate = 0, k = 1;
+	for (Int i = 1; i < count; ++i)
 	{
-		// filterOrder (eighth word bit 19, exact): every filter must pass and none has side effects, so
-		// the order only decides how soon an object is rejected. The weapon / enter / hijack tests go
-		// last, after the cheap relationship, map status, area and flying tests (first filter kept).
-		PartitionFilter *late[3]; Int nLate = 0, k = 1;
-		for (Int i = 1; i < count; ++i)
-		{
-			if (filters[i] == &f2 || filters[i] == &f6 || filters[i] == &f7) late[nLate++] = filters[i];
-			else filters[k++] = filters[i];
-		}
-		for (Int i = 0; i < nLate; ++i) filters[k++] = late[i];
+		if (filters[i] == &f2 || filters[i] == &f6 || filters[i] == &f7) late[nLate++] = filters[i];
+		else filters[k++] = filters[i];
 	}
+	for (Int i = 0; i < nLate; ++i) filters[k++] = late[i];
 	filters[count++] = nullptr;
 
 //	SimpleObjectIterator* iter = ThePartitionManager->iterateObjectsInRange(
