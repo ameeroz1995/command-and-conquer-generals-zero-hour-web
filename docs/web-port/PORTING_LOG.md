@@ -5848,3 +5848,18 @@ Level within noise. batchScan on is timed once query's pass lands.
 - Gates (mt): referee and merge8-ai7 36004 match, GXVERIFY 0 mismatches.
 - Bench note: jobWorkers / jobCrashTest are settings, not gxPerf switches, so bench runs don't reset them: pass them
   explicitly (a stale jobCrashTest: 1 in lane 6 made one self-test run trap on purpose; the watchdog took over).
+
+## Phase 18 query: 24 list-A switches permanent (53e322b, b2a2739, 823972d, 5364289, f81df60)
+- Batches: (1) name maps scriptNames, scriptLookups, upgradeKeys, powerKeys, scienceKeys; (2) script rows areaRows,
+  powerRows, typeCache; (3) searches allyTable, enemySearchSkip, searchSlotSkip, denseCellMask, blockMask, searchCache,
+  searchTable, simdBody, laserFilters, playerKindCounts; (4) memory iterPool, searchArena, unlookRing; (5) fogKeep,
+  fogStamps, snapPatch. New path always; old paths, verify comparisons, gxPerf entries, EM_ASM lines and key-list
+  entries removed; bits left unused (fifth 7-11, 28-29; eighth 25, 26, 29; ninth 24-25; first 28, 30; second 16-19, 24;
+  fourth 14, 15, 30, 31; sixth 8). Search flags stay (still meaningful for searches with no enemy mask / no range).
+- Gates (each batch, mt): referee 9000 and merge8-ai7 36004 match, GXVERIFY 0 mismatches.
+- Timing (6 cores, exclusive, tickTiming off), main-m11a (merge11 base) vs query-p18e, three pairs:
+  strikes 25.9 / 27.0, 25.3 / 25.7 (swapped order), 24.1 / 23.5; armies 21.8 / 22.2, 22.0 / 24.1, 20.8 / 20.6 ms/tick.
+  Means strikes 25.1 vs 25.4: level within noise (the code only drops switch tests and verify-only code).
+- Left for others: combat's iterReuse (fourth word bit 28) no longer does anything (iterPool's free list is always
+  used); collide's store columns fogKept / fogKeptMask are unused now (fogKeep's verify only).
+- Untested: no gate loads a save game (the unlook ring's xfer path).
